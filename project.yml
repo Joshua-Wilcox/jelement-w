@@ -74,9 +74,12 @@ include:
 packages:
   # Element/Matrix dependencies
   MatrixRustSDK:
-    url: https://github.com/element-hq/matrix-rust-components-swift
-    exactVersion: 26.12.02
-    # path: ../matrix-rust-sdk
+    # Patched local MatrixRustSDK (component 26.12.02 + Beeper FLOE support).
+    # Prepared via `python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py build --simulator`
+    # (or `--device` / `--all-ios`). Keep the local directory/symlink name as
+    # `matrix-rust-components-swift` so SwiftPM overrides the package identity across
+    # both ElementX and ElementCall without silently falling back to the stock SDK.
+    path: matrix-rust-components-swift
   Compound:
     path: compound-ios
   BuildExtensions:
