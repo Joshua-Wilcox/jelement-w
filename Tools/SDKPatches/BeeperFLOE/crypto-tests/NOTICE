@@ -1,0 +1,30 @@
+Third-Party Notices and License Attribution for FLOE Crypto Tests
+
+1. FLOE Specification & Known-Answer Test Vectors (`floe-kats/*.txt`)
+   Source: https://github.com/Snowflake-Labs/floe-specification (kats/)
+   Mirrored in: https://github.com/pythoncrazy/beeper-rs (crates/beeper-core/tests/floe-kats/)
+   Copyright (c) 2025 Snowflake Inc. All rights reserved.
+   License: Apache License, Version 2.0
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Files included verbatim (hex-encoded ciphertexts and plaintexts):
+   - go_GCM256_IV256_4K_ct.txt / go_GCM256_IV256_4K_pt.txt
+   - rust_GCM256_IV256_4K_ct.txt / rust_GCM256_IV256_4K_pt.txt
+   - go_GCM256_IV256_64_ct.txt / go_GCM256_IV256_64_pt.txt
+   - go_rotation_ct.txt / go_rotation_pt.txt
+   - cpp_rotation_ct.txt / cpp_rotation_pt.txt
+   - java_lastSegAligned_ct.txt / java_lastSegAligned_pt.txt
+   - java_lastSegEmpty_ct.txt / java_lastSegEmpty_pt.txt
+
+2. Independent Go MSC4571 Reference Vectors (`msc4571_go_vectors.json`)
+   Generated locally using the unmodified Snowflake/mautrix-go FLOE reference
+   implementation (https://github.com/mautrix/go/blob/main/crypto/floe/floe.go,
+   Copyright 2025 Snowflake Inc., Apache-2.0) against MSC4571 parameters
+   (GCM256_IV256_4K, empty AAD, com.beeper.floe.v1), plus the public example
+   header/key from MSC4571
+   (https://github.com/beeper/matrix-spec-proposals/blob/floe/proposals/4571-attachments-with-floe.md).
+
+3. Reference Rust FLOE Implementation Consulted
+   https://github.com/pythoncrazy/beeper-rs (crates/beeper-core/src/floe.rs)
+   Copyright (c) 2026 pythoncrazy
+   License: MIT License
