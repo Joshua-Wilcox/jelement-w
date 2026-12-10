@@ -56,6 +56,12 @@ enum UITestsScreenIdentifier: String {
     case userSessionScreenReply
     case userSessionSpacesFlow
     case autoUpdatingTimeline
+    case jelementSmokeSession
+    case jelementSmokeUserProfile
+    case jelementSmokeVoiceTimeline
+    case jelementSmokeVoiceSummaryTimeline
+    case jelementSmokeMediaFilesVoice
+    case jelementSmokeVoiceComposer
 }
 
 extension UITestsScreenIdentifier: CustomStringConvertible {
