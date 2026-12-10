@@ -7,7 +7,7 @@
 //
 
 import Combine
-import UIKit
+import SwiftUI
 
 enum TimelineInteractionHandlerAction {
     case composer(action: TimelineComposerAction)
@@ -354,11 +354,14 @@ class TimelineInteractionHandler {
             guard !isSendingVoiceMessage else { return }
             actionsSubject.send(.composer(action: .setMode(mode: .previewVoiceMessage(state: previewAudioPlayerState, waveform: .url(url), isUploading: false))))
         case .didFailWithError(let error):
+            voiceMessageRecorderObserver = nil
             switch error {
             case .audioRecorderError(.recordPermissionNotGranted):
+                // A paused recording can be resumed after permission is restored.
                 MXLog.info("permission to record audio has not been granted.")
                 actionsSubject.send(.displayAudioRecorderPermissionError)
             default:
+                voiceMessageRecorderState = nil
                 MXLog.error("failed to start voice message recording. \(error)")
                 actionsSubject.send(.composer(action: .setMode(mode: .default)))
             }
@@ -366,6 +369,7 @@ class TimelineInteractionHandler {
     }
     
     func startRecordingVoiceMessage() async {
+        voiceMessageRecorderState = nil
         await mediaPlayerProvider.detachAllStates(except: nil)
         observeVoiceMessageRecorder()
         await voiceMessageRecorder.startRecording()

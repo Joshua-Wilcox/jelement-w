@@ -14,6 +14,7 @@ nonisolated struct AudioSegmentMerger: AudioSegmentMergerProtocol {
     private static let channelCount: AVAudioChannelCount = 1
     private static let readFrameCapacity: AVAudioFrameCount = 8192
     
+    @concurrent
     func merge(_ segmentURLs: [URL], into destinationURL: URL) async throws {
         try write(segmentURLs, to: destinationURL)
     }

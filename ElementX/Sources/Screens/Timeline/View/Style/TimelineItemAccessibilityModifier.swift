@@ -50,6 +50,13 @@ private struct TimelineItemAccessibilityModifier: ViewModifier {
                     }
                     Text(timelineItem.localizedSendInfo)
                 })
+        case let timelineItem as VoiceMessageRoomTimelineItem:
+            interactions(for: content
+                .accessibilityElement(children: isSelecting ? .combine : .contain)
+                .accessibilityLabel { _ in
+                    Text(timelineItem.sender.displayName ?? timelineItem.sender.id)
+                    Text(timelineItem.localizedSendInfo)
+                })
         case let timelineItem as EventBasedTimelineItemProtocol:
             interactions(for: content
                 .accessibilityRepresentation {

@@ -12,6 +12,7 @@ import Speech
 /// neither a speech recognition permission nor a network connection once its model is installed.
 @available(iOS 26.0, *)
 nonisolated struct AudioFileTranscriber: AudioFileTranscriberProtocol {
+    @concurrent
     func transcribe(fileURL: URL) async -> Result<AudioTranscript, AudioFileTranscriberError> {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) else {
             MXLog.error("Speech transcription isn't supported for the current locale.")

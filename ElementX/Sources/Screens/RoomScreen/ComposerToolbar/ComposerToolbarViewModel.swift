@@ -629,6 +629,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         case (.recordVoiceMessage, .default), (.previewVoiceMessage(_, _, isUploading: false), .default):
             guard let voiceMessageReply = state.voiceMessageReply else { break }
             // The voice message was discarded, go back to replying without popping the keyboard.
+            voiceMessageRecordingObserver = nil
             state.voiceMessageReply = nil
             state.composerMode = voiceMessageReply.composerMode
             return
@@ -649,6 +650,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
                 .removeDuplicates()
                 .weakAssign(to: \.state.voiceMessageHasAudio, on: self)
         case .edit, .reply:
+            voiceMessageRecordingObserver = nil
             // Focus composer when switching to reply/edit
             state.bindings.composerFocused = true
         }
