@@ -1,0 +1,882 @@
+diff --git a/crates/matrix-sdk/tests/integration/media.rs b/crates/matrix-sdk/tests/integration/media.rs
+index 303fca036..2a1de92a4 100644
+--- a/crates/matrix-sdk/tests/integration/media.rs
++++ b/crates/matrix-sdk/tests/integration/media.rs
+@@ -546,3 +546,584 @@ async fn test_get_media_preview_disabled_by_server() {
+ 
+     assert!(client.media().get_media_preview("https://matrix.org", None).await.is_err());
+ }
++
++#[cfg(feature = "e2e-encryption")]
++mod floe {
++    use std::io::{Cursor, Read};
++
++    use matrix_sdk::{
++        media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
++        test_utils::mocks::MatrixMockServer,
++    };
++    use matrix_sdk_base::crypto::AttachmentEncryptor;
++    use matrix_sdk_test::async_test;
++    use ruma::{
++        events::room::{EncryptedFile, MediaSource, message::VideoMessageEventContent},
++        owned_mxc_uri,
++        serde::Base64,
++        uint,
++    };
++    use serde_json::json;
++
++    // Independent `com.beeper.floe.v1` (MSC4571) known-answer test vectors
++    // produced with the Snowflake reference Go FLOE implementation
++    // (`Snowflake-Labs/floe-specification`, Apache-2.0) as vendored by
++    // `mautrix/go` (`crypto/floe`, Apache-2.0; `crypto/attachment/floe.go`,
++    // MPL-2.0) using `GCM256_IV256_4K` (AES-256-GCM, HKDF-SHA-384, 32-byte IV,
++    // 4096-byte segments) and empty AAD. The generator was cross-checked
++    // against Snowflake's `go_GCM256_IV256_64` KAT (also mirrored in
++    // `pythoncrazy/beeper-rs` `crates/beeper-core/tests/floe-kats`) and the
++    // MSC4571 example `floe_key`/`floe_header`. All keys, IVs, nonces, and
++    // URIs below are synthetic test fixtures.
++
++    const SINGLE_SEG_PLAINTEXT: &[u8] = b"Hello, Beeper FLOE single-segment attachment!";
++    const SINGLE_SEG_KEY: &str = "ERERERERERERERERERERERERERERERERERERERERERE";
++    const SINGLE_SEG_HEADER: &str = "AAAAABAAAAAAICIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiX7X3yp7o/eiCrIKa50Z7UcOBkgQIDlZdzV5pOKy0iQQ";
++    const SINGLE_SEG_SHA256: &str = "e34Td1H6/7kCW7F6m88qdRMIN28YRpBopbRInxnOcug";
++    const SINGLE_SEG_BODY_B64: &str = "AAAATTMzMzMzMzMzMzMzM/WOqjQL4sWfPp/xZPvPzOzIna99KbpsxbnDO/3l5TQoMh6soO3Aplpr4gN0+lmZqmZatD01m679A5XD7Co";
++
++    // 4100-byte plaintext (`(i * 31 + 7) & 0xff`) crossing the 4096-byte
++    // `ENC_SEG_LEN` boundary: segment 0 is a full 4096-byte internal segment
++    // (`0xFFFFFFFF` marker, 4064 plaintext bytes) and segment 1 is a 68-byte
++    // final segment (`0x00000044` marker, 36 plaintext bytes).
++    const MULTI_SEG_PLAINTEXT_LEN: usize = 4100;
++    const MULTI_SEG_KEY: &str = "REREREREREREREREREREREREREREREREREREREREREQ";
++    const MULTI_SEG_HEADER: &str = "AAAAABAAAAAAIFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVXunlOvz+25FUXSaXIM29wCCdiLPl0DxXFbst8wefnRQ";
++    const MULTI_SEG_SHA256: &str = "MbN9+rLNPKLAhiHFZIqSPxK2mD2BMSLAbxJHqBd7KA4";
++    const MULTI_SEG_BODY_B64: &str = concat!(
++        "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",
++    );
++
++    const THUMBNAIL_PLAINTEXT: &[u8] = b"FLOE-encrypted thumbnail bytes";
++    const THUMBNAIL_KEY: &str = "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c";
++    const THUMBNAIL_HEADER: &str = "AAAAABAAAAAAIIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIr2GBaXiLxKS8y1E8xVPb3GmDipyNLmn+ILnp648sH0E";
++    const THUMBNAIL_BODY_B64: &str =
++        "AAAAPpmZmZmZmZmZmZmZmfGVx56h0PxsSIuLi1RMKfaAHCXmAX7oG63rLrNMi8EsPgbLOYnFWW/X1uq3bAg";
++
++    #[async_test]
++    async fn test_get_media_content_floe_valid_hash_and_cache_hit() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().no_server_versions().build().await;
++
++        server
++            .mock_versions()
++            .with_versions(vec!["v1.11"])
++            .ok()
++            .named("versions")
++            .expect(1)
++            .mount()
++            .await;
++
++        let file = floe_encrypted_file(
++            "mxc://localhost/floe-multi-hash",
++            MULTI_SEG_KEY,
++            MULTI_SEG_HEADER,
++            Some(MULTI_SEG_SHA256),
++        );
++        assert_eq!(file.info.version(), "com.beeper.floe.v1");
++        assert!(!file.hashes.is_empty());
++
++        let request = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(file)),
++            format: MediaFormat::File,
++        };
++        let expected = multi_segment_plaintext();
++        let media = client.media();
++
++        // First fetch hits the loopback mock endpoint and decrypts across both
++        // FLOE segments.
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(decode_b64(MULTI_SEG_BODY_B64))
++                .named("get_floe_multi_valid_hash")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            let decrypted = media.get_media_content(&request, true).await.unwrap();
++            assert_eq!(decrypted, expected);
++        }
++
++        // Second fetch with `use_cache: true` must be served from the media
++        // cache without reaching the server.
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .error500()
++                .named("get_floe_multi_cached")
++                .expect(0)
++                .mount_as_scoped()
++                .await;
++
++            assert_eq!(media.get_media_content(&request, true).await.unwrap(), expected);
++            assert_eq!(media.get_cached_media_content(&request).await.unwrap().unwrap(), expected);
++        }
++    }
++
++    #[async_test]
++    async fn test_get_media_content_floe_omitted_hash_and_cache_hit() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().no_server_versions().build().await;
++
++        server
++            .mock_versions()
++            .with_versions(vec!["v1.11"])
++            .ok()
++            .named("versions")
++            .expect(1)
++            .mount()
++            .await;
++
++        let file = floe_encrypted_file(
++            "mxc://localhost/floe-omitted-hash",
++            SINGLE_SEG_KEY,
++            SINGLE_SEG_HEADER,
++            None,
++        );
++        assert_eq!(file.info.version(), "com.beeper.floe.v1");
++        assert!(file.hashes.is_empty());
++
++        let request = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(file)),
++            format: MediaFormat::File,
++        };
++        let media = client.media();
++
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(decode_b64(SINGLE_SEG_BODY_B64))
++                .named("get_floe_omitted_hash")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            let decrypted = media.get_media_content(&request, true).await.unwrap();
++            assert_eq!(decrypted, SINGLE_SEG_PLAINTEXT);
++        }
++
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .error500()
++                .named("get_floe_omitted_hash_cached")
++                .expect(0)
++                .mount_as_scoped()
++                .await;
++
++            assert_eq!(
++                media.get_media_content(&request, true).await.unwrap(),
++                SINGLE_SEG_PLAINTEXT
++            );
++            assert_eq!(
++                media.get_cached_media_content(&request).await.unwrap().unwrap(),
++                SINGLE_SEG_PLAINTEXT
++            );
++        }
++    }
++
++    #[async_test]
++    async fn test_get_media_content_floe_rejects_corrupted_data_without_poisoning_cache() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().no_server_versions().build().await;
++
++        server
++            .mock_versions()
++            .with_versions(vec!["v1.11"])
++            .ok()
++            .named("versions")
++            .expect(1)
++            .mount()
++            .await;
++
++        let media = client.media();
++
++        // 1. Corrupted AEAD tag byte (omitted hash so only FLOE segment
++        // authentication can reject it).
++        let omitted_hash_req = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(floe_encrypted_file(
++                "mxc://localhost/floe-corrupt-tag",
++                SINGLE_SEG_KEY,
++                SINGLE_SEG_HEADER,
++                None,
++            ))),
++            format: MediaFormat::File,
++        };
++        {
++            let mut corrupted_body = decode_b64(SINGLE_SEG_BODY_B64);
++            *corrupted_body.last_mut().unwrap() ^= 0x01;
++
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(corrupted_body)
++                .named("get_floe_corrupt_tag")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert!(media.get_media_content(&omitted_hash_req, true).await.is_err());
++            assert!(media.get_cached_media_content(&omitted_hash_req).await.unwrap().is_none());
++        }
++
++        // 2. Truncated multi-segment body: segment 0 is authentic, but the
++        // final segment is missing; no partial plaintext may enter the cache.
++        let truncated_req = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(floe_encrypted_file(
++                "mxc://localhost/floe-truncated-multi",
++                MULTI_SEG_KEY,
++                MULTI_SEG_HEADER,
++                None,
++            ))),
++            format: MediaFormat::File,
++        };
++        {
++            let mut truncated_body = decode_b64(MULTI_SEG_BODY_B64);
++            truncated_body.truncate(4096);
++
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(truncated_body)
++                .named("get_floe_truncated_multi")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert!(media.get_media_content(&truncated_req, true).await.is_err());
++            assert!(media.get_cached_media_content(&truncated_req).await.unwrap().is_none());
++        }
++
++        // 3. Corrupted `floe_header` tag with valid body bytes.
++        let bad_header_req = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(floe_encrypted_file(
++                "mxc://localhost/floe-corrupt-header",
++                SINGLE_SEG_KEY,
++                &flip_last_b64_byte(SINGLE_SEG_HEADER),
++                None,
++            ))),
++            format: MediaFormat::File,
++        };
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(decode_b64(SINGLE_SEG_BODY_B64))
++                .named("get_floe_corrupt_header")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert!(media.get_media_content(&bad_header_req, true).await.is_err());
++            assert!(media.get_cached_media_content(&bad_header_req).await.unwrap().is_none());
++        }
++
++        // 4. Valid FLOE ciphertext but mismatched `hashes.sha256`.
++        let wrong_hash_req = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(floe_encrypted_file(
++                "mxc://localhost/floe-wrong-hash",
++                SINGLE_SEG_KEY,
++                SINGLE_SEG_HEADER,
++                Some(&flip_last_b64_byte(SINGLE_SEG_SHA256)),
++            ))),
++            format: MediaFormat::File,
++        };
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(decode_b64(SINGLE_SEG_BODY_B64))
++                .named("get_floe_wrong_hash")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert!(media.get_media_content(&wrong_hash_req, true).await.is_err());
++            assert!(media.get_cached_media_content(&wrong_hash_req).await.unwrap().is_none());
++        }
++
++        // Recovery: fetching valid ciphertext for the previously failed MXC
++        // succeeds and caches cleanly.
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(decode_b64(SINGLE_SEG_BODY_B64))
++                .named("get_floe_recover")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert_eq!(
++                media.get_media_content(&omitted_hash_req, true).await.unwrap(),
++                SINGLE_SEG_PLAINTEXT
++            );
++            assert_eq!(
++                media.get_cached_media_content(&omitted_hash_req).await.unwrap().unwrap(),
++                SINGLE_SEG_PLAINTEXT
++            );
++        }
++    }
++
++    #[async_test]
++    async fn test_get_media_thumbnail_floe_encrypted() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().no_server_versions().build().await;
++
++        server
++            .mock_versions()
++            .with_versions(vec!["v1.11"])
++            .ok()
++            .named("versions")
++            .expect(1)
++            .mount()
++            .await;
++
++        let video_content: VideoMessageEventContent = serde_json::from_value(json!({
++            "body": "clip.mp4",
++            "file": {
++                "url": "mxc://localhost/floe-video-main",
++                "v": "com.beeper.floe.v1",
++                "floe_key": SINGLE_SEG_KEY,
++                "floe_header": SINGLE_SEG_HEADER,
++            },
++            "info": {
++                "mimetype": "video/mp4",
++                "thumbnail_file": {
++                    "url": "mxc://localhost/floe-video-thumb",
++                    "v": "com.beeper.floe.v1",
++                    "floe_key": THUMBNAIL_KEY,
++                    "floe_header": THUMBNAIL_HEADER,
++                },
++                "thumbnail_info": {
++                    "h": 180,
++                    "w": 320,
++                    "mimetype": "image/jpeg",
++                    "size": THUMBNAIL_PLAINTEXT.len(),
++                },
++            },
++        }))
++        .unwrap();
++
++        let settings = MediaThumbnailSettings::new(uint!(320), uint!(180));
++        let media = client.media();
++
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(decode_b64(THUMBNAIL_BODY_B64))
++                .named("get_floe_encrypted_thumbnail")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            let thumbnail =
++                media.get_thumbnail(&video_content, settings.clone(), true).await.unwrap().unwrap();
++            assert_eq!(thumbnail, THUMBNAIL_PLAINTEXT);
++        }
++
++        // Repeated thumbnail fetch is served from cache, and the `File` cache
++        // key for the thumbnail source remains distinct.
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .error500()
++                .named("get_floe_encrypted_thumbnail_cached")
++                .expect(0)
++                .mount_as_scoped()
++                .await;
++
++            let thumbnail =
++                media.get_thumbnail(&video_content, settings, true).await.unwrap().unwrap();
++            assert_eq!(thumbnail, THUMBNAIL_PLAINTEXT);
++
++            let thumb_as_file = MediaRequestParameters {
++                source: video_content.info.as_ref().unwrap().thumbnail_source.clone().unwrap(),
++                format: MediaFormat::File,
++            };
++            assert!(media.get_cached_media_content(&thumb_as_file).await.unwrap().is_none());
++        }
++    }
++
++    #[async_test]
++    async fn test_get_media_content_v2_encrypted_baseline() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().no_server_versions().build().await;
++
++        server
++            .mock_versions()
++            .with_versions(vec!["v1.11"])
++            .ok()
++            .named("versions")
++            .expect(1)
++            .mount()
++            .await;
++
++        // Standard v2 encrypted files must continue to reject omitted `hashes`.
++        assert!(
++            serde_json::from_value::<EncryptedFile>(json!({
++                "url": "mxc://localhost/v2-missing-hash",
++                "v": "v2",
++                "key": {
++                    "kty": "oct",
++                    "key_ops": ["encrypt", "decrypt"],
++                    "alg": "A256CTR",
++                    "k": "b50ACIv6LMn9AfMCFD1POJI_UAFWIclxAN1kWrEO2X8",
++                    "ext": true,
++                },
++                "iv": "AK1wyzigZtQAAAABAAAAKK",
++            }))
++            .is_err()
++        );
++
++        let plaintext = b"Standard Matrix v2 encrypted attachment baseline";
++        let mut cursor = Cursor::new(plaintext);
++        let mut encryptor = AttachmentEncryptor::new(&mut cursor);
++        let mut ciphertext = Vec::new();
++        encryptor.read_to_end(&mut ciphertext).unwrap();
++        let info = encryptor.finish();
++
++        let file = EncryptedFile::new(
++            owned_mxc_uri!("mxc://localhost/v2-baseline"),
++            info.encryption_info,
++            info.hashes,
++        );
++        let request = MediaRequestParameters {
++            source: MediaSource::Encrypted(Box::new(file)),
++            format: MediaFormat::File,
++        };
++        let media = client.media();
++
++        // Corrupted v2 ciphertext must fail and not poison the cache.
++        {
++            let mut corrupted = ciphertext.clone();
++            corrupted[0] ^= 0xff;
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(corrupted)
++                .named("get_v2_corrupted")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert!(media.get_media_content(&request, true).await.is_err());
++            assert!(media.get_cached_media_content(&request).await.unwrap().is_none());
++        }
++
++        // Valid v2 ciphertext decrypts and caches cleanly.
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(ciphertext)
++                .named("get_v2_valid")
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++
++            assert_eq!(media.get_media_content(&request, true).await.unwrap(), plaintext);
++        }
++
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .error500()
++                .named("get_v2_cached")
++                .expect(0)
++                .mount_as_scoped()
++                .await;
++
++            assert_eq!(media.get_media_content(&request, true).await.unwrap(), plaintext);
++        }
++    }
++
++    fn decode_b64(encoded: &str) -> Vec<u8> {
++        let decoded: Base64 = Base64::parse(encoded).expect("valid base64 test fixture");
++        decoded.as_bytes().to_vec()
++    }
++
++    fn flip_last_b64_byte(encoded: &str) -> String {
++        let mut bytes = decode_b64(encoded);
++        *bytes.last_mut().expect("non-empty fixture bytes") ^= 0x01;
++        let reencoded: Base64 = Base64::new(bytes);
++        reencoded.encode()
++    }
++
++    fn floe_encrypted_file(
++        mxc_uri: &str,
++        floe_key: &str,
++        floe_header: &str,
++        sha256: Option<&str>,
++    ) -> EncryptedFile {
++        let mut value = json!({
++            "url": mxc_uri,
++            "v": "com.beeper.floe.v1",
++            "floe_key": floe_key,
++            "floe_header": floe_header,
++        });
++        if let Some(hash) = sha256 {
++            value["hashes"] = json!({ "sha256": hash });
++        }
++        serde_json::from_value(value).expect("valid com.beeper.floe.v1 EncryptedFile JSON")
++    }
++
++    fn multi_segment_plaintext() -> Vec<u8> {
++        (0..MULTI_SEG_PLAINTEXT_LEN).map(|i| ((i * 31 + 7) & 0xff) as u8).collect()
++    }
++}
+diff --git a/crates/matrix-sdk-ui/tests/integration/timeline/media.rs b/crates/matrix-sdk-ui/tests/integration/timeline/media.rs
+index 901e1a714..bf5846983 100644
+--- a/crates/matrix-sdk-ui/tests/integration/timeline/media.rs
++++ b/crates/matrix-sdk-ui/tests/integration/timeline/media.rs
+@@ -28,10 +28,12 @@ use matrix_sdk::{
+ };
+ use matrix_sdk_test::{
+     JoinedRoomBuilder, TestResult, User, async_test, event_factory::EventFactory,
++    sync_timeline_event,
+ };
+ use matrix_sdk_ui::timeline::{
+     AttachmentConfig, AttachmentSource, EventSendState, EventTimelineItem, MediaUploadProgress,
+-    RoomExt, SendTarget, TimelineFocus,
++    MsgLikeContent, MsgLikeKind, RoomExt, SendTarget, TimelineDetails, TimelineFocus,
++    TimelineItemContent, default_event_filter,
+ };
+ #[cfg(feature = "unstable-msc4274")]
+ use matrix_sdk_ui::timeline::{GalleryConfig, GalleryItemInfo};
+@@ -39,9 +41,12 @@ use matrix_sdk_ui::timeline::{GalleryConfig, GalleryItemInfo};
+ use ruma::events::room::message::GalleryItemType;
+ use ruma::{
+     OwnedMxcUri, RoomId, event_id,
+-    events::room::{
+-        MediaSource,
+-        message::{MessageType, TextMessageEventContent},
++    events::{
++        AnyMessageLikeEventContent, AnySyncTimelineEvent,
++        room::{
++            MediaSource,
++            message::{MessageType, TextMessageEventContent},
++        },
+     },
+     mxc_uri, owned_mxc_uri, room_id, uint,
+ };
+@@ -1225,3 +1230,258 @@ async fn test_react_to_local_media() -> TestResult {
+     assert_pending!(timeline_stream);
+     Ok(())
+ }
++
++#[async_test]
++async fn test_floe_media_events_parse_and_preserve_timeline_features() -> TestResult {
++    // Synthetic `com.beeper.floe.v1` (MSC4571) fixtures generated via
++    // Snowflake/mautrix-go `GCM256_IV256_4K` with omitted `hashes`.
++    const FLOE_KEY: &str = "ERERERERERERERERERERERERERERERERERERERERERE";
++    const FLOE_HEADER: &str = "AAAAABAAAAAAICIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiX7X3yp7o/eiCrIKa50Z7UcOBkgQIDlZdzV5pOKy0iQQ";
++    const FLOE_THUMB_KEY: &str = "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c";
++    const FLOE_THUMB_HEADER: &str = "AAAAABAAAAAAIIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIr2GBaXiLxKS8y1E8xVPb3GmDipyNLmn+ILnp648sH0E";
++
++    let mock = MatrixMockServer::new().await;
++    let client = mock.client_builder().build().await;
++
++    mock.mock_room_state_encryption().plain().mount().await;
++
++    let room_id = room_id!("!floe-timeline:example.org");
++    let room = mock.sync_joined_room(&client, room_id).await;
++
++    let timeline = room.timeline().await?;
++    let (_, mut timeline_stream) = timeline.subscribe().await;
++
++    // Mirror the FFI `TimelineFilter::OnlyMessage` media filter used for media
++    // galleries/filtered timelines.
++    let media_timeline = room
++        .timeline_builder()
++        .event_filter(|event, room_version| {
++            default_event_filter(event, room_version)
++                && match event {
++                    AnySyncTimelineEvent::MessageLike(msg) => match msg.original_content() {
++                        Some(AnyMessageLikeEventContent::RoomMessage(content)) => matches!(
++                            content.msgtype,
++                            MessageType::Audio(_) | MessageType::Image(_) | MessageType::Video(_)
++                        ),
++                        _ => false,
++                    },
++                    _ => false,
++                }
++        })
++        .build()
++        .await?;
++    let (_, mut media_stream) = media_timeline.subscribe().await;
++
++    mock.sync_room(
++        &client,
++        JoinedRoomBuilder::new(room_id)
++            .add_timeline_event(sync_timeline_event!({
++                "type": "m.room.message",
++                "event_id": "$floe_voice",
++                "sender": "@alice:example.org",
++                "origin_server_ts": 1_700_000_001,
++                "content": {
++                    "msgtype": "m.audio",
++                    "body": "voice-note.ogg",
++                    "file": {
++                        "url": "mxc://localhost/floe-voice-note",
++                        "v": "com.beeper.floe.v1",
++                        "floe_key": FLOE_KEY,
++                        "floe_header": FLOE_HEADER,
++                    },
++                    "info": {
++                        "duration": 3200,
++                        "mimetype": "audio/ogg",
++                        "size": 45,
++                    },
++                    "org.matrix.msc1767.audio": {
++                        "duration": 3200,
++                        "waveform": [10, 40, 80, 20],
++                    },
++                    "org.matrix.msc3245.voice": {},
++                },
++            }))
++            .add_timeline_event(sync_timeline_event!({
++                "type": "m.room.message",
++                "event_id": "$floe_video",
++                "sender": "@alice:example.org",
++                "origin_server_ts": 1_700_000_002,
++                "content": {
++                    "msgtype": "m.video",
++                    "body": "Initial caption",
++                    "filename": "clip.mp4",
++                    "file": {
++                        "url": "mxc://localhost/floe-video",
++                        "v": "com.beeper.floe.v1",
++                        "floe_key": FLOE_KEY,
++                        "floe_header": FLOE_HEADER,
++                    },
++                    "info": {
++                        "h": 720,
++                        "w": 1280,
++                        "mimetype": "video/mp4",
++                        "size": 45,
++                        "thumbnail_file": {
++                            "url": "mxc://localhost/floe-video-thumb",
++                            "v": "com.beeper.floe.v1",
++                            "floe_key": FLOE_THUMB_KEY,
++                            "floe_header": FLOE_THUMB_HEADER,
++                        },
++                        "thumbnail_info": {
++                            "h": 180,
++                            "w": 320,
++                            "mimetype": "image/jpeg",
++                            "size": 30,
++                        },
++                    },
++                },
++            }))
++            .add_timeline_event(sync_timeline_event!({
++                "type": "m.room.message",
++                "event_id": "$reply_to_voice",
++                "sender": "@bob:example.org",
++                "origin_server_ts": 1_700_000_003,
++                "content": {
++                    "msgtype": "m.text",
++                    "body": "Heard your voice note!",
++                    "m.relates_to": {
++                        "m.in_reply_to": {
++                            "event_id": "$floe_voice",
++                        },
++                    },
++                },
++            }))
++            .add_timeline_event(sync_timeline_event!({
++                "type": "m.room.message",
++                "event_id": "$edit_video",
++                "sender": "@alice:example.org",
++                "origin_server_ts": 1_700_000_004,
++                "content": {
++                    "msgtype": "m.video",
++                    "body": "* Edited caption",
++                    "filename": "clip.mp4",
++                    "file": {
++                        "url": "mxc://localhost/floe-video",
++                        "v": "com.beeper.floe.v1",
++                        "floe_key": FLOE_KEY,
++                        "floe_header": FLOE_HEADER,
++                    },
++                    "m.new_content": {
++                        "msgtype": "m.video",
++                        "body": "Edited caption",
++                        "filename": "clip.mp4",
++                        "file": {
++                            "url": "mxc://localhost/floe-video",
++                            "v": "com.beeper.floe.v1",
++                            "floe_key": FLOE_KEY,
++                            "floe_header": FLOE_HEADER,
++                        },
++                        "info": {
++                            "h": 720,
++                            "w": 1280,
++                            "mimetype": "video/mp4",
++                            "size": 45,
++                            "thumbnail_file": {
++                                "url": "mxc://localhost/floe-video-thumb",
++                                "v": "com.beeper.floe.v1",
++                                "floe_key": FLOE_THUMB_KEY,
++                                "floe_header": FLOE_THUMB_HEADER,
++                            },
++                            "thumbnail_info": {
++                                "h": 180,
++                                "w": 320,
++                                "mimetype": "image/jpeg",
++                                "size": 30,
++                            },
++                        },
++                    },
++                    "m.relates_to": {
++                        "rel_type": "m.replace",
++                        "event_id": "$floe_video",
++                    },
++                },
++            })),
++    )
++    .await;
++
++    assert_let_timeout!(Some(_) = timeline_stream.next());
++    assert_let_timeout!(Some(_) = media_stream.next());
++    assert_pending!(timeline_stream);
++    assert_pending!(media_stream);
++
++    // 1. Default timeline parses both FLOE events as typed `MsgLike` messages
++    // (never `FailedToParseMessageLike`), preserves voice metadata, applies
++    // the FLOE edit, and resolves the reply target.
++    let event_items: Vec<EventTimelineItem> =
++        timeline.items().await.into_iter().filter_map(|item| item.as_event().cloned()).collect();
++    assert_eq!(event_items.len(), 3);
++    for item in &event_items {
++        assert!(!matches!(item.content(), TimelineItemContent::FailedToParseMessageLike { .. }));
++    }
++
++    assert_eq!(event_items[0].event_id(), Some(event_id!("$floe_voice")));
++    assert_let!(
++        TimelineItemContent::MsgLike(MsgLikeContent {
++            kind: MsgLikeKind::Message(voice_msg),
++            ..
++        }) = event_items[0].content()
++    );
++    assert_let!(MessageType::Audio(audio) = voice_msg.msgtype());
++    assert!(audio.voice.is_some());
++    assert_let!(MediaSource::Encrypted(voice_file) = &audio.source);
++    assert_eq!(voice_file.info.version(), "com.beeper.floe.v1");
++    assert!(voice_file.hashes.is_empty());
++
++    assert_eq!(event_items[1].event_id(), Some(event_id!("$floe_video")));
++    assert_let!(
++        TimelineItemContent::MsgLike(MsgLikeContent {
++            kind: MsgLikeKind::Message(video_msg),
++            ..
++        }) = event_items[1].content()
++    );
++    assert!(video_msg.is_edited());
++    assert_let!(MessageType::Video(video) = video_msg.msgtype());
++    assert_eq!(video.filename(), "clip.mp4");
++    assert_eq!(video.caption(), Some("Edited caption"));
++    assert_let!(MediaSource::Encrypted(video_file) = &video.source);
++    assert_eq!(video_file.info.version(), "com.beeper.floe.v1");
++    assert!(video_file.hashes.is_empty());
++    assert_let!(
++        Some(MediaSource::Encrypted(thumb_file)) = &video.info.as_ref().unwrap().thumbnail_source
++    );
++    assert_eq!(thumb_file.info.version(), "com.beeper.floe.v1");
++    assert!(thumb_file.hashes.is_empty());
++
++    assert_eq!(event_items[2].event_id(), Some(event_id!("$reply_to_voice")));
++    assert_let!(
++        TimelineItemContent::MsgLike(MsgLikeContent {
++            kind: MsgLikeKind::Message(_),
++            in_reply_to: Some(in_reply_to),
++            ..
++        }) = event_items[2].content()
++    );
++    assert_eq!(in_reply_to.event_id, event_id!("$floe_voice"));
++    assert_let!(TimelineDetails::Ready(replied_to) = &in_reply_to.event);
++    assert_let!(
++        TimelineItemContent::MsgLike(MsgLikeContent {
++            kind: MsgLikeKind::Message(replied_msg),
++            ..
++        }) = &replied_to.content
++    );
++    assert_matches!(replied_msg.msgtype(), MessageType::Audio(_));
++
++    // 2. Media-only filtered timeline retains both FLOE voice and edited video
++    // events while excluding the text reply.
++    let media_items: Vec<EventTimelineItem> = media_timeline
++        .items()
++        .await
++        .into_iter()
++        .filter_map(|item| item.as_event().cloned())
++        .collect();
++    assert_eq!(media_items.len(), 2);
++    assert_eq!(media_items[0].event_id(), Some(event_id!("$floe_voice")));
++    assert_eq!(media_items[1].event_id(), Some(event_id!("$floe_video")));
++    assert!(media_items[1].content().as_message().unwrap().is_edited());
++
++    Ok(())
++}
