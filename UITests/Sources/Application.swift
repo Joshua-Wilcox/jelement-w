@@ -32,6 +32,23 @@ enum Application {
         return app
     }
     
+    /// Launches a mock screen for non-snapshot functional smoke tests on any compatible simulator runtime.
+    static func launchForSmokeTest(_ identifier: UITestsScreenIdentifier, disableTimelineAccessibility: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        
+        var launchEnvironment = [
+            "UI_TESTS_SCREEN": identifier.rawValue
+        ]
+        
+        if disableTimelineAccessibility {
+            launchEnvironment["UI_TESTS_DISABLE_TIMELINE_ACCESSIBILITY"] = "1"
+        }
+        
+        app.launchEnvironment = launchEnvironment
+        app.launch()
+        return app
+    }
+    
     private static func checkEnvironments() {
         let requirediPhoneSimulator = "iPhone18,3" // iPhone 17
         let requirediPadSimulator = "iPad15,7" // iPad (A16)

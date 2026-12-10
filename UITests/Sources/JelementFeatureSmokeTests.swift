@@ -1,0 +1,495 @@
+//
+// Copyright 2026 Element Creations Ltd.
+//
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+// Please see LICENSE files in the repository root for full details.
+//
+
+import XCTest
+
+@MainActor
+final class JelementFeatureSmokeTests: XCTestCase {
+    private enum Constants {
+        static let foundationRoomName = "Foundation 🔭🪐🌌"
+        static let secondFoundationRoomName = "Second Foundation"
+        static let bridgedContactName = "Alex Rivera"
+        static let overriddenContactName = "Alex (Work)"
+        static let profileOverrideName = "Alex Custom"
+        static let timeout: TimeInterval = 5.0
+    }
+    
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+    
+    // MARK: - Session Navigation, Filters, Room Details & Member Profiles
+    
+    func testSessionNavigationRoomDetailsAndMemberProfile() {
+        let app = Application.launchForSmokeTest(.jelementSmokeSession)
+        
+        let foundationRoom = app.buttons[A11yIdentifiers.homeScreen.roomName(Constants.foundationRoomName)]
+        let bridgedRoom = app.buttons[A11yIdentifiers.homeScreen.roomName(Constants.bridgedContactName)]
+        XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(bridgedRoom.waitForExistence(timeout: Constants.timeout))
+        
+        // Filtering by People keeps the Beeper-bridged DM and hides group rooms.
+        let peopleFilter = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'People'")).firstMatch
+        XCTAssertTrue(peopleFilter.waitForExistence(timeout: Constants.timeout))
+        peopleFilter.tap(.center)
+        
+        XCTAssertTrue(foundationRoom.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(bridgedRoom.exists)
+        
+        let clearFiltersButton = app.buttons["Clear filters"]
+        XCTAssertTrue(clearFiltersButton.waitForExistence(timeout: Constants.timeout))
+        clearFiltersButton.tap(.center)
+        XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
+        
+        // Open the room and verify timeline accessibility exposes messages.
+        foundationRoom.tap(.center)
+        let roomHeader = app.buttons[A11yIdentifiers.roomScreen.name]
+        XCTAssertTrue(roomHeader.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[Constants.foundationRoomName].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(element(containing: "Hey there 👋", in: app).waitForExistence(timeout: Constants.timeout))
+        
+        // Open room details and navigate into room members list.
+        roomHeader.tap(.center)
+        let peopleButton = app.buttons[A11yIdentifiers.roomDetailsScreen.people]
+        scrollToElement(peopleButton, in: app)
+        peopleButton.tap(.center)
+        
+        let aliceMember = app.buttons[A11yIdentifiers.roomMembersListScreen.member("@alice:matrix.org")]
+        let bobMember = app.buttons[A11yIdentifiers.roomMembersListScreen.member("@bob:matrix.org")]
+        XCTAssertTrue(aliceMember.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(bobMember.waitForExistence(timeout: Constants.timeout))
+        
+        // Search filters the member list down to Alice only.
+        let memberSearch = app.searchFields.firstMatch
+        XCTAssertTrue(memberSearch.waitForExistence(timeout: Constants.timeout))
+        memberSearch.clearAndTypeText("alice\n", app: app)
+        
+        XCTAssertTrue(bobMember.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(aliceMember.waitForExistence(timeout: Constants.timeout))
+        
+        // Open member action sheet and view profile details.
+        aliceMember.tap(.center)
+        let viewProfileButton = app.buttons[A11yIdentifiers.manageRoomMemberSheet.viewProfile]
+        XCTAssertTrue(viewProfileButton.waitForExistence(timeout: Constants.timeout))
+        viewProfileButton.tap(.center)
+        
+        XCTAssertTrue(app.staticTexts["Alice"].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["@alice:matrix.org"].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.roomMemberDetailsScreen.directChat].waitForExistence(timeout: Constants.timeout))
+        
+        // Unwind back to the chats list.
+        tapBackButton(labeled: "People", in: app)
+        tapBackButton(labeled: "Room info", in: app)
+        tapBackButton(labeled: "Chat", in: app)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            tapBackButton(labeled: "Chats", in: app)
+        }
+        XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    // MARK: - Global Search Navigation
+    
+    func testGlobalSearchBreadcrumbsAndRoomNavigation() {
+        let app = Application.launchForSmokeTest(.jelementSmokeSession)
+        
+        let searchTab = app.buttons[A11yIdentifiers.homeTabs.search].firstMatch
+        XCTAssertTrue(searchTab.waitForExistence(timeout: Constants.timeout))
+        searchTab.tap(.center)
+        
+        XCTAssertTrue(app.staticTexts["Recent searches"].waitForExistence(timeout: Constants.timeout))
+        let queryBreadcrumb = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second'")).firstMatch
+        XCTAssertTrue(queryBreadcrumb.waitForExistence(timeout: Constants.timeout))
+        
+        // Selecting a recent query executes both room filtering and segmented tab switching.
+        queryBreadcrumb.tap(.center)
+        
+        let matchingRoom = app.buttons[A11yIdentifiers.searchScreen.roomName(Constants.secondFoundationRoomName)].firstMatch
+        let nonMatchingRoom = app.buttons[A11yIdentifiers.searchScreen.roomName(Constants.foundationRoomName)].firstMatch
+        XCTAssertTrue(matchingRoom.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(nonMatchingRoom.exists)
+        
+        let messagesSegment = app.buttons["Messages"].firstMatch
+        XCTAssertTrue(messagesSegment.waitForExistence(timeout: Constants.timeout))
+        messagesSegment.tap(.center)
+        XCTAssertTrue(element(containing: "Second Foundation telemetry check.", in: app).waitForExistence(timeout: Constants.timeout))
+        
+        let chatsSegment = app.buttons["Chats"].firstMatch
+        XCTAssertTrue(chatsSegment.waitForExistence(timeout: Constants.timeout))
+        chatsSegment.tap(.center)
+        XCTAssertTrue(matchingRoom.waitForExistence(timeout: Constants.timeout))
+        
+        // Selecting the search result opens the room on the Chats tab.
+        matchingRoom.tap(.center)
+        XCTAssertTrue(app.buttons[Constants.secondFoundationRoomName].waitForExistence(timeout: Constants.timeout))
+    }
+    
+    // MARK: - Per-Chat Backgrounds
+    
+    func testChatBackgroundSelectionPersistenceAndCancel() {
+        let app = Application.launchForSmokeTest(.jelementSmokeSession)
+        
+        let foundationRoom = app.buttons[A11yIdentifiers.homeScreen.roomName(Constants.foundationRoomName)]
+        XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
+        foundationRoom.tap(.center)
+        
+        let roomHeader = app.buttons[A11yIdentifiers.roomScreen.name]
+        XCTAssertTrue(roomHeader.waitForExistence(timeout: Constants.timeout))
+        roomHeader.tap(.center)
+        
+        let chatBackgroundRow = app.buttons["Chat background"]
+        scrollToElement(chatBackgroundRow, in: app)
+        chatBackgroundRow.tap(.center)
+        
+        let defaultOption = app.buttons["Default"]
+        let blueOption = app.buttons["Blue"]
+        let purpleOption = app.buttons["Purple"]
+        let saveButton = app.buttons["Save"]
+        let cancelButton = app.buttons["Cancel"]
+        
+        XCTAssertTrue(defaultOption.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(blueOption.exists)
+        XCTAssertTrue(app.buttons["Green"].exists)
+        XCTAssertTrue(purpleOption.exists)
+        XCTAssertTrue(app.buttons["Choose photo"].exists)
+        
+        // Initial selection starts on Default.
+        assertSelected(defaultOption, isSelected: true)
+        assertSelected(blueOption, isSelected: false)
+        
+        // Selecting Blue and saving persists across reopening the editor.
+        blueOption.tap(.center)
+        assertSelected(blueOption, isSelected: true)
+        assertSelected(defaultOption, isSelected: false)
+        saveButton.tap(.center)
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        scrollToElement(chatBackgroundRow, in: app)
+        chatBackgroundRow.tap(.center)
+        XCTAssertTrue(blueOption.waitForExistence(timeout: Constants.timeout))
+        assertSelected(blueOption, isSelected: true)
+        
+        // Selecting Purple and cancelling discards the unsaved change.
+        purpleOption.tap(.center)
+        assertSelected(purpleOption, isSelected: true)
+        cancelButton.tap(.center)
+        XCTAssertTrue(cancelButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        scrollToElement(chatBackgroundRow, in: app)
+        chatBackgroundRow.tap(.center)
+        XCTAssertTrue(blueOption.waitForExistence(timeout: Constants.timeout))
+        assertSelected(blueOption, isSelected: true)
+        
+        // Resetting back to Default persists cleanly.
+        defaultOption.tap(.center)
+        assertSelected(defaultOption, isSelected: true)
+        saveButton.tap(.center)
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        scrollToElement(chatBackgroundRow, in: app)
+        chatBackgroundRow.tap(.center)
+        XCTAssertTrue(defaultOption.waitForExistence(timeout: Constants.timeout))
+        assertSelected(defaultOption, isSelected: true)
+        cancelButton.tap(.center)
+        XCTAssertTrue(cancelButton.waitForNonExistence(timeout: Constants.timeout))
+    }
+    
+    // MARK: - Local Contact Overrides
+    
+    func testLocalContactOverrideFromBridgedRoomDetails() {
+        let app = Application.launchForSmokeTest(.jelementSmokeSession)
+        
+        let originalRow = app.buttons[A11yIdentifiers.homeScreen.roomName(Constants.bridgedContactName)]
+        let overriddenRow = app.buttons[A11yIdentifiers.homeScreen.roomName(Constants.overriddenContactName)]
+        XCTAssertTrue(originalRow.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(overriddenRow.exists)
+        
+        originalRow.tap(.center)
+        XCTAssertTrue(app.buttons[Constants.bridgedContactName].waitForExistence(timeout: Constants.timeout))
+        
+        let roomHeader = app.buttons[A11yIdentifiers.roomScreen.name]
+        XCTAssertTrue(roomHeader.waitForExistence(timeout: Constants.timeout))
+        roomHeader.tap(.center)
+        
+        let editLocalContactRow = app.buttons["Edit local contact"]
+        scrollToElement(editLocalContactRow, in: app)
+        editLocalContactRow.tap(.center)
+        
+        let nameField = app.textFields.firstMatch
+        let clearNameButton = app.buttons["Use profile name"]
+        let saveButton = app.buttons["Save"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["These changes are only visible to you on this device."].exists)
+        XCTAssertFalse(clearNameButton.exists)
+        
+        // Entering a local name reveals the clear action and propagates on save.
+        nameField.clearAndTypeText(Constants.overriddenContactName, app: app)
+        XCTAssertTrue(clearNameButton.waitForExistence(timeout: Constants.timeout))
+        saveButton.tap(.center)
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        tapBackButton(labeled: "Chat", in: app)
+        XCTAssertTrue(app.buttons[Constants.overriddenContactName].waitForExistence(timeout: Constants.timeout))
+        
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            tapBackButton(labeled: "Chats", in: app)
+        }
+        XCTAssertTrue(overriddenRow.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(originalRow.exists)
+        
+        // Reopening and clearing the local name restores the original contact name.
+        overriddenRow.tap(.center)
+        XCTAssertTrue(roomHeader.waitForExistence(timeout: Constants.timeout))
+        roomHeader.tap(.center)
+        scrollToElement(editLocalContactRow, in: app)
+        editLocalContactRow.tap(.center)
+        
+        XCTAssertTrue(clearNameButton.waitForExistence(timeout: Constants.timeout))
+        clearNameButton.tap(.center)
+        XCTAssertTrue(clearNameButton.waitForNonExistence(timeout: Constants.timeout))
+        saveButton.tap(.center)
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        tapBackButton(labeled: "Chat", in: app)
+        XCTAssertTrue(app.buttons[Constants.bridgedContactName].waitForExistence(timeout: Constants.timeout))
+        
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            tapBackButton(labeled: "Chats", in: app)
+        }
+        XCTAssertTrue(originalRow.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(overriddenRow.exists)
+    }
+    
+    func testLocalContactOverrideFromUserProfile() {
+        let app = Application.launchForSmokeTest(.jelementSmokeUserProfile)
+        
+        XCTAssertTrue(app.staticTexts[Constants.bridgedContactName].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["@alex:example.org"].exists)
+        
+        let editLocalContactRow = app.buttons["Edit local contact"]
+        XCTAssertTrue(editLocalContactRow.waitForExistence(timeout: Constants.timeout))
+        
+        // Cancelling leaves the profile display name unchanged.
+        editLocalContactRow.tap(.center)
+        let nameField = app.textFields.firstMatch
+        let cancelButton = app.buttons["Cancel"]
+        let saveButton = app.buttons["Save"]
+        let clearNameButton = app.buttons["Use profile name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: Constants.timeout))
+        nameField.clearAndTypeText(Constants.profileOverrideName, app: app)
+        cancelButton.tap(.center)
+        XCTAssertTrue(cancelButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts[Constants.bridgedContactName].waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(app.staticTexts[Constants.profileOverrideName].exists)
+        
+        // Saving immediately updates the profile header title.
+        editLocalContactRow.tap(.center)
+        XCTAssertTrue(nameField.waitForExistence(timeout: Constants.timeout))
+        nameField.clearAndTypeText(Constants.profileOverrideName, app: app)
+        saveButton.tap(.center)
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts[Constants.profileOverrideName].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["@alex:example.org"].exists)
+        
+        // Clearing restores the original profile name.
+        editLocalContactRow.tap(.center)
+        XCTAssertTrue(clearNameButton.waitForExistence(timeout: Constants.timeout))
+        clearNameButton.tap(.center)
+        XCTAssertTrue(clearNameButton.waitForNonExistence(timeout: Constants.timeout))
+        saveButton.tap(.center)
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts[Constants.bridgedContactName].waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(app.staticTexts[Constants.profileOverrideName].exists)
+    }
+    
+    // MARK: - Room Timeline Voice Transcription & Summary
+    
+    func testRoomTimelineVoiceTranscriptionAndRetry() {
+        let app = Application.launchForSmokeTest(.jelementSmokeVoiceTimeline, disableTimelineAccessibility: false)
+        
+        XCTAssertTrue(app.buttons["Voice Notes"].waitForExistence(timeout: Constants.timeout))
+        
+        let transcribeButton = app.buttons["Transcribe"]
+        let retryButton = app.buttons["Retry"]
+        let summariseButton = app.buttons["Summarise with Apple Intelligence"].firstMatch
+        let idleTranscript = app.staticTexts["Meet at 5pm and bring the Q4 deck."]
+        let retryErrorText = app.staticTexts["Couldn’t transcribe this voice message."]
+        let recoveredTranscript = app.staticTexts["Recovered transcript after retry."]
+        let unsupportedErrorText = app.staticTexts["Transcription isn’t available in your device’s language."]
+        
+        // Assert initial states inside the real RoomScreen bubble timeline with timeline accessibility enabled.
+        XCTAssertTrue(transcribeButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(retryButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(retryErrorText.exists)
+        XCTAssertTrue(unsupportedErrorText.exists)
+        XCTAssertFalse(idleTranscript.exists)
+        XCTAssertFalse(recoveredTranscript.exists)
+        XCTAssertFalse(summariseButton.exists)
+        
+        // Tapping Transcribe runs through TimelineViewModel -> TimelineInteractionHandler -> mock service.
+        transcribeButton.tap(.center)
+        XCTAssertTrue(transcribeButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(idleTranscript.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summariseButton.waitForExistence(timeout: Constants.timeout))
+        
+        // Tapping Retry recovers the failed voice note while unsupported language keeps no Retry button.
+        retryButton.tap(.center)
+        XCTAssertTrue(retryButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(retryErrorText.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(recoveredTranscript.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(unsupportedErrorText.exists)
+        
+        // Verify the room composer exposes record without invoking live microphone capture.
+        XCTAssertTrue(app.buttons["Record voice message."].waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testRoomTimelineVoiceSummaryStatesAndCancel() {
+        let app = Application.launchForSmokeTest(.jelementSmokeVoiceSummaryTimeline, disableTimelineAccessibility: false)
+        
+        XCTAssertTrue(app.buttons["Voice Summaries"].waitForExistence(timeout: Constants.timeout))
+        
+        // Completed Apple Intelligence summary renders main points and attribution inside the real room timeline.
+        XCTAssertTrue(app.staticTexts["Main points"].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["Arriving at 5pm."].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["Bring the slides for tomorrow’s meeting."].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.staticTexts["Generated on this device with Apple Intelligence."].waitForExistence(timeout: Constants.timeout))
+        
+        // Cancelling an in-flight summary returns it to idle while preserving its transcript.
+        let loadingTranscript = app.staticTexts["Long voice note awaiting summary."]
+        let summarisingIndicator = element(containing: "Summarising…", in: app)
+        let cancelSummaryButton = app.buttons["Cancel"]
+        let summariseButton = app.buttons["Summarise with Apple Intelligence"]
+        
+        XCTAssertTrue(loadingTranscript.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summarisingIndicator.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(cancelSummaryButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(summariseButton.exists)
+        
+        cancelSummaryButton.tap(.center)
+        XCTAssertTrue(cancelSummaryButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summarisingIndicator.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(loadingTranscript.exists)
+        XCTAssertTrue(summariseButton.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    // MARK: - Media Events Files Tab Voice Transcription
+    
+    func testMediaFilesVoiceTranscriptionAndSummaryCancel() {
+        let app = Application.launchForSmokeTest(.jelementSmokeMediaFilesVoice, disableTimelineAccessibility: false)
+        
+        let filesSegment = app.buttons["Files"].firstMatch
+        XCTAssertTrue(filesSegment.waitForExistence(timeout: Constants.timeout))
+        filesSegment.tap(.center)
+        
+        let transcribeButton = app.buttons["Transcribe"]
+        let cancelSummaryButton = app.buttons["Cancel"]
+        let summariseButton = app.buttons["Summarise with Apple Intelligence"].firstMatch
+        let idleTranscript = app.staticTexts["Meet at 5pm and bring the Q4 deck."]
+        let loadingTranscript = app.staticTexts["Long voice note awaiting summary."]
+        let summarisingIndicator = element(containing: "Summarising…", in: app)
+        
+        XCTAssertTrue(transcribeButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(cancelSummaryButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summarisingIndicator.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(idleTranscript.exists)
+        XCTAssertFalse(summariseButton.exists)
+        
+        // Transcribing directly inside the Files list reveals transcript and summary affordance.
+        transcribeButton.tap(.center)
+        XCTAssertTrue(transcribeButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(idleTranscript.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summariseButton.waitForExistence(timeout: Constants.timeout))
+        
+        // Cancelling the loading summary in the Files list preserves the transcript.
+        cancelSummaryButton.tap(.center)
+        XCTAssertTrue(cancelSummaryButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summarisingIndicator.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(loadingTranscript.exists)
+    }
+    
+    // MARK: - Voice Recording Pause/Resume Affordances
+    
+    func testVoiceComposerPauseResumeAndDeleteAffordances() {
+        let app = Application.launchForSmokeTest(.jelementSmokeVoiceComposer)
+        
+        let recordButton = app.buttons["Record voice message."]
+        let pauseButton = app.buttons["Pause recording"]
+        let resumeButton = app.buttons["Resume recording"]
+        let playPreviewButton = app.buttons["Play"]
+        let deleteButton = app.buttons["Delete"]
+        let sendButton = app.buttons[A11yIdentifiers.roomScreen.sendButton]
+        
+        // Start state: default composer shows record button only.
+        XCTAssertTrue(recordButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(pauseButton.exists)
+        XCTAssertFalse(resumeButton.exists)
+        XCTAssertFalse(deleteButton.exists)
+        
+        // Start synthetic recording: floating pause button, delete button, and enabled send appear.
+        recordButton.tap(.center)
+        XCTAssertTrue(pauseButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(sendButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(sendButton.isEnabled)
+        XCTAssertTrue(recordButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        // Pause recording: transitions to preview with floating resume button and preview playback control.
+        pauseButton.tap(.center)
+        XCTAssertTrue(resumeButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(playPreviewButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(pauseButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(deleteButton.exists)
+        
+        // Resume recording: transitions back to recording with pause button restored.
+        resumeButton.tap(.center)
+        XCTAssertTrue(pauseButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(resumeButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(playPreviewButton.waitForNonExistence(timeout: Constants.timeout))
+        
+        // Delete recording: resets cleanly back to default composer without sending.
+        deleteButton.tap(.center)
+        XCTAssertTrue(recordButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(pauseButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(resumeButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(deleteButton.waitForNonExistence(timeout: Constants.timeout))
+    }
+    
+    // MARK: - Helpers
+    
+    private func element(containing substring: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", substring))
+            .firstMatch
+    }
+    
+    private func scrollToElement(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 5) {
+        var attempts = 0
+        while !element.exists || !element.isHittable, attempts < maxSwipes {
+            app.swipeUp()
+            attempts += 1
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: Constants.timeout), "Expected \(element) to exist after scrolling.")
+    }
+    
+    private func assertSelected(_ element: XCUIElement, isSelected: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate(format: "selected == %@", NSNumber(value: isSelected))
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        let result = XCTWaiter.wait(for: [expectation], timeout: Constants.timeout)
+        XCTAssertEqual(result, .completed, "Expected \(element) selected state to become \(isSelected).", file: file, line: line)
+    }
+    
+    private func tapBackButton(labeled label: String, in app: XCUIApplication) {
+        let backButton = app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' AND (label == %@ OR label == 'Back')", label)).firstMatch
+        if backButton.waitForExistence(timeout: Constants.timeout) {
+            backButton.tap(.center)
+            return
+        }
+        
+        let fallbackButton = app.navigationBars.buttons[label].firstMatch
+        XCTAssertTrue(fallbackButton.waitForExistence(timeout: Constants.timeout), "Expected back button '\(label)' to exist.")
+        fallbackButton.tap(.center)
+    }
+}
