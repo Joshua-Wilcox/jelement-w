@@ -45,6 +45,15 @@ Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-0069
 | S05 | [iOS 4.5.5 changelog](https://www.beeper.com/changelog/ios/4.5.5-39037), 7 December 2026 | Current reference release; translation action and several timeline/voice fixes. |
 | S06 | [June iOS redesign](https://blog.beeper.com/2026/06/23/beeper-june/), 23 June 2026 | [Inspected UI montage](https://blog.beeper.com/wp-content/uploads/2026/06/ios-ux.png): chat density, header, composer, media panel and bulk actions. |
 | S07 | [2026 blog archive](https://blog.beeper.com/2026/) | Finds dated posts on labels/merging, request folders, sounds and other additions; cite individual posts in final inventory where available. |
+| S08 | [Beeper server account-data implementation](https://github.com/beeper/synapse/blob/41717268d184439e375ff783c1379eb27231dc1e/synapse/rest/client/account_data.py#L323), pinned source | Primary evidence for archive writes, explicit unread and batch archive; does not prove client-side folder classification. Read with fork-explicit GitHub API when web fetch failed. |
+| S09 | [Send Later guide](https://help.beeper.com/beeper-plus/send-later-getting-started-guide) | iOS uses plus then Schedule; pending schedule is device-local and requires that device connected/running. Android long-press-send is not iOS proof. |
+| S10 | [Incognito guide](https://help.beeper.com/en_US/beeper-plus/incognito-mode-getting-started-guide) | Settings are per device; explicit read/reply syncs. Typing setting is separate. No current evidence for per-chat iOS incognito. |
+| S11 | [Chat Reminders guide](https://help.beeper.com/beeper-plus/chat-reminders-getting-started-guide) | Cross-device reminder, optional archive, reply-sensitive versus regardless behaviour. Matrix wire schema still unknown. |
+| S12 | [Start a New Chat on iOS](https://help.beeper.com/en_US/ios/beeper-ios-start-a-new-chat) | Name/number lookup followed by available-network selection; network capability restrictions apply. |
+| S13 | [Getting Started on iOS](https://help.beeper.com/en_US/ios/beeper-mobile-getting-started-guide) | Explicit confirmation that swiping left in a conversation reveals timestamps. |
+| S14 | [Focus modes and Labels](https://help.beeper.com/en_US/ios/beeper-ios-using-focus-modes-with-beeper) | Additional missing feature: label-based Focus Filters on iPhone/iPad. P3 after core messaging. |
+| S15 | [Per-chat notification sounds](https://help.beeper.com/en_US/ios/how-do-i-set-a-notification-sound-for-a-chat-on-beeper-ios) | Silent retains notification/count; differs from mute. Merged chat has one sound. |
+| S16 | [Translate on iOS](https://help.beeper.com/en_US/ios/how-to-translate-a-message-on-beeper-ios) | Additional current feature: Apple translation sheet for selectable message text/captions, from 4.5.5. |
 
 Public reference images were downloaded outside the app at `/private/tmp/beeper-parity-references/`: seven `appstore-iphone-N.jpg` images, `ios-ux-june-2026.png`, `preferences-2026-12.png`, and source metadata `itunes.json`. These are research-only, not assets to ship. Parent visually inspected all seven App Store images and both primary-source UI images.
 
@@ -55,6 +64,19 @@ Public reference images were downloaded outside the app at `/private/tmp/beeper-
 - Conversation image 3 and S06: blue outgoing and pale-grey incoming bubbles, generous rounded corners, compact gaps, reactions overlapping a bubble edge, centred contact header. **No visible bubble tails in these examples**; the user's tail hypothesis remains unconfirmed. S06 shows sender names and avatars for group messages and separate read text below a group. (Observed, high.)
 - S06 composer: separate circular plus control, a rounded text capsule, waveform/record control, send arrow when text is present, and a compact emoji suggestion strip above the keyboard. Media panel shows recent thumbnails and labelled photo/camera/file actions. (Observed, high.)
 - S02 Preferences screenshot: minimal/count inbox modes, show/colour network icons, bridge labels, system/light/dark themes, chat wallpaper, optional member-name-change display and optional hiding of deleted messages. (Observed, high.)
+
+### Conflicting or incomplete evidence
+
+- S01 says iOS has no dedicated Drafts folder, but current App Store iPhone image 4 visibly offers a Drafts search shortcut. Record that shortcut as observed and the blanket exclusion as likely stale; do not repeat the exclusion as current fact.
+- Older subscription FAQ text limits cloud accounts to one per network; October 2026 blog/current listing explicitly advertise multiple cloud accounts. Use the newer dated evidence for capability planning.
+- Mute descriptions vary between suppressing all notifications and allowing mentions/replies. Implement no assumed Beeper notification policy without checking current bridge/server rules and document live verification needs.
+- Public marketing images cannot establish transition timing, context-menu blur, haptics, VoiceOver behaviour or large-text layout. Those require additional visual sources or explicit uncertainty.
+
+### Existing remote ideas reviewed
+
+All six `origin/codex/*` branches (bridge DMs, sliding sync, icon, contact overrides, backgrounds and voice summaries) are already ancestors of the required baseline. No duplicate implementation is needed.
+
+`origin/copilot/add-low-priority-context-menu-action` has one unmerged commit, `a4883e2a5`. Its diff was inspected: it propagates `isLowPriority`, wraps `setIsLowPriority`, and adds a home context action, but does not implement archive, network badges, a pin grid or Beeper mute policy. It also manually removes opposite tags despite the pinned Rust SDK already doing that in `Room::set_is_favourite`/`set_is_low_priority`. Adapt the useful shape after research; do not merge its old generated mocks or introduce redundant tag writes and log-only failures.
 
 ## Inventory and fork gap audit
 
@@ -76,6 +98,10 @@ Sizes: S = small contained change, M = several related layers, L = substantial s
 | Composer/media panel | S06 / high | Detailed composer audit pending | Preserve existing recording/transcription; style after inbox foundation. M / P1 |
 | Global search | S01/S04 image 4 / high | Dedicated global-search flow exists (home model note); detailed audit pending | Classify content/network gaps before implementation. L / P2 |
 | Labels and merged chats | S04/S07 / high | Audit pending | Added to inventory because absent from starting list; wire protocol and room identity need research. XL / P2 |
+| Persisted drafts | S03 text sync; S04 iPhone Drafts shortcut / high | `ComposerDraftService` uses joined-room save/load/clear; Rust `room/mod.rs` stores `ComposerDraft` in the **local state store**, not room account data | Existing persistence must survive. Add list projection; synced Beeper schema still required. M/L / P0/P1 |
+| Incognito | S10 / high | `RoomScreenViewModel` selects public/private read receipts using `AccountSettings.sharePresence`; detailed typing/explicit-read audit pending | Separate privacy controls and clear behaviour; no invented per-chat server setting. M / P2 |
+| Horizontal timestamps | S13 / high | Detailed timeline gesture audit pending | Confirm gesture conflict with existing swipe-reply before changing it. M / P1 |
+| New chat network choice | S12 / high | Start-chat flow audit pending | Phone/name/network lookup gap depends on bridge APIs. L / P2 |
 
 ### Full research coverage still required
 
@@ -92,15 +118,17 @@ Each item below must become an evidence-backed row with current code location, g
 
 | State | Hypothesis awaiting source verification | Existing fork/SDK route |
 | --- | --- | --- |
-| Archive | Room account data `com.beeper.inbox.done`; content and timestamp rules unknown | No app model yet; inspect SDK raw account-data API or existing metadata sync sidecar. |
-| Pin | `m.tag` with `m.favourite`; ordering must be checked | `isFavourite` and SDK set-favourite calls exist. |
-| Low priority | `m.tag` with `m.lowpriority`; mute policy distinct from tag | Filter exists; remote implementation branch available for inspection. |
-| Mark unread | Matrix explicit-unread account data, exact unstable/stable type pending | Existing SDK mark unread/read proxy methods. |
+| Archive | **S08 confirmed:** room account data `com.beeper.inbox.done`, `updated_ts` and `at_ts` in milliseconds; optional `at_order`. Server inbox endpoint creates `at_ts = serverNow + done.at_delta` (default 0). Effective classification and unarchive rules still require client/source evidence. | Swift FFI exposes only typed fully-read/marked-unread/tag room account data, no arbitrary room account-data getter/writer. Consider extending existing metadata sidecar, without a new SDK rebuild. |
+| Pin | `m.tag` with `m.favourite`; Ruma/mautrix verification and ordering still pending | Pinned Rust `room/mod.rs` confirms `set_is_favourite(true, tag_order)` sets favourite and removes low-priority tag. |
+| Low priority | `m.tag` with `m.lowpriority`; mute policy distinct from tag | Pinned Rust confirms set-low-priority removes favourite. Filter exists; remote implementation branch inspected. |
+| Mark unread | **S08 confirmed:** room account data `m.marked_unread`, `{"unread": bool, "ts": serverNow}` through inbox endpoint. | SDK `set_unread_flag` writes `MarkedUnreadEventContent`; reads stable and unstable types. Confirm compatibility with server timestamp handling. |
 | Mute/timed mute | Push rules plus possible Beeper timer state; unknown | Existing notification mode. |
 | Reminders/snooze | Unknown | No implementation authorised from guessed schema. |
 | Drafts | Current Beeper text drafts sync (S03); exact encrypted/plain schema unknown | Audit storage and SDK APIs. |
 | Labels/merged chats | Unknown | Must preserve room/contact identity if added. |
 | Incognito | Unknown global/per-room server state | Audit receipt/typing controls before proposing writes. |
+
+S08 server routes: `PUT /_matrix/client/unstable/com.beeper.inbox/user/{userID}/rooms/{roomID}/inbox_state` accepts `done`, `marked_unread` and `read_markers`. `POST /_matrix/client/unstable/com.beeper.inbox/batch_archive` takes `{"room_ids": [...]}` and writes one server timestamp to each room. The latter's docstring says PUT but the actual handler is **POST**; follow executable code. These are source observations, not assertions that this account's deployed server exposes them.
 
 ## Delivery sequence and ownership
 
