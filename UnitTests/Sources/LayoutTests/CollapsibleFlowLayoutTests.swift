@@ -173,6 +173,28 @@ struct CollapsibleFlowLayoutTests {
                                 CGRect(x: 0, y: 110, width: 44, height: 44)])
     }
     
+    @Test("Expand and add controls occupy separate rows when their combined targets exceed the width", arguments: [true, false])
+    func narrowListWithControls(collapsed: Bool) {
+        let targetSize = CGSize(width: 44, height: 44)
+        let flowLayout = CollapsibleReactionLayout(itemSpacing: 3, rowSpacing: 0, collapsed: collapsed, rowsBeforeCollapsible: 2)
+        var placedViews: [CGRect] = []
+        let subviews = createReactionLayoutSubviews(with: Array(repeating: targetSize, count: 6),
+                                                    expandCollapseSize: targetSize,
+                                                    addMoreSize: targetSize) { placedViews.append($0) }
+        let proposal = ProposedViewSize(width: 90, height: nil)
+        let subviewsMock = LayoutSubviewsMock(subviews: subviews)
+        var cache: () = ()
+        
+        let size = flowLayout.sizeThatFits(proposal: proposal, subviews: subviewsMock, cache: &cache)
+        #expect(size == CGSize(width: 44, height: collapsed ? 132 : 352))
+        
+        flowLayout.placeSubviews(in: CGRect(origin: .zero, size: size), proposal: proposal, subviews: subviewsMock, cache: &cache)
+        let visibleViews = placedViews.filter { $0.width > 0 }
+        #expect(visibleViews.count == (collapsed ? 3 : 8))
+        #expect(visibleViews.allSatisfy { $0.maxX <= 90 })
+        #expect(Set(visibleViews.map(\.minY)).count == visibleViews.count)
+    }
+    
     private func createReactionLayoutSubviews(with sizes: [CGSize],
                                               expandCollapseSize: CGSize = CGSize(width: 100, height: 50),
                                               addMoreSize: CGSize = CGSize(width: 100, height: 50),

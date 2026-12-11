@@ -34,9 +34,9 @@ struct TimelineAppearance_Previews: PreviewProvider, TestablePreview {
     private static let groupViewModel = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: TimelineAppearanceSamples.messages)))
     
     private static let directViewModel: TimelineViewModel = {
-        let viewModel = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: Array(TimelineAppearanceSamples.messages.prefix(5)))))
-        viewModel.state.isDM = true
-        return viewModel
+        let roomProxy = JoinedRoomProxyMock(.init(name: "Alice", isDirect: true, hasOngoingCall: false, members: [.mockMe, .mockAlice]))
+        return TimelineViewModel.mock(timelineController: .init(.init(timelineItems: Array(TimelineAppearanceSamples.messages.prefix(5)))),
+                                      roomProxy: roomProxy)
     }()
     
     private static let warningsViewModel = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: TimelineAppearanceSamples.warnings)),
@@ -107,7 +107,13 @@ enum TimelineAppearanceSamples {
     }
     
     private static var reactions: [AggregatedReaction] {
-        Array(AggregatedReaction.mockReactions.prefix(3)) + [.mockReactionWithLongText, .mockReactionWithLongTextRTL]
+        let userID = RoomMemberProxyMock.mockMe.userID
+        return (Array(AggregatedReaction.mockReactions.prefix(4)) + [.mockReactionWithLongText, .mockReactionWithLongTextRTL])
+            .enumerated().map { index, reaction in
+                .init(accountOwnerID: userID,
+                      key: reaction.key,
+                      senders: reaction.senders + (index == 0 ? [.init(id: userID, timestamp: .mock)] : []))
+            }
     }
     
     private static func text(_ id: String,
