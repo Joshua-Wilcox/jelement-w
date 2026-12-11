@@ -13,9 +13,10 @@ struct BeeperInboxBudget {
     
     struct Lookup: Hashable {
         let roomID: String
-        let marker: BeeperArchiveMarker
-        let token: String
+        let marker: BeeperArchiveMarker?
+        let token: String?
         let history: Bool
+        var generation = 0
     }
     
     mutating func claim(_ lookup: Lookup) -> Bool {

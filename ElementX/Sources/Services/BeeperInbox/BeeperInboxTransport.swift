@@ -16,6 +16,8 @@ nonisolated enum BeeperInboxError: Error, Equatable {
 enum BeeperInboxAction { case archive, restore, markUnreadAndRestore }
 
 final class BeeperInboxTransport {
+    enum SyncError: Error { case rejectedCursor(String) }
+    
     enum Endpoint {
         case inbox(String), marker(String), unread(String), history(String), sync
         
@@ -69,19 +71,18 @@ final class BeeperInboxTransport {
         networkSession = session
     }
     
-    func archive(_ id: String, order: Int64?) async throws -> BeeperArchiveMarker? {
+    func archive(_ id: String, order: Int64?) async throws {
         let positive = order.flatMap { $0 > 0 ? $0 : nil }
-        do {
-            let done = positive.map { ["at_order": $0] } ?? [:]
-            _ = try await request(.inbox(id), body: ["done": done])
-            return nil
-        } catch BeeperInboxError.unsupported {
-            guard let positive else { throw BeeperInboxError.incomplete }
-            let milliseconds = Int64(now().timeIntervalSince1970 * 1000)
-            let marker = BeeperArchiveMarker(updated: milliseconds, timestamp: milliseconds, order: positive)
-            _ = try await request(.marker(id), body: ["updated_ts": milliseconds, "at_ts": milliseconds, "at_order": positive])
-            return marker
-        }
+        let done = positive.map { ["at_order": $0] } ?? [:]
+        _ = try await request(.inbox(id), body: ["done": done])
+    }
+    
+    func archiveWithAccountData(_ id: String, order: Int64) async throws -> BeeperArchiveMarker {
+        guard order > 0 else { throw BeeperInboxError.incomplete }
+        let milliseconds = Int64(now().timeIntervalSince1970 * 1000)
+        let marker = BeeperArchiveMarker(updated: milliseconds, timestamp: milliseconds, order: order)
+        _ = try await request(.marker(id), body: ["updated_ts": milliseconds, "at_ts": milliseconds, "at_order": order])
+        return marker
     }
     
     func marker(_ id: String) async throws -> BeeperMarkerUpdate {
@@ -120,6 +121,10 @@ final class BeeperInboxTransport {
         guard let http = response as? HTTPURLResponse else { throw BeeperInboxError.unconfirmed }
         if (200..<300).contains(http.statusCode) { return data }
         let error = try? JSONDecoder().decode(MatrixErrorBody.self, from: data)
+        if case .sync = endpoint, let since = query.first(where: { $0.name == "since" })?.value, http.statusCode == 400,
+           error?.error == "Invalid stream token" || error?.errcode == "M_UNKNOWN_POS" {
+            throw SyncError.rejectedCursor(since)
+        }
         switch http.statusCode {
         case 401: throw BeeperInboxError.unauthenticated
         case 403: throw BeeperInboxError.permissionDenied
@@ -155,9 +160,10 @@ final class BeeperInboxTransport {
     
     private struct MatrixErrorBody: Decodable {
         let errcode: String?
+        let error: String?
         let retryAfterMilliseconds: Int64?
         enum CodingKeys: String, CodingKey {
-            case errcode
+            case errcode, error
             case retryAfterMilliseconds = "retry_after_ms"
         }
     }

@@ -10,24 +10,37 @@ import Foundation
 import Testing
 
 struct BeeperInboxServiceTests {
-    @Test("A lost archive response is confirmed by GET before another attempt can advance the marker")
-    func unknownCommit() async throws {
-        let server = InboxServerFixture([.init(503), .init(200, #"{"updated_ts":false}"#), .init(200, #"{"updated_ts":9,"at_ts":9}"#)])
-        let service = makeService(server)
+    @Test("A lost archive response survives restart and storage loss without a second clock write", arguments: [false, true])
+    func unknownCommit(loseFile: Bool) async throws {
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = InboxServerFixture([.init(200, emptySync("A")), .init(200), .init(503), .init(200, #"{"updated_ts":false}"#)])
+        let service = makeService(server, cacheURL: file)
+        await sync(service, "A")
         #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
         await #expect(throws: BeeperInboxError.unconfirmed) { try await service.perform(.archive, roomID: "!a").get() }
         #expect(service.snapshotPublisher.value.incompleteRoomIDs == ["!a"])
-        try await service.perform(.archive, roomID: "!a").get()
-        #expect(server.requests.map(\.httpMethod) == ["PUT", "GET", "GET"])
-        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
-        #expect(service.snapshotPublisher.value.incompleteRoomIDs.isEmpty)
+        await service.stop()
+        if loseFile { try FileManager.default.removeItem(at: file) }
+        let resumed = makeService(server, cacheURL: file)
+        if loseFile {
+            await #expect(throws: BeeperInboxError.busy) { try await resumed.perform(.archive, roomID: "!a").get() }
+            server.replies.append(.init(200, emptySync("B")))
+            await sync(resumed, "B")
+        }
+        server.replies.append(.init(200, markerContent(9)))
+        try await resumed.perform(.archive, roomID: "!a").get()
+        #expect(server.requests.filter { $0.httpMethod == "PUT" }.count == 1)
+        #expect(server.requests.last?.httpMethod == "GET")
+        #expect(resumed.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        #expect(resumed.snapshotPublisher.value.incompleteRoomIDs.isEmpty)
     }
     
     @Test("Mark unread requests the flag and explicitly restores even when already marked unread")
     func markUnreadInArchive() async throws {
         let server = InboxServerFixture([.init(200, archivedSync), .init(200), .init(200)])
         let service = makeService(server)
-        await service.sync(anchors: AsyncStream { $0.yield("sdk"); $0.finish() }) { _ in }
+        await sync(service, "A")
         #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
         try await service.perform(.markUnreadAndRestore, roomID: "!a").get()
         #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
@@ -41,32 +54,24 @@ struct BeeperInboxServiceTests {
     func partialRestore() async {
         let server = InboxServerFixture([.init(200, archivedSync), .init(200), .init(403)])
         let service = makeService(server)
-        await service.sync(anchors: AsyncStream { $0.yield("sdk"); $0.finish() }) { _ in }
+        await sync(service, "A")
         #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
         await #expect(throws: BeeperInboxError.unreadApplied(restoreError: .permissionDenied)) { try await service.perform(.markUnreadAndRestore, roomID: "!a").get() }
         #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
     }
     
     @Test("Filtered responses ahead of Rust cannot acknowledge its queued room key and leaving evicts the room")
-    func filteredReaderAhead() async {
-        let leave = #"{"next_batch":"sidecar-after-next-key","rooms":{"leave":{"!a":{}}}}"#
-        let server = InboxServerFixture([.init(200, archivedSync), .init(200, leave)])
+    func filteredReaderAhead() async throws {
+        let barrier = #"{"next_batch":"foreign","account_data":{"events":[{"type":"m.push_rules","content":{}}]},"rooms":{"leave":{"!a":{}}}}"#
+        let server = InboxServerFixture([.init(200, archivedSync), .init(200, emptySync("C")), .init(200, barrier)])
         let service = makeService(server)
-        var placements: [Set<String>] = []
-        #expect(server.requests.isEmpty)
-        await service.sync(anchors: AsyncStream {
-            $0.yield("sdk-before-key")
-            $0.yield("sdk-processed-key")
-            $0.finish()
-        }) { _ in placements.append(service.snapshotPublisher.value.archivedRoomIDs) }
-        #expect(placements == [[], ["!a"]])
+        await sync(service, "A")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        await sync(service, "B")
         #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
-        let cursors = server.requests.map { request -> String? in
-            request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "since" }?.value
-        }
-        #expect(cursors == [nil, "sdk-before-key"])
-        let deletesKey = cursors.contains("sidecar-after-key")
-        #expect(!deletesKey)
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.map { query($0, "since") } == [nil, "A", "B"])
+        #expect(try query(#require(server.requests.last), "full_state") == "true")
     }
     
     @Test("Stopping a session disables writes until its next foreground pass")
@@ -89,77 +94,111 @@ struct BeeperInboxServiceTests {
         let server = InboxServerFixture([.init(200, archivedSync)])
         let service = makeService(server, cacheURL: file)
         #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
-        await service.sync(anchors: AsyncStream { $0.yield("processed-token"); $0.finish() }) { _ in }
+        await sync(service, "A")
         await service.stop()
         #expect(makeService(server, cacheURL: file).snapshotPublisher.value.archivedRoomIDs == ["!a"])
         #expect(makeService(InboxServerFixture([], deviceID: "another"), cacheURL: file).snapshotPublisher.value.archivedRoomIDs.isEmpty)
         let cache = try String(contentsOf: file, encoding: .utf8)
-        #expect(cache.contains("processed-token"))
+        #expect(cache.contains(#""checkpoint":"A""#))
         #expect(!cache.contains("sidecar-after-key"))
     }
     
     @Test("An in-flight room write excludes another intent and stop cancels it before the projection changes")
     func concurrentWrite() async throws {
-        let entered = CurrentValueSubject<Bool, Never>(false)
-        let (gate, release) = AsyncStream<Void>.makeStream()
-        defer { release.finish() }
-        let send: BeeperInboxTransport.Send = { _ in
-            entered.send(true)
-            for await _ in gate { break }
-            throw CancellationError()
-        }
-        let transport = BeeperInboxTransport(scope: .init(homeserver: "https://matrix.beeper.com", userID: "@me:test", deviceID: "device"), credentials: { "fixture" }, send: send)
-        let service = BeeperInboxService(transport: transport, cacheURL: nil, decrypt: { _, _ in nil }, setUnread: { _ in })
-        service.start()
-        #expect(!entered.value)
-        let pending = deferFulfillment(entered) { $0 }
-        let write = Task { await service.perform(.archive, roomID: "!a") }
+        let gate = InboxGate()
+        defer { gate.open() }
+        let server = InboxServerFixture([.init(200)])
+        server.beforeReply = { _ in try await gate.wait() }
+        let service = makeService(server)
+        #expect(!gate.entered.value)
+        let pending = deferFulfillment(gate.entered) { $0 }
+        let write = Task { await service.perform(.restore, roomID: "!a") }
         try await pending.fulfill()
+        #expect(service.snapshotPublisher.value.busyRoomIDs == ["!a"])
         await #expect(throws: BeeperInboxError.busy) { try await service.perform(.restore, roomID: "!a").get() }
         await service.stop()
         await #expect(throws: BeeperInboxError.cancelled) { try await write.value.get() }
-        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        #expect(service.snapshotPublisher.value.busyRoomIDs.isEmpty)
     }
     
-    @Test("A later foreground can resolve a previously undecryptable event without rendering a room")
+    @Test("A held response from a stopped session cannot overwrite the resumed projection")
+    func lateSyncResponse() async throws {
+        let gate = InboxGate()
+        let server = InboxServerFixture([.init(200, roomSync("A", marker: markerContent(10))), .init(200, roomSync("B"))])
+        let service = makeService(server)
+        server.beforeReply = { _ in if !gate.entered.value { try await gate.wait() } }
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let earlier = Task { await sync(service, "A") }
+        defer { gate.open(); earlier.cancel() }
+        try await entered.fulfill()
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        await service.stop()
+        service.start()
+        await sync(service, "B")
+        gate.open()
+        await earlier.value
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.count == 2)
+    }
+    
+    @Test("An SDK key update retries an undecryptable event in the same foreground")
     func lateRoomKey() async throws {
         let encrypted = """
-        {"next_batch":"sidecar","rooms":{"join":{"!a":{"account_data":{"events":[{"type":"com.beeper.inbox.done","content":{"updated_ts":5,"at_ts":5,"at_order":5}}]},
+        {"next_batch":"A","rooms":{"join":{"!a":{"account_data":{"events":[{"type":"com.beeper.inbox.done","content":{"updated_ts":5,"at_ts":5,"at_order":5}}]},
         "timeline":{"events":[{"event_id":"$e","type":"m.room.encrypted","origin_server_ts":8,"unsigned":{"com.beeper.hs.order":8},"content":{}}]}}}}}
         """
-        let server = InboxServerFixture([.init(200, encrypted), .init(200, encrypted), .init(200, #"{"next_batch":"sidecar"}"#)])
+        let server = InboxServerFixture([.init(200, encrypted), .init(200, emptySync("B"))])
         let lookups = CurrentValueSubject<Int, Never>(0)
-        let service = BeeperInboxService(transport: server.transport, cacheURL: nil, retryDelay: { throw CancellationError() }, decrypt: { id, eventID in
+        let service = makeService(server) { id, eventID in
             #expect(id == "!a" && eventID == "$e")
             lookups.send(lookups.value + 1)
             return lookups.value == 1 ? nil : true
-        }, setUnread: { _ in })
-        service.start()
+        }
         #expect(lookups.value == 0)
         let first = deferFulfillment(lookups) { $0 == 1 }
-        await service.sync(anchors: AsyncStream { $0.yield("sdk1"); $0.finish() }) { _ in }
+        await sync(service, "A")
         try await first.fulfill()
         #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
         #expect(service.snapshotPublisher.value.incompleteRoomIDs == ["!a"])
-        await service.stop()
-        service.start()
         let resolved = deferFulfillment(service.snapshotPublisher) { $0.archivedRoomIDs.isEmpty && $0.incompleteRoomIDs.isEmpty }
-        await service.sync(anchors: AsyncStream { $0.yield("sdk2"); $0.finish() }) { _ in }
+        await sync(service, "B")
         try await resolved.fulfill()
         #expect(lookups.value == 2)
-        #expect(server.requests.count == 3)
+        #expect(server.requests.count == 2)
+        await service.stop()
+    }
+    
+    @Test("The newest encrypted return gets a decryption slot ahead of twelve old events")
+    func encryptedBurst() async throws {
+        let old = (1...12).map { activity($0, encrypted: true) }
+        let server = InboxServerFixture([.init(200, roomSync("A", events: old)),
+                                         .init(200, roomSync("B", marker: markerContent(12), events: [activity(13, encrypted: true)]))])
+        var lookups: [String] = []
+        let service = makeService(server) { _, id in
+            lookups.append(id)
+            return id == "$13" ? true : nil
+        }
+        await sync(service, "A")
+        #expect(lookups.isEmpty)
+        let archived = deferFulfillment(service.snapshotPublisher) { $0.archivedRoomIDs == ["!a"] }
+        await sync(service, "B")
+        try await archived.fulfill()
+        let returned = deferFulfillment(service.snapshotPublisher) { !$0.isCatchingUp && $0.archivedRoomIDs.isEmpty }
+        try await returned.fulfill()
+        #expect(lookups == ["$13"])
         await service.stop()
     }
     
     @Test("A missing covered event found by bounded history can return an ordered archived room")
     func gapRecovery() async throws {
-        let limited = #"{"next_batch":"other","rooms":{"join":{"!a":{"timeline":{"limited":true,"prev_batch":"older","events":[]},"account_data":{"events":[{"type":"com.beeper.inbox.done","content":{"at_order":9,"updated_ts":20,"at_ts":20}}]}}}}}"#
+        let limited = #"{"next_batch":"A","rooms":{"join":{"!a":{"timeline":{"limited":true,"prev_batch":"older","events":[]},"account_data":{"events":[{"type":"com.beeper.inbox.done","content":{"at_order":9,"updated_ts":20,"at_ts":20}}]}}}}}"#
         let page = #"{"chunk":[{"event_id":"$missed","origin_server_ts":18,"type":"m.room.message","content":{"msgtype":"m.text"},"unsigned":{"com.beeper.hs.order":10}}]}"#
         let server = InboxServerFixture([.init(200, limited), .init(200, page)])
         let service = makeService(server)
         #expect(server.requests.isEmpty)
         let archived = deferFulfillment(service.snapshotPublisher) { $0.archivedRoomIDs == ["!a"] }
-        await service.sync(anchors: AsyncStream { $0.yield("sdk"); $0.finish() }) { _ in }
+        await sync(service, "A")
         try await archived.fulfill()
         let returned = deferFulfillment(service.snapshotPublisher) { $0.archivedRoomIDs.isEmpty }
         try await returned.fulfill()
@@ -171,13 +210,280 @@ struct BeeperInboxServiceTests {
         await service.stop()
     }
     
-    private var archivedSync: String {
-        #"{"next_batch":"sidecar-after-key","rooms":{"join":{"!a":{"account_data":{"events":[{"type":"com.beeper.inbox.done","content":{"updated_ts":100,"at_ts":100,"at_order":10}},{"type":"m.marked_unread","content":{"unread":true}}]}}}}}"#
+    @Test("A worker timeout retains the old boundary until the missed remote activity is delivered")
+    func workerCatchUp() async throws {
+        let server = InboxServerFixture([.init(200, roomSync("A", marker: markerContent(10))), .init(200, emptySync("A")), .init(200, roomSync("B", events: [activity(11)]))])
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let gate = InboxGate()
+        let service = makeService(server, cacheURL: file, retry: gate.wait)
+        await sync(service, "A")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let read = Task { await sync(service, "B") }
+        defer { gate.open(); read.cancel() }
+        try await entered.fulfill()
+        #expect(try String(contentsOf: file, encoding: .utf8).contains(#""checkpoint":"A""#))
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        gate.open()
+        await read.value
+        #expect(server.requests.map { query($0, "since") } == [nil, "A", "A"])
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains(#""checkpoint":"B""#))
+        server.replies.append(.init(200, roomSync("D", marker: markerContent(11), events: [activity(11)])))
+        await sync(service, "D")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
     }
     
-    private func makeService(_ server: InboxServerFixture, cacheURL: URL? = nil) -> BeeperInboxService {
-        let service = BeeperInboxService(transport: server.transport, cacheURL: cacheURL, retryDelay: { throw CancellationError() }, decrypt: { _, _ in nil }, setUnread: { _ in throw BeeperInboxError.unavailable })
+    @Test("A transient read failure resumes from the same persisted cursor")
+    func transientRead() async throws {
+        let server = InboxServerFixture([.init(200, archivedSync), .init(503), .init(200, roomSync("B", marker: "{}"))])
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let gate = InboxGate()
+        let service = makeService(server, cacheURL: file, retry: gate.wait)
+        await sync(service, "A")
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let read = Task { await sync(service, "B") }
+        defer { gate.open(); read.cancel() }
+        try await entered.fulfill()
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        #expect(try String(contentsOf: file, encoding: .utf8).contains(#""checkpoint":"A""#))
+        gate.open()
+        await read.value
+        #expect(server.requests.map { query($0, "since") } == [nil, "A", "A"])
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+    }
+    
+    @Test("An unrelated response token needs a witnessed snapshot and explicit recovery of the missing interval")
+    func unrelatedWorkerPosition() async throws {
+        let barrier = roomSync("foreign", marker: markerContent(10)).replacingOccurrences(of: #""rooms":"#, with: #""account_data":{"events":[{"type":"m.push_rules","content":{}}]},"rooms":"#)
+        let server = InboxServerFixture([.init(200, roomSync("A", marker: markerContent(10))), .init(200, emptySync("C")), .init(200, emptySync("B"))])
+        let gate = InboxGate()
+        let service = makeService(server, retry: gate.wait)
+        await sync(service, "A")
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let read = Task { await sync(service, "B") }
+        defer { gate.open(); read.cancel() }
+        try await entered.fulfill()
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        server.replies += [.init(200, emptySync("C")), .init(200, barrier), .init(200, #"{"chunk":[\#(activity(11))]}"#)]
+        let returned = deferFulfillment(service.snapshotPublisher) { !$0.isCatchingUp && $0.archivedRoomIDs.isEmpty }
+        gate.open()
+        await read.value
+        try await returned.fulfill()
+        #expect(server.requests.map { query($0, "since") } == [nil, "A", "B", "A", "B", nil])
+        let history = try #require(server.requests.last)
+        #expect(query(history, "from") == "B")
+        #expect(query(history, "to") == "A")
+    }
+    
+    @Test("Rejecting a persisted cursor replaces old markers and absent rooms before resuming at the SDK anchor")
+    func rejectedCheckpoint() async {
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let initial = """
+        {"next_batch":"A","rooms":{"join":{"!left":{"account_data":{"events":[{"type":"com.beeper.inbox.done","content":\(markerContent(1))}]}},
+        "!a":{"account_data":{"events":[{"type":"com.beeper.inbox.done","content":\(markerContent(10))}]}}}}}
+        """
+        let replacement = roomSync("B")
+        let server = InboxServerFixture([.init(200, initial)])
+        let service = makeService(server, cacheURL: file)
+        await sync(service, "A")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!left", "!a"])
+        await service.stop()
+        let resumed = makeService(server, cacheURL: file)
+        server.replies += [.init(200, replacement), .init(400, #"{"errcode":"M_UNKNOWN","error":"Invalid stream token"}"#), .init(200, replacement)]
+        await sync(resumed, "B")
+        #expect(resumed.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        #expect(!resumed.snapshotPublisher.value.isCatchingUp)
+        server.replies.append(.init(200, roomSync("D", marker: markerContent(20))))
+        await sync(resumed, "D")
+        #expect(resumed.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        #expect(server.requests.map { query($0, "since") } == [nil, nil, "A", nil, "B"])
+    }
+    
+    @Test("An archive tap during resumed sync cannot send the cached order")
+    func foregroundArchive() async throws {
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = InboxServerFixture([.init(200, roomSync("A", events: [activity(10)]))])
+        let service = makeService(server, cacheURL: file)
+        await sync(service, "A")
+        await service.stop()
+        service.start()
+        let updated = roomSync("B", events: [activity(11)])
+        server.replies += [.init(200, updated), .init(200, updated)]
+        let gate = InboxGate()
+        server.beforeReply = { if query($0, "since") == "A" { try await gate.wait() } }
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let read = Task { await sync(service, "B") }
+        defer { gate.open(); read.cancel() }
+        try await entered.fulfill()
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        await #expect(throws: BeeperInboxError.busy) { try await service.perform(.archive, roomID: "!a").get() }
+        #expect(!server.requests.contains { $0.httpMethod == "PUT" })
+        gate.open()
+        await read.value
+        server.replies += [.init(200), .init(200), .init(200, markerContent(11))]
+        try await service.perform(.archive, roomID: "!a").get()
+        let write = try #require(server.requests.first { $0.httpMethod == "PUT" })
+        #expect(try JSONDecoder().decode([String: [String: Int]].self, from: #require(write.httpBody)) == ["done": ["at_order": 11]])
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+    }
+    
+    @Test("A delayed PUT response reads back the newer remote archive or restore and persists it", arguments: [false, true])
+    func remoteMarkerDuringWrite(archive: Bool) async throws {
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let initial = roomSync("A", marker: archive ? nil : markerContent(10), events: [activity(10)])
+        let server = InboxServerFixture([.init(200, initial)])
+        let service = makeService(server, cacheURL: file)
+        await sync(service, "A")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.contains("!a") == !archive)
+        var stored = archive ? "{}" : markerContent(10)
+        server.respond = { request in
+            switch request.url?.lastPathComponent {
+            case "inbox_state": return unsupported
+            case "sync": return .init(200, roomSync("B", marker: stored))
+            case "com.beeper.inbox.done":
+                if request.httpMethod == "PUT" {
+                    stored = try #require(String(data: #require(request.httpBody), encoding: .utf8))
+                    return .init(200)
+                }
+                return .init(200, stored)
+            default: throw BeeperInboxError.unavailable
+            }
+        }
+        let gate = InboxGate()
+        server.beforeReply = { request in
+            if request.httpMethod == "PUT", request.url?.lastPathComponent == "com.beeper.inbox.done" { try await gate.wait() }
+        }
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let write = Task { await service.perform(archive ? .archive : .restore, roomID: "!a") }
+        defer { gate.open(); write.cancel() }
+        try await entered.fulfill()
+        #expect((stored == "{}") == !archive)
+        stored = archive ? "{}" : markerContent(25)
+        await sync(service, "B")
+        gate.open()
+        await #expect(throws: BeeperInboxError.unconfirmed) { try await write.value.get() }
+        #expect(server.requests.last?.httpMethod == "GET")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.contains("!a") == !archive)
+        await service.stop()
+        #expect(makeService(server, cacheURL: file).snapshotPublisher.value.archivedRoomIDs.contains("!a") == !archive)
+    }
+    
+    @Test("An unarchived room can resolve encrypted activity or limited history for an unsupported inbox route", arguments: [false, true])
+    func selectedRoomEvidence(encrypted: Bool) async throws {
+        let file = temporaryFile
+        defer { try? FileManager.default.removeItem(at: file) }
+        let update = roomSync("A", events: encrypted ? [activity(17, encrypted: true)] : [], limited: !encrypted)
+        let server = InboxServerFixture([.init(200, update), .init(200), unsupported])
+        if !encrypted { server.replies.append(.init(200, #"{"chunk":[\#(activity(17))]}"#)) }
+        server.replies.append(.init(200))
+        var decrypted: [String] = []
+        let service = makeService(server, cacheURL: file) { _, eventID in decrypted.append(eventID); return true }
+        await sync(service, "A")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        #expect(service.snapshotPublisher.value.incompleteRoomIDs == ["!a"])
+        #expect(server.requests.count == 1)
+        try await service.perform(.archive, roomID: "!a").get()
+        let request = try #require(server.requests.last)
+        #expect(request.url?.lastPathComponent == "com.beeper.inbox.done")
+        #expect(try JSONDecoder().decode(BeeperArchiveMarker.self, from: #require(request.httpBody)).order == 17)
+        #expect(decrypted == (encrypted ? ["$17"] : []))
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+    }
+    
+    @Test("A failed durable intent save prevents either archive PUT")
+    func unavailableIntentFile() async {
+        let missing = temporaryFile.appending(path: "no-parent.json")
+        let server = InboxServerFixture([.init(200, roomSync("A", events: [activity(10)])), .init(200)])
+        let service = makeService(server, cacheURL: missing)
+        await sync(service, "A")
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+        await #expect(throws: BeeperInboxError.unavailable) { try await service.perform(.archive, roomID: "!a").get() }
+        #expect(server.requests.allSatisfy { $0.httpMethod == "GET" })
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+    }
+    
+    @Test("A stale cached unread flag still sends the standard room flag before explicit restore")
+    func fallbackUnread() async throws {
+        let server = InboxServerFixture([.init(200, archivedSync), unsupported, .init(200), .init(200)])
+        let service = makeService(server)
+        await sync(service, "A")
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        var serverUnread = false
+        server.beforeReply = { request in
+            if request.url?.lastPathComponent == "m.marked_unread" {
+                #expect(request.httpMethod == "PUT")
+                serverUnread = try JSONDecoder().decode([String: Bool].self, from: #require(request.httpBody))["unread"] == true
+            } else if request.url?.lastPathComponent == "com.beeper.inbox.done" {
+                #expect(serverUnread)
+            }
+        }
+        try await service.perform(.markUnreadAndRestore, roomID: "!a").get()
+        #expect(serverUnread)
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        #expect(server.requests.suffix(2).map { $0.url?.lastPathComponent } == ["m.marked_unread", "com.beeper.inbox.done"])
+    }
+    
+    private var unsupported: InboxServerFixture.Reply { .init(404, #"{"errcode":"M_UNRECOGNIZED"}"#) }
+    
+    private var archivedSync: String {
+        #"{"next_batch":"A","rooms":{"join":{"!a":{"account_data":{"events":[{"type":"com.beeper.inbox.done","content":{"updated_ts":100,"at_ts":100,"at_order":10}},{"type":"m.marked_unread","content":{"unread":true}}]}}}}}"#
+    }
+    
+    private var temporaryFile: URL { FileManager.default.temporaryDirectory.appending(path: UUID().uuidString) }
+    
+    private func makeService(_ server: InboxServerFixture, cacheURL: URL? = nil,
+                             retry: @escaping () async throws -> Void = { throw CancellationError() },
+                             decrypt: @escaping BeeperInboxService.Decrypt = { _, _ in nil }) -> BeeperInboxService {
+        let service = BeeperInboxService(transport: server.transport, cacheURL: cacheURL, refreshInterval: .zero, retryDelay: retry, decrypt: decrypt)
         service.start()
         return service
     }
+    
+    private func sync(_ service: BeeperInboxService, _ anchor: String) async {
+        service.receivedSDKAnchor(anchor, updatedRooms: ["!a"])
+        await service.sync(anchors: AsyncStream { $0.yield(anchor); $0.finish() }) { _ in }
+    }
+    
+    private func query(_ request: URLRequest, _ key: String) -> String? {
+        request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == key }?.value
+    }
+    
+    private func emptySync(_ token: String) -> String { #"{"next_batch":"\#(token)"}"# }
+    
+    private func markerContent(_ order: Int) -> String {
+        #"{"updated_ts":\#(order),"at_ts":\#(order),"at_order":\#(order)}"#
+    }
+    
+    private func roomSync(_ token: String, marker: String? = nil, events: [String] = [], limited: Bool = false) -> String {
+        let account = marker.map { #"{"type":"com.beeper.inbox.done","content":\#($0)}"# } ?? ""
+        return """
+        {"next_batch":"\(token)","rooms":{"join":{"!a":{"account_data":{"events":[\(account)]},
+        "timeline":{"events":[\(events.joined(separator: ","))],"limited":\(limited),"prev_batch":"page"}}}}}
+        """
+    }
+    
+    private func activity(_ order: Int, encrypted: Bool = false) -> String {
+        let type = encrypted ? "m.room.encrypted" : "m.room.message"
+        return #"{"event_id":"$\#(order)","type":"\#(type)","origin_server_ts":\#(order),"content":{"msgtype":"m.text"},"unsigned":{"com.beeper.hs.order":\#(order)}}"#
+    }
+}
+
+private final class InboxGate {
+    let entered = CurrentValueSubject<Bool, Never>(false)
+    private let released = CurrentValueSubject<Bool, Never>(false)
+    
+    func wait() async throws {
+        let release = deferFulfillment(released) { $0 }
+        entered.send(true)
+        try await release.fulfill()
+    }
+    
+    func open() { released.send(true) }
 }

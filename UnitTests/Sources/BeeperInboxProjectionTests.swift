@@ -108,12 +108,41 @@ struct BeeperInboxProjectionTests {
         #expect(room.coveredOrder == nil)
     }
     
-    private func apply(_ room: inout BeeperInboxProjection.Room, account: [String] = [], events: [String] = [], incremental: Bool = true, limited: Bool = false) throws {
+    @Test("A thirteenth encrypted delivery survives restart and the displaced candidate can be replayed")
+    func candidateOverflow() throws {
+        var room = BeeperInboxProjection.Room()
+        let old = (1...12).map { message("$\($0)", order: Int64($0), type: "m.room.encrypted", content: "{}") }
+        try apply(&room, events: old, incremental: false, through: "old-page")
+        #expect(room.candidates.count == 12)
+        try apply(&room, account: [marker(order: 12)])
+        #expect(room.archived)
+        try apply(&room, events: [message("$13", order: 13, type: "m.room.encrypted", content: "{}")], from: "old-page", through: "new-page")
+        let persisted = try JSONEncoder().encode(room)
+        room = try JSONDecoder().decode(BeeperInboxProjection.Room.self, from: persisted)
+        #expect(room.candidates.count == 12)
+        #expect(room.gap?.from == "old-page")
+        #expect(!room.recentEventIDs.contains("$1"))
+        let newest = try #require(room.candidates.first)
+        #expect(newest.activity.id == "$13")
+        room.resolve(newest, qualifies: true)
+        #expect(!room.archived)
+        #expect(room.maximumOrder == 13)
+        try apply(&room, events: [message("$13", order: 13, type: "m.room.encrypted", content: "{}")])
+        #expect(!room.candidates.contains { $0.activity.id == "$13" })
+        // Free a slot before knowing the latest order in the independent replay of the persisted page.
+        room = try JSONDecoder().decode(BeeperInboxProjection.Room.self, from: persisted)
+        let oldCandidate = try #require(room.candidates.last)
+        room.resolve(oldCandidate, qualifies: false)
+        try apply(&room, events: [old[0]], incremental: false, through: "old-page")
+        #expect(room.candidates.contains { $0.activity.id == "$1" })
+    }
+    
+    private func apply(_ room: inout BeeperInboxProjection.Room, account: [String] = [], events: [String] = [], incremental: Bool = true, limited: Bool = false, from: String? = nil, through: String? = nil) throws {
         let json = """
         {"account_data":{"events":[\(account.joined(separator: ","))]},
          "timeline":{"events":[\(events.joined(separator: ","))],"limited":\(limited),"prev_batch":"opaque"}}
         """
-        try room.apply(JSONDecoder().decode(BeeperRoomMetadata.JoinedRoom.self, from: Data(json.utf8)), incremental: incremental)
+        try room.apply(JSONDecoder().decode(BeeperRoomMetadata.JoinedRoom.self, from: Data(json.utf8)), incremental: incremental, from: from, through: through)
     }
     
     private func marker(order: Int64?) -> String {

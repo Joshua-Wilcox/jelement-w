@@ -8,19 +8,11 @@
 import Testing
 
 struct BeeperSyncCoverageTests {
-    @Test("Only a successfully covered SDK anchor can acknowledge queued device keys")
-    func sidecarAheadOfSDK() {
-        var coverage = BeeperSyncCoverage()
-        #expect(coverage.since == nil)
-        let processedBeforeRead = "sdk-before-key"
-        let filteredResponse = "sidecar-after-key"
-        let deviceQueue = [processedBeforeRead: ["room key"], filteredResponse: []]
-        
-        coverage.didCover(processedBeforeRead)
-        #expect(deviceQueue[coverage.since ?? ""] == ["room key"])
-        // A failed covering read leaves the previous acknowledgement boundary intact.
-        #expect(coverage.since == processedBeforeRead)
-        coverage.didCover("sdk-processed-key")
-        #expect(coverage.since == "sdk-processed-key")
+    @Test("Only the exact SDK anchor certifies the end of the filtered interval")
+    func filteredBoundary() {
+        #expect(BeeperSyncCoverage(since: nil, sdkAnchor: "A", response: "A") == .covered)
+        #expect(BeeperSyncCoverage(since: "A", sdkAnchor: "B", response: "A") == .retry)
+        #expect(BeeperSyncCoverage(since: "A", sdkAnchor: "B", response: "C") == .refresh)
+        #expect(BeeperSyncCoverage(since: "A", sdkAnchor: "B", response: "B") == .covered)
     }
 }

@@ -193,9 +193,18 @@ class UserSessionStore: UserSessionStoreProtocol {
                                          userSettings: userSettings,
                                          analyticsService: analyticsService,
                                          localContactStore: .init(file: sessionDirectories.dataDirectory.appending(path: "LocalContacts.plist")),
-                                         inboxCacheURL: sessionDirectories.cacheDirectory.appending(path: "BeeperInbox.json"))
+                                         inboxCacheURL: inboxCacheURL(in: sessionDirectories))
         } catch {
             throw UserSessionStoreError.failedSettingUpClientProxy(error)
         }
+    }
+    
+    private func inboxCacheURL(in directories: SessionDirectories) -> URL {
+        let file = directories.dataDirectory.appending(path: "BeeperInbox.json")
+        let legacy = directories.cacheDirectory.appending(path: "BeeperInbox.json")
+        if !FileManager.default.fileExists(atPath: file.path), let data = try? Data(contentsOf: legacy) {
+            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        return file
     }
 }

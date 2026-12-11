@@ -1204,8 +1204,9 @@ class ClientProxy: ClientProxyProtocol {
             defer { observer.finish() }
             while !Task.isCancelled {
                 let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] response in
-                    observer.yield(response.nextBatch)
-                    self?.didReceiveClassicSync()
+                    defer { self?.didReceiveClassicSync() }
+                    if case .terminated = observer.yield(response.nextBatch) { return }
+                    self?.inboxService?.receivedSDKAnchor(response.nextBatch, updatedRooms: response.rooms.joined + response.rooms.left)
                 }
                 let sync = client.syncV2(settings: .init(), listener: listener)
                 await withTaskCancellationHandler {

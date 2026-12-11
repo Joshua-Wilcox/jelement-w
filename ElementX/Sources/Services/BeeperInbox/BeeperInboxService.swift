@@ -15,7 +15,6 @@ protocol BeeperInboxServiceProtocol {
 
 final class BeeperInboxService: BeeperInboxServiceProtocol {
     typealias Decrypt = (String, String) async -> Bool?
-    typealias SetUnread = (String) async throws -> Void
     
     private struct Cache: Codable {
         let version: Int
@@ -34,7 +33,18 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     private let cacheURL: URL?
     private let decrypt: Decrypt
     private let retryDelay: () async throws -> Void
-    private let setUnread: SetUnread
+    private let refreshInterval: Duration
+    private var nextRefresh: ContinuousClock.Instant?
+    private var metadata = BeeperRoomMetadata()
+    private var needsBootstrap = true
+    private var latestAnchor: String?
+    private var coveredAnchor: String?
+    private var sdkGeneration = 0
+    private var session = 0
+    private var changedRooms: [String: Int] = [:]
+    private var rejectedCursor: String?
+    private var needsAnotherPass = false
+    private var reconcilingSelection = false
     private var cache: Cache
     private var active = false
     private var writes: [String: Task<Result<Void, BeeperInboxError>, Never>] = [:]
@@ -42,29 +52,41 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     private var budget = BeeperInboxBudget()
     private var revision = 0
     private var roomRevisions: [String: Int] = [:]
+    private var racedMarkerReads: Set<String> = []
     private let subject: CurrentValueSubject<BeeperInboxSnapshot, Never>
     var snapshotPublisher: CurrentValuePublisher<BeeperInboxSnapshot, Never> { subject.asCurrentValuePublisher() }
     
-    init(transport: BeeperInboxTransport, cacheURL: URL?, retryDelay: @escaping () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }, decrypt: @escaping Decrypt, setUnread: @escaping SetUnread) {
+    private var isCurrent: Bool { active && coveredAnchor != nil && coveredAnchor == latestAnchor }
+    
+    init(transport: BeeperInboxTransport, cacheURL: URL?, refreshInterval: Duration = .seconds(10),
+         retryDelay: @escaping () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }, decrypt: @escaping Decrypt) {
         self.transport = transport
         self.cacheURL = cacheURL
+        self.refreshInterval = refreshInterval
         self.retryDelay = retryDelay
         self.decrypt = decrypt
-        self.setUnread = setUnread
         if let cacheURL, let data = try? Data(contentsOf: cacheURL), let stored = try? JSONDecoder().decode(Cache.self, from: data),
-           stored.version == 1, stored.scope == transport.scope {
+           [1, 2].contains(stored.version), stored.scope == transport.scope {
             cache = stored
+            if stored.version == 1 {
+                // Earlier projections promoted unproved SDK cursors and recorded dropped encrypted IDs as seen.
+                var projection = stored.projection
+                projection.checkpoint = nil
+                for id in projection.rooms.keys { projection.rooms[id]?.resetHistory() }
+                cache = Cache(version: 2, scope: transport.scope, projection: projection, outstanding: stored.outstanding)
+            }
         } else {
-            cache = Cache(version: 1, scope: transport.scope, projection: .init(), outstanding: [:])
+            cache = Cache(version: 2, scope: transport.scope, projection: .init(), outstanding: [:])
         }
         var snapshot = cache.projection.snapshot
+        snapshot.isCatchingUp = true
         snapshot.incompleteRoomIDs.formUnion(cache.outstanding.keys)
         subject = .init(snapshot)
     }
     
     convenience init(client: ClientProtocol, cacheURL: URL?) throws {
         let scope = try BeeperInboxTransport.Scope(homeserver: client.homeserver(), userID: client.userId(), deviceID: client.deviceId())
-        self.init(transport: .init(client: client, scope: scope), cacheURL: cacheURL, decrypt: { roomID, eventID in
+        self.init(transport: .init(client: client, scope: scope), cacheURL: cacheURL) { roomID, eventID in
             guard let room = try? client.getRoom(roomId: roomID), let event = try? await room.loadOrFetchEvent(eventId: eventID),
                   event.eventId() == eventID, let content = try? event.content() else { return nil }
             guard case .messageLike(let message) = content else { return false }
@@ -78,19 +100,35 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
                 }
             default: return false
             }
-        }, setUnread: { id in
-            guard let room = try client.getRoom(roomId: id) else { throw BeeperInboxError.unavailable }
-            try await room.setUnreadFlag(newValue: true)
-        })
+        }
     }
     
     func start() {
+        guard !active else { return }
         active = true
+        needsBootstrap = true
+        nextRefresh = nil
+        latestAnchor = nil
+        coveredAnchor = nil
+        session += 1
+        changedRooms.removeAll()
         budget = BeeperInboxBudget()
+        publishSnapshot()
+    }
+    
+    func receivedSDKAnchor(_ anchor: String, updatedRooms: [String]) {
+        guard active else { return }
+        if latestAnchor != anchor { sdkGeneration += 1 }
+        latestAnchor = anchor
+        for id in updatedRooms { changedRooms[id] = sdkGeneration }
+        publishSnapshot()
+        if coveredAnchor != nil { scheduleReconciliation() }
     }
     
     func stop() async {
         active = false
+        coveredAnchor = nil
+        publishSnapshot()
         let pending = Array(writes.values)
         let worker = reconciliation
         worker?.cancel()
@@ -103,7 +141,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         guard active, !Task.isCancelled else { return .failure(.cancelled) }
         guard writes[roomID] == nil else { return .failure(.busy) }
         let task = Task { () -> Result<Void, BeeperInboxError> in
-            defer { writes[roomID] = nil }
+            defer { writes[roomID] = nil; publishSnapshot() }
             do {
                 try await handle(action, id: roomID)
                 return .success(())
@@ -112,59 +150,165 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             }
         }
         writes[roomID] = task
+        publishSnapshot()
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
     
     func sync(anchors: AsyncStream<String>, present: ([String: BeeperRoomPresentation]) -> Void) async {
-        var metadata = BeeperRoomMetadata()
-        var bootstrap = true
-        var coverage = BeeperSyncCoverage(since: cache.projection.checkpoint)
+        let currentSession = session
         for await anchor in anchors {
-            repeat {
-                guard active, !Task.isCancelled else { return }
-                let since = bootstrap ? nil : coverage.since
-                let started = revision
-                do {
-                    var query = [URLQueryItem(name: "filter", value: BeeperRoomMetadata.syncFilter),
-                                 URLQueryItem(name: "timeout", value: "0"), URLQueryItem(name: "set_presence", value: "offline")]
-                    if let since { query.append(.init(name: "since", value: since)) }
-                    let data = try await transport.request(.sync, query: query)
-                    let response = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: data)
-                    try Task.checkCancellation()
-                    present(metadata.apply(response, ownUserID: transport.scope.userID))
-                    if bootstrap {
-                        bootstrap = false
-                        // Rebuild bridge state from a snapshot, then replay the persisted inbox checkpoint.
-                        if coverage.since != nil { continue }
-                    }
-                    accept(response, incremental: since != nil, started: started)
-                    coverage.didCover(anchor)
-                    cache.projection.checkpoint = coverage.since
-                    publish()
-                    scheduleReconciliation()
-                    break
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    do { try await retryDelay() } catch { return }
-                }
-            } while !Task.isCancelled
+            guard session == currentSession, active, !Task.isCancelled else { return }
+            guard latestAnchor == anchor, coveredAnchor != anchor || needsBootstrap else { continue }
+            await synchronize(anchor, present: present)
         }
     }
     
-    private func accept(_ response: BeeperRoomMetadata.Response, incremental: Bool, started: Int) {
-        for id in (response.rooms?.leave ?? [:]).keys {
+    private func synchronize(_ anchor: String, present: ([String: BeeperRoomPresentation]) -> Void) async {
+        let currentSession = session
+        let generation = sdkGeneration
+        var retryUnchanged = true
+        while active, session == currentSession, !Task.isCancelled, latestAnchor == anchor {
+            do {
+                try await bootstrapMetadata(present: present)
+                let since = rejectedCursor == nil ? cache.projection.checkpoint : nil
+                let started = revision
+                let batch = try await fetch(since: since)
+                let coverage = BeeperSyncCoverage(since: since, sdkAnchor: anchor, response: batch.response.nextBatch)
+                if rejectedCursor != nil {
+                    for id in cache.projection.rooms.keys { cache.projection.rooms[id]?.resetHistory() }
+                }
+                if rejectedCursor != nil, coverage != .covered {
+                    replaceInvalidCursor(with: batch, started: started, present: present)
+                    if rejectedCursor == anchor { return }
+                }
+                if coverage == .retry, retryUnchanged {
+                    retryUnchanged = false
+                    try await retryDelay()
+                    continue
+                }
+                try await project(batch, coverage: coverage, anchor: anchor, since: since, started: started, present: present)
+                try await finishSync(at: anchor, generation: generation, session: currentSession)
+                return
+            } catch BeeperInboxTransport.SyncError.rejectedCursor(let token) {
+                rejectedCursor = token
+            } catch {
+                guard !Task.isCancelled, session == currentSession else { return }
+                do { try await retryDelay() } catch { return }
+            }
+        }
+    }
+    
+    private func bootstrapMetadata(present: ([String: BeeperRoomPresentation]) -> Void) async throws {
+        guard needsBootstrap, rejectedCursor == nil, cache.projection.checkpoint != nil else { return }
+        let initial = try await fetch(since: nil)
+        metadata = BeeperRoomMetadata()
+        present(metadata.apply(initial.response, ownUserID: transport.scope.userID))
+        needsBootstrap = false
+    }
+    
+    private func finishSync(at anchor: String, generation: Int, session: Int) async throws {
+        for id in racedMarkerReads {
+            _ = try await readMarker(id)
+            racedMarkerReads.remove(id)
+        }
+        try Task.checkCancellation()
+        guard active, self.session == session else { throw CancellationError() }
+        needsBootstrap = false
+        cache.projection.checkpoint = anchor
+        coveredAnchor = anchor
+        rejectedCursor = nil
+        changedRooms = changedRooms.filter { $0.value > generation }
+        publish()
+        scheduleReconciliation()
+    }
+    
+    private func replaceInvalidCursor(with batch: BeeperInboxBatch, started: Int, present: ([String: BeeperRoomPresentation]) -> Void) {
+        accept(batch, since: nil, snapshot: true, started: started)
+        metadata = BeeperRoomMetadata()
+        present(metadata.apply(batch.response, ownUserID: transport.scope.userID))
+        cache.projection.checkpoint = nil
+        coveredAnchor = nil
+        needsBootstrap = false
+        publish()
+    }
+    
+    private func project(_ batch: BeeperInboxBatch, coverage: BeeperSyncCoverage, anchor: String, since: String?, started: Int,
+                         present: ([String: BeeperRoomPresentation]) -> Void) async throws {
+        if coverage == .covered {
+            accept(batch, since: since, snapshot: since == nil, started: started)
+            if since == nil { metadata = BeeperRoomMetadata() }
+            present(metadata.apply(batch.response, ownUserID: transport.scope.userID))
+            return
+        }
+        
+        // A Synapse catch-up timeout cannot contain the full-state push rules witness, even for an empty account.
+        let changed = coveredAnchor == nil ? nil : Set(changedRooms.keys)
+        let filter = try BeeperInboxBatch.refreshFilter(changedRooms: changed)
+        let barrier = try await fetch(since: anchor, refreshFilter: filter)
+        guard barrier.response.accountData?.events.contains(where: { $0.type == "m.push_rules" }) == true else {
+            throw BeeperInboxError.incomplete
+        }
+        for (id, joined) in batch.response.rooms?.join ?? [:] where barrier.joinedRoomIDs.contains(id) {
+            // An unmatched response supplies activity evidence, but its membership and marker may be behind the barrier.
+            let authoritative = barrier.response.rooms?.join?[id]?.accountData?.events
+            let marker = authoritative?.last { $0.type == "com.beeper.inbox.done" }
+            let unchanged: Bool = if case .marker(.set(let value)) = marker?.inbox { value == cache.projection.rooms[id]?.marker } else { false }
+            let hasMarker = joined.accountData?.events.contains { $0.type == "com.beeper.inbox.done" } == true
+            let continuous = since != nil && unchanged && !hasMarker && (roomRevisions[id] ?? 0) <= started
+            cache.projection.rooms[id, default: .init()].apply(joined, incremental: continuous, includeAccountData: continuous, from: since, through: batch.response.nextBatch)
+        }
+        accept(barrier, since: anchor, snapshot: true, started: started, timelineRooms: changed)
+        for id in barrier.joinedRoomIDs where changed?.contains(id) != false {
+            // Full-state timelines start at the supplied SDK position. Preserve the missing interval separately.
+            cache.projection.rooms[id]?.enqueue(.init(from: anchor, to: since))
+        }
+        if changed == nil { metadata = BeeperRoomMetadata() }
+        _ = metadata.apply(batch.response, ownUserID: transport.scope.userID)
+        present(metadata.apply(barrier.response, ownUserID: transport.scope.userID))
+    }
+    
+    private func fetch(since: String?, refreshFilter: String? = nil) async throws -> BeeperInboxBatch {
+        let currentSession = session
+        var query = [URLQueryItem(name: "filter", value: refreshFilter ?? BeeperRoomMetadata.syncFilter), .init(name: "timeout", value: "0"), .init(name: "set_presence", value: "offline")]
+        if let since { query.append(.init(name: "since", value: since)) }
+        if refreshFilter != nil {
+            let clock = ContinuousClock()
+            if let nextRefresh, nextRefresh > clock.now { try await clock.sleep(until: nextRefresh) }
+            guard active, session == currentSession else { throw CancellationError() }
+            nextRefresh = clock.now.advanced(by: refreshInterval)
+            query.append(.init(name: "full_state", value: "true"))
+        }
+        let data = try await transport.request(.sync, query: query)
+        try Task.checkCancellation()
+        guard active, session == currentSession else { throw CancellationError() }
+        return try JSONDecoder().decode(BeeperInboxBatch.self, from: data)
+    }
+    
+    private func accept(_ batch: BeeperInboxBatch, since: String?, snapshot: Bool, started: Int, timelineRooms: Set<String>? = nil) {
+        let response = batch.response
+        let joined = response.rooms?.join ?? [:]
+        var removed = Set((response.rooms?.leave ?? [:]).keys)
+        if snapshot { removed.formUnion(cache.projection.rooms.keys.filter { !batch.joinedRoomIDs.contains($0) }) }
+        for id in removed where (roomRevisions[id] ?? 0) <= started {
             writes[id]?.cancel()
             cache.projection.rooms.removeValue(forKey: id)
-            cache.outstanding.removeValue(forKey: id)
-            roomRevisions.removeValue(forKey: id)
+            racedMarkerReads.remove(id)
+            // A clock intent may still need readback after a leave and rejoin.
+            recordChange(id)
         }
-        for (id, joined) in response.rooms?.join ?? [:] {
+        for (id, update) in joined {
             let raced = (roomRevisions[id] ?? 0) > started
-            let oldMarker = cache.projection.rooms[id]?.marker
-            cache.projection.rooms[id, default: .init()].apply(joined, incremental: incremental && !raced, includeAccountData: !raced)
-            if cache.projection.rooms[id]?.marker != oldMarker { recordChange(id) }
-            if !raced, let pending = cache.outstanding[id], let marker = cache.projection.rooms[id]?.marker, marker != pending.prior {
-                cache.outstanding[id] = nil
+            let account = update.accountData
+            let markerEvent = account?.events.last { $0.type == "com.beeper.inbox.done" }
+            let replaceMissing = snapshot && account?.hasMalformedEvents == false && markerEvent == nil
+            if raced, markerEvent?.inbox != nil || replaceMissing { racedMarkerReads.insert(id) }
+            if !raced, replaceMissing { cache.projection.rooms[id, default: .init()].apply(.clear) }
+            cache.projection.rooms[id, default: .init()].apply(update, incremental: !snapshot && !raced, includeAccountData: !raced, includeTimeline: timelineRooms?.contains(id) != false, from: since, through: response.nextBatch)
+            if !raced, markerEvent?.inbox != nil || replaceMissing {
+                recordChange(id)
+                if let pending = cache.outstanding[id], let marker = cache.projection.rooms[id]?.marker, pending.prior != marker {
+                    cache.outstanding[id] = nil
+                }
             }
         }
     }
@@ -179,20 +323,28 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     }
     
     private func archive(_ id: String) async throws {
-        if let pending = cache.outstanding[id] {
-            let current = try await readMarker(id)
-            if case .set(let marker) = current, marker != pending.prior { return }
+        // Read before every clock write, including the first intent after lost or unreadable storage.
+        let priorAttempt = cache.outstanding[id]
+        guard priorAttempt != nil || hasFreshActivity(in: id) else { throw BeeperInboxError.busy }
+        let current = try await readMarker(id)
+        if case .set(let marker) = current, let priorAttempt, marker != priorAttempt.prior {
+            cache.outstanding[id] = nil
+            publish()
+            return
         }
+        guard hasFreshActivity(in: id) else { throw BeeperInboxError.busy }
         if cache.projection.rooms[id]?.archived == true { return }
         let baseline = cache.projection.rooms[id]?.marker
-        let order = cache.projection.rooms[id]?.coveredOrder
         cache.outstanding[id] = .init(prior: baseline)
-        publish()
+        do { try persist() } catch {
+            cache.outstanding[id] = priorAttempt
+            throw BeeperInboxError.unavailable
+        }
+        publishSnapshot()
+        let before = roomRevisions[id]
+        var generated: BeeperArchiveMarker?
         do {
-            if let marker = try await transport.archive(id, order: order) {
-                confirmed(.set(marker), id: id)
-                return
-            }
+            generated = try await writeArchive(id, before: before)
         } catch {
             let failure = Self.failure(error)
             switch failure {
@@ -204,11 +356,30 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
                 throw failure
             }
         }
+        if let generated {
+            try await confirmWrite(.set(generated), id: id, before: before)
+            return
+        }
         let update = try await readMarker(id)
-        guard case .set(let marker) = update, marker != baseline else {
-            cache.outstanding[id] = .init(prior: baseline)
-            publish()
-            throw BeeperInboxError.unconfirmed
+        guard case .set(let marker) = update, marker != baseline else { throw BeeperInboxError.unconfirmed }
+        cache.outstanding[id] = nil
+        publish()
+    }
+    
+    private func hasFreshActivity(in id: String) -> Bool {
+        active && coveredAnchor != nil && rejectedCursor == nil && (isCurrent || changedRooms[id] == nil)
+    }
+    
+    private func writeArchive(_ id: String, before: Int?) async throws -> BeeperArchiveMarker? {
+        guard hasFreshActivity(in: id) else { throw BeeperInboxError.busy }
+        do {
+            try await transport.archive(id, order: cache.projection.rooms[id]?.coveredOrder)
+            return nil
+        } catch BeeperInboxError.unsupported {
+            try await reconcileSelection(id)
+            guard hasFreshActivity(in: id), before == roomRevisions[id] else { throw BeeperInboxError.busy }
+            guard let order = cache.projection.rooms[id]?.coveredOrder else { throw BeeperInboxError.incomplete }
+            return try await transport.archiveWithAccountData(id, order: order)
         }
     }
     
@@ -216,11 +387,13 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         do {
             _ = try await transport.request(.inbox(id), body: ["marked_unread": true])
         } catch BeeperInboxError.unsupported {
-            try await setUnread(id)
+            do {
+                _ = try await transport.request(.unread(id), body: ["unread": true])
+            } catch {
+                try await verifyUnread(after: error, id: id)
+            }
         } catch {
-            guard Self.failure(error) == .unconfirmed else { throw error }
-            let data = try await transport.request(.unread(id))
-            guard try JSONDecoder().decode(Unread.self, from: data).unread else { throw BeeperInboxError.unconfirmed }
+            try await verifyUnread(after: error, id: id)
         }
         do {
             try await restore(id)
@@ -229,32 +402,59 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         }
     }
     
+    private func verifyUnread(after error: Error, id: String) async throws {
+        guard Self.failure(error) == .unconfirmed else { throw error }
+        let data = try await transport.request(.unread(id))
+        guard try JSONDecoder().decode(Unread.self, from: data).unread else { throw BeeperInboxError.unconfirmed }
+    }
+    
     private func restore(_ id: String) async throws {
+        let before = roomRevisions[id]
         do {
             _ = try await transport.request(.marker(id), body: [:])
-            confirmed(.clear, id: id)
         } catch {
             guard Self.failure(error) == .unconfirmed else { throw error }
             guard try await readMarker(id) == .clear else { throw BeeperInboxError.unconfirmed }
+            cache.outstanding[id] = nil
+            publish()
+            return
         }
+        try await confirmWrite(.clear, id: id, before: before)
     }
     
-    private func readMarker(_ id: String) async throws -> BeeperMarkerUpdate {
+    private func confirmWrite(_ expected: BeeperMarkerUpdate, id: String, before: Int?) async throws {
+        try Task.checkCancellation()
+        let actual: BeeperMarkerUpdate
+        if before == roomRevisions[id] {
+            confirmed(expected, id: id)
+            actual = expected
+        } else {
+            actual = try await readMarker(id, preservingObservation: true)
+        }
+        cache.outstanding[id] = nil
+        publish()
+        guard actual == expected else { throw BeeperInboxError.unconfirmed }
+    }
+    
+    private func readMarker(_ id: String, preservingObservation: Bool = false) async throws -> BeeperMarkerUpdate {
         let before = roomRevisions[id]
+        let currentSession = session
         let update = try await transport.marker(id)
         try Task.checkCancellation()
-        if roomRevisions[id] != before {
+        guard active, session == currentSession else { throw CancellationError() }
+        if preservingObservation || roomRevisions[id] != before {
             let latest = cache.projection.rooms[id]?.marker.map(BeeperMarkerUpdate.set) ?? .clear
             guard latest == update else { throw BeeperInboxError.unconfirmed }
         }
-        confirmed(update, id: id)
+        if (cache.projection.rooms[id]?.marker.map(BeeperMarkerUpdate.set) ?? .clear) != update {
+            confirmed(update, id: id)
+        }
         return update
     }
     
     private func confirmed(_ update: BeeperMarkerUpdate, id: String) {
         recordChange(id)
         cache.projection.rooms[id, default: .init()].apply(update)
-        cache.outstanding[id] = nil
         publish()
     }
     
@@ -263,16 +463,23 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         roomRevisions[id] = revision
     }
     
-    private func publish() {
+    private func publishSnapshot() {
         var snapshot = cache.projection.snapshot
+        snapshot.isCatchingUp = !isCurrent
         snapshot.incompleteRoomIDs.formUnion(cache.outstanding.keys)
+        snapshot.busyRoomIDs = Set(writes.keys)
         if subject.value != snapshot { subject.send(snapshot) }
-        guard let cacheURL else { return }
-        do {
-            try JSONEncoder().encode(cache).write(to: cacheURL, options: .atomic)
-        } catch {
-            MXLog.error("Unable to save Beeper inbox checkpoint")
-        }
+    }
+    
+    private func publish() {
+        publishSnapshot()
+        guard cacheURL != nil else { return }
+        do { try persist() } catch { MXLog.error("Unable to save Beeper inbox checkpoint") }
+    }
+    
+    private func persist() throws {
+        guard let cacheURL else { throw BeeperInboxError.unavailable }
+        try JSONEncoder().encode(cache).write(to: cacheURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     
     private static func failure(_ error: Error) -> BeeperInboxError {
@@ -285,62 +492,106 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
 private extension BeeperInboxService {
     struct Page: Decodable {
         let chunk: [LossyRecord<BeeperInboxEvent>]
+        let start: String?
         let end: String?
     }
     
+    enum Lookup {
+        case decrypt(BeeperInboxProjection.Candidate), history(BeeperInboxProjection.Gap)
+    }
+    
     func scheduleReconciliation() {
-        guard active, budget.remaining > 0, reconciliation == nil else { return }
+        guard active, budget.remaining > 0 else { return }
+        needsAnotherPass = true
+        guard reconciliation == nil, !reconcilingSelection else { return }
         reconciliation = Task {
-            defer { reconciliation = nil }
-            // Use one worker so history/decryption cannot compete with a burst of their own requests.
-            let roomIDs = cache.projection.rooms.keys.sorted()
-            let start = roomIDs.firstIndex { $0 > (cache.projection.lastReconciledRoom ?? "") } ?? roomIDs.endIndex
-            for id in roomIDs[start...] + roomIDs[..<start] {
-                while active, !Task.isCancelled, budget.remaining > 0, let room = cache.projection.rooms[id],
-                      room.archived, let marker = room.marker {
-                    if let candidate = room.candidates.first(where: {
-                        budget.claim(.init(roomID: id, marker: marker, token: $0.activity.id, history: false))
-                    }) {
-                        cache.projection.lastReconciledRoom = id
-                        let qualifies = await decrypt(id, candidate.activity.id)
-                        guard !Task.isCancelled, cache.projection.rooms[id]?.marker == marker,
-                              cache.projection.rooms[id]?.candidates.contains(candidate) == true else { break }
-                        if let qualifies {
-                            cache.projection.rooms[id]?.candidates.removeAll { $0.activity.id == candidate.activity.id }
-                            if qualifies { cache.projection.rooms[id]?.observe(candidate, decrypted: true) }
-                            publish()
-                        }
-                    } else if let gap = room.gap, budget.claim(.init(roomID: id, marker: marker, token: gap.from, history: true)) {
-                        cache.projection.lastReconciledRoom = id
-                        await recover(gap, id: id, marker: marker)
-                    } else {
-                        break
-                    }
+            let initialBudget = budget.remaining
+            defer {
+                reconciliation = nil
+                if active, !Task.isCancelled, budget.remaining < initialBudget { publish() }
+            }
+            while needsAnotherPass, active, !Task.isCancelled, !reconcilingSelection, budget.remaining > 0 {
+                needsAnotherPass = false
+                let ids = cache.projection.rooms.keys.sorted()
+                let start = ids.firstIndex { $0 > (cache.projection.lastReconciledRoom ?? "") } ?? ids.endIndex
+                for id in ids[start...] + ids[..<start] {
+                    guard active, !Task.isCancelled, !reconcilingSelection else { return }
+                    guard writes[id] == nil, let room = cache.projection.rooms[id], room.archived,
+                          let lookup = Self.nextLookup(room: room, id: id, budget: &budget, generation: sdkGeneration) else { continue }
+                    cache.projection.lastReconciledRoom = id
+                    await resolve(lookup, id: id)
+                    needsAnotherPass = true
                 }
             }
         }
     }
     
-    func recover(_ gap: BeeperInboxProjection.Gap, id: String, marker: BeeperArchiveMarker) async {
-        do {
-            let query = [URLQueryItem(name: "from", value: gap.from), URLQueryItem(name: "dir", value: "b"), URLQueryItem(name: "limit", value: "50")]
-            let page = try await JSONDecoder().decode(Page.self, from: transport.request(.history(id), query: query))
-            guard !Task.isCancelled, var room = cache.projection.rooms[id], room.marker == marker, room.gap == gap else { return }
-            var reachedBoundary = false
-            for record in page.chunk.prefix(50) {
-                guard case .activity(let activity) = record.value else { continue }
-                if activity.id == gap.stopAt { reachedBoundary = true; break }
-                room.observe(.init(activity: activity, provenance: .history, liveAfter: nil))
-            }
-            if reachedBoundary || page.end == nil {
-                room.gap = nil
-            } else if let end = page.end, end != gap.from {
-                room.gap = .init(from: end, stopAt: gap.stopAt)
-            }
-            cache.projection.rooms[id] = room
+    func reconcileSelection(_ id: String) async throws {
+        guard cache.projection.rooms[id]?.incomplete == true else { return }
+        guard !reconcilingSelection else { throw BeeperInboxError.busy }
+        reconcilingSelection = true
+        defer {
+            reconcilingSelection = false
+            scheduleReconciliation()
+        }
+        await reconciliation?.value
+        var intentBudget = BeeperInboxBudget()
+        while let room = cache.projection.rooms[id], room.incomplete {
+            try Task.checkCancellation()
+            guard hasFreshActivity(in: id) else { throw BeeperInboxError.busy }
+            guard let lookup = Self.nextLookup(room: room, id: id, budget: &intentBudget, generation: sdkGeneration) else { break }
+            await resolve(lookup, id: id)
+        }
+        try Task.checkCancellation()
+    }
+    
+    static func nextLookup(room: BeeperInboxProjection.Room, id: String, budget: inout BeeperInboxBudget, generation: Int) -> Lookup? {
+        for candidate in room.prioritizedCandidates where budget.claim(.init(roomID: id, marker: room.marker, token: candidate.activity.id, history: false, generation: generation)) {
+            return .decrypt(candidate)
+        }
+        if let gap = room.gap, budget.claim(.init(roomID: id, marker: room.marker, token: gap.from, history: true, generation: generation)) {
+            return .history(gap)
+        }
+        return nil
+    }
+    
+    func resolve(_ lookup: Lookup, id: String) async {
+        let before = roomRevisions[id]
+        switch lookup {
+        case .decrypt(let candidate):
+            let result = await decrypt(id, candidate.activity.id)
+            guard active, !Task.isCancelled, roomRevisions[id] == before,
+                  cache.projection.rooms[id]?.candidates.contains(candidate) == true, let result else { return }
+            cache.projection.rooms[id]?.resolve(candidate, qualifies: result)
             publish()
-        } catch {
-            // Keep the token for the next foreground pass.
+        case .history(let gap):
+            do {
+                var query = [URLQueryItem(name: "dir", value: "b"), .init(name: "limit", value: "50")]
+                if let from = gap.from { query.append(.init(name: "from", value: from)) }
+                if let to = gap.to { query.append(.init(name: "to", value: to)) }
+                let data = try await transport.request(.history(id), query: query)
+                let page = try JSONDecoder().decode(Page.self, from: data)
+                guard active, !Task.isCancelled, roomRevisions[id] == before, var room = cache.projection.rooms[id], room.gap == gap else { return }
+                apply(page, to: &room, gap: gap)
+                cache.projection.rooms[id] = room
+                publish()
+            } catch {
+                // The persisted page remains available to another SDK generation, foreground or tap.
+            }
+        }
+    }
+    
+    func apply(_ page: Page, to room: inout BeeperInboxProjection.Room, gap: BeeperInboxProjection.Gap) {
+        var retained = page.chunk.count <= 50
+        for record in page.chunk.prefix(50) {
+            guard let event = record.value else { room.missingEvidence = true; continue }
+            guard case .activity(let activity) = event else { continue }
+            if !room.observe(.init(activity: activity, provenance: .history, liveAfter: gap.liveAfter, source: gap), replay: true) { retained = false }
+        }
+        if retained {
+            room.finishPage(gap, end: page.end == gap.to ? nil : page.end)
+        } else if gap.from == nil {
+            room.gap?.from = page.start
         }
     }
 }

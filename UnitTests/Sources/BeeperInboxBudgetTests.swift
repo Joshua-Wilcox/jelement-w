@@ -8,6 +8,20 @@
 import Testing
 
 struct BeeperInboxBudgetTests {
+    @Test("A later SDK generation can retry a key lookup once within the original foreground budget")
+    func nextKeyGeneration() {
+        var budget = BeeperInboxBudget()
+        var lookup = BeeperInboxBudget.Lookup(roomID: "!a", marker: nil, token: "$event", history: false, generation: 1)
+        #expect(budget.remaining == 20)
+        let first = budget.claim(lookup)
+        let duplicate = budget.claim(lookup)
+        #expect(first && !duplicate)
+        lookup.generation = 2
+        let retry = budget.claim(lookup)
+        #expect(retry)
+        #expect(budget.remaining == 18)
+    }
+    
     @Test("Each foreground pass coalesces duplicate lookups and limits history to two pages and total requests to twenty")
     func foregroundPass() {
         var budget = BeeperInboxBudget()
