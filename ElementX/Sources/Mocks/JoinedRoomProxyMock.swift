@@ -87,6 +87,7 @@ extension JoinedRoomProxyMock {
         flagAsUnreadReturnValue = .success(())
         markAsReadReceiptTypeReturnValue = .success(())
         flagAsFavouriteReturnValue = .success(())
+        setLowPriorityReturnValue = .success(())
         
         applyPowerLevelChangesReturnValue = .success(())
         resetPowerLevelsReturnValue = .success(())
@@ -158,6 +159,7 @@ extension RoomInfoProxyMock {
         isSpace = configuration.isSpace
         successor = configuration.successor
         isFavourite = false
+        isLowPriority = false
         canonicalAlias = configuration.canonicalAlias
         alternativeAliases = configuration.alternativeAliases
         membership = configuration.membership

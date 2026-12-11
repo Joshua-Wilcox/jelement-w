@@ -52,12 +52,12 @@ extension RoomSummaryProviderMock {
                 
                 roomListSubject.send(rooms)
             case let .rooms(_, filters), let .all(filters):
-                var rooms = initialRooms
+                var rooms = initialRooms.filter { $0.isLowPriority == filters.contains(.lowPriority) }
                 
                 if filters.count > 1 {
                     // for testing purpose chaining more than one filter will always return an empty state
                     rooms = []
-                } else if let filter = filters.first {
+                } else if let filter = filters.first, filter != .lowPriority {
                     rooms = rooms.filter { filter == .people ? $0.isDirect : !$0.isDirect }
                 }
                 
@@ -74,6 +74,7 @@ extension RoomSummary {
                      name: String,
                      isSpace: Bool = false,
                      isJoined: Bool = true,
+                     isLowPriority: Bool = false,
                      canonicalAlias: String? = nil) -> RoomSummary {
         RoomSummary(room: RoomSDKMock(.init()),
                     id: id,
@@ -98,6 +99,7 @@ extension RoomSummary {
                     activeCallIntent: nil,
                     isMarkedUnread: false,
                     isFavourite: false,
+                    isLowPriority: isLowPriority,
                     isTombstoned: false)
     }
 }

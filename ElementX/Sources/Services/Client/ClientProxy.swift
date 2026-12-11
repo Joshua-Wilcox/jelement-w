@@ -1641,6 +1641,7 @@ private struct ClientProxyServices {
         roomSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                   eventStringBuilder: eventStringBuilder,
                                                   name: "AllRooms",
+                                                  scope: .inbox,
                                                   shouldUpdateVisibleRange: !usesClassicSync,
                                                   roomListPageSize: usesClassicSync ? .max : 100,
                                                   notificationSettings: notificationSettings,
@@ -1651,7 +1652,7 @@ private struct ClientProxyServices {
         alternateRoomSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                            eventStringBuilder: eventStringBuilder,
                                                            name: "AlternateAllRooms",
-                                                           includesOnlyJoinedRooms: true,
+                                                           scope: .joinedRooms,
                                                            roomListPageSize: usesClassicSync ? .max : 100,
                                                            notificationSettings: notificationSettings,
                                                            userSettings: userSettings,
@@ -1661,7 +1662,7 @@ private struct ClientProxyServices {
         globalSearchSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                           eventStringBuilder: eventStringBuilder,
                                                           name: "GlobalSearchAllRooms",
-                                                          includesOnlyJoinedRooms: true,
+                                                          scope: .joinedRooms,
                                                           roomListPageSize: usesClassicSync ? .max : 100,
                                                           notificationSettings: notificationSettings,
                                                           userSettings: userSettings,
@@ -1670,6 +1671,7 @@ private struct ClientProxyServices {
         staticRoomSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                         eventStringBuilder: eventStringBuilder,
                                                         name: "StaticAllRooms",
+                                                        scope: .fullIndex,
                                                         roomListPageSize: .max,
                                                         notificationSettings: notificationSettings,
                                                         userSettings: userSettings,
@@ -1683,16 +1685,9 @@ private struct ClientProxyServices {
             // Setting a provider's room list will create summaries for every room so
             // wait until the app is fully running for the alternate, search and static providers.
             Task { [roomSummaryProvider, alternateRoomSummaryProvider, globalSearchSummaryProvider, staticRoomSummaryProvider] in
-                // Wait for actual content (or a loaded-but-empty account) as the loading state
-                // doesn't take into account the app having build and published any summaries.
-                for await rooms in roomSummaryProvider.roomListPublisher.values {
-                    if !rooms.isEmpty {
-                        break
-                    }
-                    
-                    if case .loaded(0) = roomSummaryProvider.statePublisher.value {
-                        break
-                    }
+                // The inbox can be empty even when every chat is available in Low Priority.
+                for await state in roomSummaryProvider.statePublisher.values where state.isLoaded {
+                    break
                 }
                 
                 do {

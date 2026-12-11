@@ -7467,6 +7467,48 @@ nonisolated class JoinedRoomProxyMock: JoinedRoomProxyProtocol, @unchecked Senda
             return flagAsFavouriteReturnValue
         }
     }
+    //MARK: - setLowPriority
+
+    private let setLowPriorityCallsCountLock = NSLock()
+    private nonisolated(unsafe) var setLowPriorityUnderlyingCallsCount = 0
+    var setLowPriorityCallsCount: Int {
+        get { setLowPriorityCallsCountLock.withLock { setLowPriorityUnderlyingCallsCount } }
+        set { setLowPriorityCallsCountLock.withLock { setLowPriorityUnderlyingCallsCount = newValue } }
+    }
+    var setLowPriorityCalled: Bool {
+        return setLowPriorityCallsCount > 0
+    }
+    private let setLowPriorityReceivedIsLowPriorityLock = NSLock()
+    private nonisolated(unsafe) var setLowPriorityUnderlyingReceivedIsLowPriority: Bool?
+    var setLowPriorityReceivedIsLowPriority: Bool? {
+        get { setLowPriorityReceivedIsLowPriorityLock.withLock { setLowPriorityUnderlyingReceivedIsLowPriority } }
+        set { setLowPriorityReceivedIsLowPriorityLock.withLock { setLowPriorityUnderlyingReceivedIsLowPriority = newValue } }
+    }
+    private let setLowPriorityReceivedInvocationsLock = NSLock()
+    private nonisolated(unsafe) var setLowPriorityUnderlyingReceivedInvocations: [Bool] = []
+    var setLowPriorityReceivedInvocations: [Bool] {
+        get { setLowPriorityReceivedInvocationsLock.withLock { setLowPriorityUnderlyingReceivedInvocations } }
+        set { setLowPriorityReceivedInvocationsLock.withLock { setLowPriorityUnderlyingReceivedInvocations = newValue } }
+    }
+
+    private let setLowPriorityReturnValueLock = NSLock()
+    private nonisolated(unsafe) var setLowPriorityUnderlyingReturnValue: Result<Void, RoomProxyError>!
+    var setLowPriorityReturnValue: Result<Void, RoomProxyError>! {
+        get { setLowPriorityReturnValueLock.withLock { setLowPriorityUnderlyingReturnValue } }
+        set { setLowPriorityReturnValueLock.withLock { setLowPriorityUnderlyingReturnValue = newValue } }
+    }
+    nonisolated(unsafe) var setLowPriorityClosure: ((Bool) async -> Result<Void, RoomProxyError>)?
+
+    @concurrent func setLowPriority(_ isLowPriority: Bool) async -> Result<Void, RoomProxyError> {
+        setLowPriorityCallsCountLock.withLock { setLowPriorityUnderlyingCallsCount += 1 }
+        setLowPriorityReceivedIsLowPriority = isLowPriority
+        setLowPriorityReceivedInvocationsLock.withLock { setLowPriorityUnderlyingReceivedInvocations.append(isLowPriority) }
+        if let setLowPriorityClosure = setLowPriorityClosure {
+            return await setLowPriorityClosure(isLowPriority)
+        } else {
+            return setLowPriorityReturnValue
+        }
+    }
     //MARK: - applyPowerLevelChanges
 
     private let applyPowerLevelChangesCallsCountLock = NSLock()
@@ -11249,6 +11291,11 @@ nonisolated class RoomInfoProxyMock: RoomInfoProxyProtocol, @unchecked Sendable 
         set(value) { underlyingIsFavourite = value }
     }
     nonisolated(unsafe) var underlyingIsFavourite: Bool!
+    var isLowPriority: Bool {
+        get { return underlyingIsLowPriority }
+        set(value) { underlyingIsLowPriority = value }
+    }
+    nonisolated(unsafe) var underlyingIsLowPriority: Bool!
     nonisolated(unsafe) var canonicalAlias: String?
     nonisolated(unsafe) var alternativeAliases: [String] = []
     var membership: Membership {

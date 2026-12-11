@@ -40,3 +40,7 @@
 "action_clear_local_contact_photo_ios" = "Use profile photo";
 "common_local_contact_explanation_ios" = "These changes are only visible to you on this device.";
 "error_local_contact_ios" = "Couldn’t update the local contact.";
+
+"screen_roomlist_move_to_low_priority" = "Move to Low Priority";
+"screen_roomlist_move_to_inbox" = "Move to Inbox";
+"screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
