@@ -84,4 +84,19 @@ python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py test-ruma --offline
 
 # Helper unit tests:
 python3 -m unittest Tools/SDKPatches/BeeperFLOE/test_prepare_sdk.py
+
+# Crypto known-answer tests, attachment doctests, and Clippy:
+Tools/SDKPatches/BeeperFLOE/crypto-tests/verify_floe_crypto.sh .sdk-build/matrix-rust-sdk
 ```
+
+The crypto runner uses Rust `stable` and the pinned lockfile. Set `CARGO_NET_OFFLINE=true` when the test dependencies are already cached. All vectors are public synthetic fixtures.
+
+Run the media/cache and timeline regressions from the prepared SDK checkout:
+
+```bash
+cd .sdk-build/matrix-rust-sdk
+rustup run stable cargo test --locked --offline -p matrix-sdk --features testing --test integration media::
+rustup run stable cargo test --locked --offline -p matrix-sdk-ui --test integration timeline::media::test_floe_media_events_parse_and_preserve_timeline_features
+```
+
+These integration tests use synthetic events and a loopback mock homeserver. They cover authenticated downloads, cache reuse and failure recovery, encrypted thumbnails, V2 compatibility, voice/video timeline parsing, replies, edits, and media filtering.

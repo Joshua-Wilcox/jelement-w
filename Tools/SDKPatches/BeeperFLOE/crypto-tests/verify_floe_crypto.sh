@@ -19,13 +19,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export FLOE_KATS_DIR="${SCRIPT_DIR}/floe-kats"
 export FLOE_MSC4571_VECTORS="${SCRIPT_DIR}/msc4571_go_vectors.json"
 
+cd "${SDK_DIR}"
+
 echo "Running matrix-sdk-crypto file_encryption unit tests..."
-cargo test --manifest-path "${SDK_DIR}/Cargo.toml" -p matrix-sdk-crypto --lib file_encryption
+rustup run stable cargo test --locked -p matrix-sdk-crypto --lib file_encryption
 
 echo "Running matrix-sdk-crypto attachment doctests..."
-cargo test --manifest-path "${SDK_DIR}/Cargo.toml" -p matrix-sdk-crypto --doc Attachment
+rustup run stable cargo test --locked -p matrix-sdk-crypto --doc Attachment
 
 echo "Running matrix-sdk-crypto clippy (-D warnings)..."
-cargo clippy --manifest-path "${SDK_DIR}/Cargo.toml" -p matrix-sdk-crypto --all-targets -- -D warnings
-cargo clippy --manifest-path "${SDK_DIR}/Cargo.toml" -p matrix-sdk-crypto --no-default-features -- -D warnings
-cargo clippy --manifest-path "${SDK_DIR}/Cargo.toml" -p matrix-sdk-crypto --features rust-x509-verifier-impl -- -D warnings
+rustup run stable cargo clippy --locked -p matrix-sdk-crypto --all-targets -- -D warnings
+rustup run stable cargo clippy --locked -p matrix-sdk-crypto --no-default-features -- -D warnings
+rustup run stable cargo clippy --locked -p matrix-sdk-crypto --features rust-x509-verifier-impl -- -D warnings
