@@ -9,7 +9,6 @@
 import Foundation
 import Testing
 
-@MainActor
 struct VoiceMessageTranscriptionServiceTests {
     private static let voiceMessageURL = URL("file:///voice-message.m4a")
     private static let transcript = AudioTranscript(text: "Hi Bob, I'll be there at 5pm.")
@@ -31,25 +30,25 @@ struct VoiceMessageTranscriptionServiceTests {
         source = try MediaSourceProxy(url: .mockMXCAudio, mimeType: "audio/ogg")
     }
     
-    @Test
-    func summaryConsidersTheEndOfALongTranscript() async throws {
+    @Test("Every transcript word reaches summarization in order, including the final deadline")
+    func longTranscriptCoverage() async throws {
         let ending = "The final deadline is Friday."
         let transcript = String(repeating: "Discussion about a project. ", count: 1000) + ending
-        var receivedChunks = ""
+        var receivedChunks: [String] = []
         let summarizer = VoiceMessageSummarizer { text, isCombining in
             if !isCombining {
-                receivedChunks += text
+                receivedChunks.append(text)
             }
             return text.contains(ending) ? [ending] : ["Discussed the project."]
         }
         
         let points = try await summarizer.summarize(transcript)
-        #expect(receivedChunks == transcript)
+        #expect(receivedChunks.joined(separator: " ").split(whereSeparator: \.isWhitespace) == transcript.split(whereSeparator: \.isWhitespace))
         #expect(points.contains(ending))
     }
     
-    @Test
-    func longSummaryReservesSpaceForEverySection() async throws {
+    @Test("Long summaries reserve a point for every section")
+    func longTranscriptSections() async throws {
         let transcript = String(repeating: "Discussion about a project. ", count: 100)
         var calls = 0
         let summarizer = VoiceMessageSummarizer { _, _ in
@@ -60,8 +59,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(points == (1...5).map { "Section \($0), point 1" })
     }
     
-    @Test
-    func summarySplitsAgainWhenTheModelReportsAContextLimit() async throws {
+    @Test("Context-limit errors split the input again without losing the final point")
+    func summaryContextLimit() async throws {
         let text = String(repeating: "🙂", count: 40) + "!"
         let summarizer = VoiceMessageSummarizer { input, isCombining in
             if !isCombining, input.count > 20 {
@@ -73,8 +72,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(try await summarizer.summarize(text) == ["Final point"])
     }
     
-    @Test
-    func summaryFailureAndRetryPreserveTheFullTranscript() async throws {
+    @Test("A failed summary can be retried without transcribing again")
+    func summaryRetry() async throws {
         await service.transcribeVoiceMessage(from: source)
         let state = service.transcriptionState(for: source)
         let unavailable = deferFulfillment(state.$summaryStatus) { $0 == .failed(.unavailable) }
@@ -90,19 +89,25 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(voiceMessageMediaManager.loadVoiceMessageFromSourceBodyCallsCount == 1)
     }
     
-    @Test
-    func cancelledSummaryCannotOverwriteARetry() async throws {
+    @Test("A cancelled summary cannot overwrite a successful retry")
+    func cancelledSummaryRetry() async throws {
         let state = VoiceMessageTranscriptionState(status: .completed(transcript: Self.transcript))
         let (started, start) = AsyncStream<Void>.makeStream()
         let (release, finish) = AsyncStream<Void>.makeStream()
+        defer {
+            start.finish()
+            finish.finish()
+        }
+        let hasStarted = deferFulfillment(started, timeout: .seconds(5)) { _ in true }
+        let released = deferFulfillment(release, timeout: .seconds(5)) { _ in true }
+        #expect(state.summaryStatus == .idle)
         state.summarize(using: .init { _, _ in
             start.yield()
-            var iterator = release.makeAsyncIterator()
-            _ = await iterator.next()
+            // Simulate generation that returns a result even after cancellation.
+            try? await released.fulfill()
             return ["Discarded result"]
         })
-        var iterator = started.makeAsyncIterator()
-        _ = await iterator.next()
+        try await hasStarted.fulfill()
         state.cancelSummary()
         
         let points = ["Keep this result"]
@@ -113,8 +118,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(state.status == .completed(transcript: Self.transcript))
     }
     
-    @Test
-    func statesAreSharedPerSource() throws {
+    @Test("The same media source shares one transcription state")
+    func sharedSourceState() throws {
         let otherSource = try MediaSourceProxy(url: URL("mxc://matrix.org/other-voice-message"), mimeType: "audio/ogg")
         
         #expect(service.transcriptionState(for: source).status == .idle)
@@ -122,8 +127,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source) !== service.transcriptionState(for: otherSource))
     }
     
-    @Test
-    func transcribesTheLoadedVoiceMessage() async {
+    @Test("Transcription receives the loaded voice message file")
+    func loadedVoiceMessage() async {
         await service.transcribeVoiceMessage(from: source)
         
         #expect(voiceMessageMediaManager.loadVoiceMessageFromSourceBodyReceivedArguments?.source == source)
@@ -131,8 +136,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .completed(transcript: Self.transcript))
     }
     
-    @Test
-    func reportsAVoiceMessageThatFailedToLoad() async {
+    @Test("A media load failure prevents transcription and reports an error")
+    func mediaLoadFailure() async {
         voiceMessageMediaManager.loadVoiceMessageFromSourceBodyThrowableError = VoiceMessageMediaManagerError.missingURL
         
         await service.transcribeVoiceMessage(from: source)
@@ -141,8 +146,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .failed(.failedLoadingVoiceMessage))
     }
     
-    @Test
-    func reportsAnUnsupportedLanguage() async {
+    @Test("An unsupported transcription language reports the matching error")
+    func unsupportedLanguage() async {
         audioFileTranscriber.transcribeFileURLReturnValue = .failure(.unsupportedLocale)
         
         await service.transcribeVoiceMessage(from: source)
@@ -150,8 +155,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .failed(.unsupportedLanguage))
     }
     
-    @Test
-    func reportsAFailedTranscription() async {
+    @Test("A transcription failure reports the matching error")
+    func transcriptionFailure() async {
         audioFileTranscriber.transcribeFileURLReturnValue = .failure(.failedTranscribing)
         
         await service.transcribeVoiceMessage(from: source)
@@ -159,8 +164,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .failed(.failedTranscribing))
     }
     
-    @Test
-    func retriesAfterAFailure() async {
+    @Test("A failed transcription can be retried")
+    func transcriptionRetry() async {
         audioFileTranscriber.transcribeFileURLReturnValue = .failure(.failedTranscribing)
         await service.transcribeVoiceMessage(from: source)
         
@@ -171,8 +176,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .completed(transcript: Self.transcript))
     }
     
-    @Test
-    func reusesACompletedTranscript() async {
+    @Test("Repeated requests reuse a completed transcript")
+    func completedTranscript() async {
         await service.transcribeVoiceMessage(from: source)
         await service.transcribeVoiceMessage(from: source)
         
@@ -181,8 +186,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .completed(transcript: Self.transcript))
     }
     
-    @Test
-    func joinsATranscriptionThatIsInProgress() async {
+    @Test("Concurrent requests share an in-progress transcription")
+    func concurrentTranscriptionRequests() async {
         // The task only starts once the direct call suspends, by which point it should find the transcription in flight.
         let duplicateRequest = Task { await service.transcribeVoiceMessage(from: source) }
         await service.transcribeVoiceMessage(from: source)
@@ -193,8 +198,8 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(service.transcriptionState(for: source).status == .completed(transcript: Self.transcript))
     }
     
-    @Test
-    func reportsProgressThroughTheState() async throws {
+    @Test("Transcription publishes a loading state before completion")
+    func transcriptionProgress() async throws {
         let transcriptionState = service.transcriptionState(for: source)
         let deferred = deferFulfillment(transcriptionState.$status) { $0 == .loading }
         
