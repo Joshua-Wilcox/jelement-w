@@ -134,6 +134,33 @@ final class HomeScreenViewModelTests {
         #expect(context.alertInfo == nil)
     }
     
+    @Test("An opposite tag action waits for the full index to confirm the first write", arguments: [true, false])
+    func delayedTagEcho(favouriteFirst: Bool) async throws {
+        let summaries = CurrentValueSubject<[RoomSummary], Never>([.mock(id: "1", name: "One")])
+        let index = RoomSummaryProviderMock(.init(state: .loaded(summaries.value)))
+        index.roomListPublisher = summaries.asCurrentValuePublisher()
+        setupViewModel(staticRoomSummaryProvider: index)
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        #expect(context.viewState.pendingTagRoomIDs.isEmpty)
+        
+        context.send(viewAction: favouriteFirst ? .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true) : .setLowPriority(roomID: "1", isLowPriority: true))
+        try await deferFulfillment(context.$viewState) { $0.pendingRoomActions.isEmpty && $0.pendingTagRoomIDs.contains("1") }.fulfill()
+        let opposite: HomeScreenViewAction = favouriteFirst ? .setLowPriority(roomID: "1", isLowPriority: true) : .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true)
+        context.send(viewAction: opposite)
+        #expect(room.flagAsFavouriteCallsCount + room.setLowPriorityCallsCount == 1)
+        
+        summaries.send([.mock(id: "1", name: "One", isLowPriority: !favouriteFirst, isFavourite: favouriteFirst)])
+        try await deferFulfillment(context.$viewState) { $0.pendingTagRoomIDs.isEmpty }.fulfill()
+        context.send(viewAction: opposite)
+        try await deferFulfillment(context.$viewState) { $0.pendingRoomActions.isEmpty && $0.pendingTagRoomIDs.contains("1") }.fulfill()
+        #expect(room.flagAsFavouriteCallsCount == 1)
+        #expect(room.setLowPriorityCallsCount == 1)
+        
+        summaries.send([.mock(id: "1", name: "One", isLowPriority: favouriteFirst, isFavourite: !favouriteFirst)])
+        try await deferFulfillment(context.$viewState) { $0.pendingTagRoomIDs.isEmpty }.fulfill()
+    }
+    
     @Test("Leaving a room shows a confirmation alert for that room")
     func leaveRoomAlert() async throws {
         setupViewModel()

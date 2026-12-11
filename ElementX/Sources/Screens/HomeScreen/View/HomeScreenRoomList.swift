@@ -76,7 +76,7 @@ struct HomeScreenRoomList: View {
                                 }
                             }
                         }
-                        .disabled(context.viewState.pendingRoomActions.contains(room.id))
+                        .disabled(context.viewState.pendingRoomActions.contains(room.id) || context.viewState.pendingTagRoomIDs.contains(room.id))
                         
                         Button {
                             context.send(viewAction: .showRoomDetails(roomIdentifier: room.id))

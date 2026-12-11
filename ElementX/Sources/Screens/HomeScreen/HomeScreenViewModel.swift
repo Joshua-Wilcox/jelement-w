@@ -14,6 +14,23 @@ import SwiftUI
 typealias HomeScreenViewModelType = StateStoreViewModel<HomeScreenViewState, HomeScreenViewAction>
 
 class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol {
+    private enum ExpectedTags: Equatable {
+        case favourite(Bool)
+        case lowPriority(Bool)
+        
+        func matches(_ room: RoomSummary) -> Bool {
+            switch self {
+            case .favourite(let value): room.isFavourite == value && (!value || !room.isLowPriority)
+            case .lowPriority(let value): room.isLowPriority == value && (!value || !room.isFavourite)
+            }
+        }
+    }
+    
+    private struct PendingTagChange {
+        let expected: ExpectedTags
+        let id = UUID()
+    }
+    
     private let userSession: UserSessionProtocol
     private let availableSessionsPublisher: CurrentValuePublisher<[UserSessionDetails], Never>
     private let spaceFilterSubject: CurrentValueSubject<SpaceServiceFilter?, Never>
@@ -23,6 +40,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private let userIndicatorController: UserIndicatorControllerProtocol
     
     private let roomSummaryProvider: RoomSummaryProviderProtocol?
+    private var pendingTags: [String: PendingTagChange] = [:]
     
     private var actionsSubject: PassthroughSubject<HomeScreenViewModelAction, Never> = .init()
     var actions: AnyPublisher<HomeScreenViewModelAction, Never> {
@@ -186,6 +204,11 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         
         setupRoomListSubscriptions()
         
+        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] rooms in self?.confirmTagChanges(using: rooms) }
+            .store(in: &cancellables)
+        
         updateRooms()
         
         if let roomSummaryProvider {
@@ -275,12 +298,12 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
             }
         case .markRoomAsFavourite(let roomIdentifier, let isFavourite):
-            performRoomAction(roomIdentifier) { room in
+            performRoomAction(roomIdentifier, expectedTags: .favourite(isFavourite)) { room in
                 try await room.flagAsFavourite(isFavourite).get()
                 self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuFavouriteToggle)
             }
         case .setLowPriority(let roomID, let isLowPriority):
-            performRoomAction(roomID) { room in
+            performRoomAction(roomID, expectedTags: .lowPriority(isLowPriority)) { room in
                 try await room.setLowPriority(isLowPriority).get()
             }
         case .acceptInvite(let roomIdentifier):
@@ -415,8 +438,11 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         state.rooms = rooms
     }
     
-    private func performRoomAction(_ roomID: String, action: @escaping (JoinedRoomProxyProtocol) async throws -> Void) {
-        guard state.pendingRoomActions.insert(roomID).inserted else { return }
+    private func performRoomAction(_ roomID: String,
+                                   expectedTags: ExpectedTags? = nil,
+                                   isTagRetry: Bool = false,
+                                   action: @escaping (JoinedRoomProxyProtocol) async throws -> Void) {
+        guard expectedTags == nil || pendingTags[roomID] == nil || (isTagRetry && pendingTags[roomID]?.expected == expectedTags), state.pendingRoomActions.insert(roomID).inserted else { return }
         Task {
             defer { state.pendingRoomActions.remove(roomID) }
             guard case let .joined(room) = await userSession.clientProxy.roomForIdentifier(roomID) else {
@@ -427,6 +453,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             do {
                 try Task.checkCancellation()
                 try await action(room)
+                if let expectedTags { trackTagConfirmation(roomID: roomID, expected: expectedTags) }
             } catch is CancellationError {
                 return
             } catch RoomProxyError.sdkError(let error) where error is CancellationError {
@@ -434,6 +461,41 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             } catch {
                 MXLog.error("Failed updating inbox state for room \(roomID)")
                 displayError(message: UntranslatedL10n.screenRoomlistErrorUpdateChat)
+            }
+        }
+    }
+    
+    private func trackTagConfirmation(roomID: String, expected: ExpectedTags) {
+        if let room = userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value.first(where: { $0.id == roomID }),
+           expected.matches(room) { return }
+        let pending = PendingTagChange(expected: expected)
+        pendingTags[roomID] = pending
+        state.pendingTagRoomIDs.insert(roomID)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, pendingTags[roomID]?.id == pending.id else { return }
+            state.bindings.alertInfo = .init(id: UUID(), title: L10n.errorUnknown,
+                                             message: UntranslatedL10n.screenRoomlistWaitingForSyncIos,
+                                             primaryButton: .init(title: L10n.actionRetry) { [weak self] in self?.retryTagChange(roomID: roomID) },
+                                             secondaryButton: .init(title: L10n.actionCancel, role: .cancel, action: nil))
+        }
+    }
+    
+    private func confirmTagChanges(using rooms: [RoomSummary]) {
+        guard !pendingTags.isEmpty else { return }
+        let roomsByID = Dictionary(rooms.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let confirmed = pendingTags.compactMap { roomID, pending in
+            roomsByID[roomID].map { pending.expected.matches($0) } == true ? roomID : nil
+        }
+        for roomID in confirmed { pendingTags.removeValue(forKey: roomID) }
+        if !confirmed.isEmpty { state.pendingTagRoomIDs.subtract(confirmed) }
+    }
+    
+    private func retryTagChange(roomID: String) {
+        guard let pending = pendingTags[roomID] else { return }
+        performRoomAction(roomID, expectedTags: pending.expected, isTagRetry: true) { room in
+            switch pending.expected {
+            case .favourite(let value): try await room.flagAsFavourite(value).get()
+            case .lowPriority(let value): try await room.setLowPriority(value).get()
             }
         }
     }

@@ -75,6 +75,7 @@ extension RoomSummary {
                      isSpace: Bool = false,
                      isJoined: Bool = true,
                      isLowPriority: Bool = false,
+                     isFavourite: Bool = false,
                      canonicalAlias: String? = nil) -> RoomSummary {
         RoomSummary(room: RoomSDKMock(.init()),
                     id: id,
@@ -98,7 +99,7 @@ extension RoomSummary {
                     hasOngoingCall: false,
                     activeCallIntent: nil,
                     isMarkedUnread: false,
-                    isFavourite: false,
+                    isFavourite: isFavourite,
                     isLowPriority: isLowPriority,
                     isTombstoned: false)
     }

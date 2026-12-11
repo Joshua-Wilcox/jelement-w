@@ -76,7 +76,7 @@ struct RoomSummaryProviderTests {
         // Then the default Rust filters should include the non-low priority filter,
         // so that low priority rooms are hidden from the top of the room list.
         #expect(dynamicEntriesController.setFilterKindCallsCount == 1)
-        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [.nonLowPriority]))
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [.any(filters: [.nonLowPriority, .invite])]))
         
         // When setting the low priority filter.
         roomSummaryProvider.setFilter(.all(filters: [.lowPriority]))
@@ -90,7 +90,29 @@ struct RoomSummaryProviderTests {
         
         // Then the filter should be combined with the non-low priority filter.
         #expect(dynamicEntriesController.setFilterKindCallsCount == 3)
-        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [.all(filters: [.category(expect: .group), .joined])] + baseFilters + [.nonLowPriority]))
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [.all(filters: [.category(expect: .group), .joined])] + baseFilters + [.any(filters: [.nonLowPriority, .invite])]))
+    }
+    
+    @Test("Low Priority does not exclude retained-tag invitations or knocks discovered in the full index")
+    mutating func retainedTagsOnJoinRequests() async throws {
+        setupProvider(isLowPriorityFilterEnabled: true, scope: .fullIndex, roomListPageSize: .max)
+        let index = try #require(roomSummaryProvider)
+        let indexListener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let loaded = deferFulfillment(index.roomListPublisher) { $0.count == 2 }
+        indexListener.onUpdate(roomEntriesUpdate: [.append(values: [room(id: "!invite:test", isLowPriority: true, membership: .invited),
+                                                                    room(id: "!knock:test", isLowPriority: true, membership: .knocked)])])
+        _ = try await loaded.fulfill()
+        #expect(index.roomListPublisher.value.allSatisfy(\.isLowPriority))
+        
+        setupProvider(isLowPriorityFilterEnabled: true)
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        roomSummaryProvider.configureLocalContacts(store: LocalContactStore(file: file), ownUserID: "@me:test", searchIndex: index)
+        let priority = RoomListEntriesDynamicFilterKind.any(filters: [.nonLowPriority, .invite, .identifiers(identifiers: ["!knock:test"])])
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [priority]))
+        
+        roomSummaryProvider.setFilter(.all(filters: [.invites]))
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [.invite] + baseFilters + [priority]))
     }
     
     @Test("A low priority chat in the full index can be found by its local contact name")
@@ -323,7 +345,7 @@ struct RoomSummaryProviderTests {
         return metadata.apply(response, ownUserID: "@me:test")
     }
     
-    private func room(id: String, isDM: Bool = false, isLowPriority: Bool = false, notificationMode: RoomNotificationMode? = nil) -> RoomSDKMock {
+    private func room(id: String, isDM: Bool = false, isLowPriority: Bool = false, membership: Membership = .joined, notificationMode: RoomNotificationMode? = nil) -> RoomSDKMock {
         let room = RoomSDKMock()
         room.idReturnValue = id
         room.latestEventReturnValue = LatestEventValue.none
@@ -343,7 +365,7 @@ struct RoomSummaryProviderTests {
                                             isLowPriority: isLowPriority,
                                             canonicalAlias: nil,
                                             alternativeAliases: [],
-                                            membership: .joined,
+                                            membership: membership,
                                             inviter: nil,
                                             heroes: [],
                                             activeMembersCount: 3,
