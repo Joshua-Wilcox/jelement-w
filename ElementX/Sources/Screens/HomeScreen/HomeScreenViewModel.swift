@@ -51,6 +51,16 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                                            bindings: .init(filtersState: .init(userSettings: userSession.userSettings))),
                    mediaProvider: userSession.mediaProvider)
         
+        userSettings.app.lowPriorityFilterEnabledPublisher
+            .removeDuplicates()
+            .sink { [weak self] isEnabled in
+                self?.state.lowPriorityEnabled = isEnabled
+                if !isEnabled {
+                    self?.state.bindings.filtersState.deactivateFilter(.lowPriority)
+                }
+            }
+            .store(in: &cancellables)
+        
         if userSettings.app.globalSearchEnabled {
             state.isRoomListSearchEnabled = false
         }
@@ -253,40 +263,25 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 .store(in: &cancellables)
             }
         case .markRoomAsUnread(let roomIdentifier):
-            Task {
-                guard case let .joined(roomProxy) = await userSession.clientProxy.roomForIdentifier(roomIdentifier) else {
-                    MXLog.error("Failed retrieving room for identifier: \(roomIdentifier)")
-                    return
-                }
-                
-                switch await roomProxy.flagAsUnread(true) {
-                case .success:
-                    analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
-                case .failure(let error):
-                    MXLog.error("Failed marking room \(roomIdentifier) as unread with error: \(error)")
-                }
+            performRoomAction(roomIdentifier) { room in
+                try await room.flagAsUnread(true).get()
+                self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
             }
         case .markRoomAsRead(let roomIdentifier):
-            Task {
-                guard case let .joined(roomProxy) = await userSession.clientProxy.roomForIdentifier(roomIdentifier) else {
-                    MXLog.error("Failed retrieving room for identifier: \(roomIdentifier)")
-                    return
-                }
-                
-                switch await roomProxy.flagAsUnread(false) {
-                case .success:
-                    analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
-                    
-                    if case .failure(let error) = await roomProxy.markAsRead(receiptType: userSettings.account.sharePresence ? .read : .readPrivate) {
-                        MXLog.error("Failed marking room \(roomIdentifier) as read with error: \(error)")
-                    }
-                case .failure(let error):
-                    MXLog.error("Failed flagging room \(roomIdentifier) as read with error: \(error)")
-                }
+            performRoomAction(roomIdentifier) { room in
+                try await room.flagAsUnread(false).get()
+                try Task.checkCancellation()
+                try await room.markAsRead(receiptType: self.userSettings.account.sharePresence ? .read : .readPrivate).get()
+                self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
             }
         case .markRoomAsFavourite(let roomIdentifier, let isFavourite):
-            Task {
-                await markRoomAsFavourite(roomIdentifier, isFavourite: isFavourite)
+            performRoomAction(roomIdentifier) { room in
+                try await room.flagAsFavourite(isFavourite).get()
+                self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuFavouriteToggle)
+            }
+        case .setLowPriority(let roomID, let isLowPriority):
+            performRoomAction(roomID) { room in
+                try await room.setLowPriority(isLowPriority).get()
             }
         case .acceptInvite(let roomIdentifier):
             Task {
@@ -337,13 +332,16 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         // values: the state can report loaded before the first summaries have published and
         // flipping to .rooms then would flash an empty list.
         roomSummaryProvider.statePublisher
-            .combineLatest(roomSummaryProvider.roomListPublisher)
+            .combineLatest(roomSummaryProvider.roomListPublisher,
+                           userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+                               .map { $0.contains(where: \.isLowPriority) }
+                               .removeDuplicates())
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] state, rooms in
+            .sink { [weak self] state, rooms, hasLowPriorityRooms in
                 guard let self else { return }
                 
                 updateRooms()
-                updateRoomListMode(with: state, hasRooms: !rooms.isEmpty)
+                updateRoomListMode(with: state, hasRooms: !rooms.isEmpty || (self.state.lowPriorityEnabled && hasLowPriorityRooms))
             }
             .store(in: &cancellables)
     }
@@ -417,17 +415,26 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         state.rooms = rooms
     }
     
-    private func markRoomAsFavourite(_ roomID: String, isFavourite: Bool) async {
-        guard case let .joined(roomProxy) = await userSession.clientProxy.roomForIdentifier(roomID) else {
-            MXLog.error("Failed retrieving room for identifier: \(roomID)")
-            return
-        }
-        
-        switch await roomProxy.flagAsFavourite(isFavourite) {
-        case .success:
-            analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuFavouriteToggle)
-        case .failure(let error):
-            MXLog.error("Failed marking room \(roomID) as favourite: \(isFavourite) with error: \(error)")
+    private func performRoomAction(_ roomID: String, action: @escaping (JoinedRoomProxyProtocol) async throws -> Void) {
+        guard state.pendingRoomActions.insert(roomID).inserted else { return }
+        Task {
+            defer { state.pendingRoomActions.remove(roomID) }
+            guard case let .joined(room) = await userSession.clientProxy.roomForIdentifier(roomID) else {
+                displayError(message: UntranslatedL10n.screenRoomlistErrorUpdateChat)
+                return
+            }
+            
+            do {
+                try Task.checkCancellation()
+                try await action(room)
+            } catch is CancellationError {
+                return
+            } catch RoomProxyError.sdkError(let error) where error is CancellationError {
+                return
+            } catch {
+                MXLog.error("Failed updating inbox state for room \(roomID)")
+                displayError(message: UntranslatedL10n.screenRoomlistErrorUpdateChat)
+            }
         }
     }
     

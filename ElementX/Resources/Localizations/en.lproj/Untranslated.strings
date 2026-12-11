@@ -54,3 +54,7 @@
 "screen_inbox_preferences_archive_ios" = "Archive or restore";
 "screen_inbox_preferences_no_action_ios" = "No action";
 "screen_inbox_preferences_device_footer_ios" = "These preferences apply on this device.";
+
+"screen_roomlist_move_to_low_priority" = "Move to Low Priority";
+"screen_roomlist_move_to_inbox" = "Move to Inbox";
+"screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";

@@ -10,7 +10,6 @@ import Combine
 @testable import ElementX
 import Testing
 
-@MainActor
 final class HomeScreenViewModelTests {
     var viewModel: HomeScreenViewModelProtocol!
     var context: HomeScreenViewModelType.Context! {
@@ -20,6 +19,7 @@ final class HomeScreenViewModelTests {
     var clientProxy: ClientProxyMock!
     var roomSummaryProvider: RoomSummaryProviderMock!
     var notificationService: NotificationServiceMock!
+    private let analyticsService = AnalyticsServiceMock(.init())
     private let userSettings = UserSettings.mock()
     
     var cancellables = Set<AnyCancellable>()
@@ -70,6 +70,68 @@ final class HomeScreenViewModelTests {
         context.send(viewAction: .showSettings)
         await Task.yield()
         #expect(correctResult)
+    }
+    
+    @Test("An unavailable room shows an inbox error and releases the action")
+    func missingRoomForAction() async throws {
+        setupViewModel()
+        clientProxy.roomForIdentifierClosure = { _ in nil }
+        #expect(context.alertInfo == nil)
+        let failed = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil && $0.pendingRoomActions.isEmpty }
+        context.send(viewAction: .setLowPriority(roomID: "1", isLowPriority: true))
+        try await failed.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistErrorUpdateChat)
+    }
+    
+    @Test("Failed inbox writes show an error and leave the row as last published by the SDK",
+          arguments: [HomeScreenViewAction.markRoomAsUnread(roomIdentifier: "1"), .markRoomAsRead(roomIdentifier: "1"),
+                      .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true), .setLowPriority(roomID: "1", isLowPriority: true)])
+    func failedRoomAction(_ action: HomeScreenViewAction) async throws {
+        setupViewModel()
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        room.flagAsUnreadReturnValue = .failure(.eventNotFound)
+        room.flagAsFavouriteReturnValue = .failure(.eventNotFound)
+        room.setLowPriorityReturnValue = .failure(.eventNotFound)
+        let before = try #require(context.viewState.rooms.first { $0.id == "1" })
+        #expect(context.alertInfo == nil)
+        let failed = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil && $0.pendingRoomActions.isEmpty }
+        context.send(viewAction: action)
+        context.send(viewAction: .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true))
+        try await failed.fulfill()
+        #expect(room.flagAsUnreadCallsCount + room.flagAsFavouriteCallsCount + room.setLowPriorityCallsCount == 1)
+        #expect(room.markAsReadReceiptTypeCallsCount == 0)
+        #expect(!analyticsService.trackInteractionIndexNameCalled)
+        #expect(context.viewState.rooms.first { $0.id == "1" } == before)
+    }
+    
+    @Test("Marking read clears manual unread and surfaces failure of the chosen receipt", arguments: [true, false])
+    func receiptFailure(_ sharePresence: Bool) async throws {
+        setupViewModel()
+        userSettings.account.sharePresence = sharePresence
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        room.markAsReadReceiptTypeReturnValue = .failure(.eventNotFound)
+        #expect(context.alertInfo == nil)
+        let failed = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil }
+        context.send(viewAction: .markRoomAsRead(roomIdentifier: "1"))
+        try await failed.fulfill()
+        #expect(!analyticsService.trackInteractionIndexNameCalled)
+        #expect(room.flagAsUnreadReceivedInvocations == [false])
+        #expect(room.markAsReadReceiptTypeReceivedInvocations == [sharePresence ? .read : .readPrivate])
+    }
+    
+    @Test("A cancelled SDK write releases the row without presenting an error")
+    func cancelledRoomAction() async throws {
+        setupViewModel()
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        room.setLowPriorityReturnValue = .failure(.sdkError(CancellationError()))
+        #expect(context.viewState.pendingRoomActions.isEmpty)
+        context.send(viewAction: .setLowPriority(roomID: "1", isLowPriority: true))
+        #expect(context.viewState.pendingRoomActions.contains("1"))
+        try await deferFulfillment(context.$viewState) { $0.pendingRoomActions.isEmpty }.fulfill()
+        #expect(context.alertInfo == nil)
     }
     
     @Test("Leaving a room shows a confirmation alert for that room")
@@ -556,6 +618,17 @@ final class HomeScreenViewModelTests {
         try await deferred.fulfill()
     }
     
+    @Test("An inbox containing only low priority chats exposes its filters on launch")
+    func lowPriorityOnlyInbox() async throws {
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([])))
+        inbox.statePublisher = .init(.loaded(totalNumberOfRooms: 1))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "quiet", name: "Weekend reading", isLowPriority: true)])))
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        #expect(context.viewState.rooms.isEmpty)
+        try await deferFulfillment(context.$viewState) { $0.shouldShowFilters }.fulfill()
+        #expect(context.filtersState.availableFilters.contains(.lowPriority))
+    }
+    
     @Test("Skeletons are shown when the cached rooms are slow to publish")
     func roomListModeSlowCachedRooms() async throws {
         _ = setupViewModelWithManualProvider(state: .loaded(totalNumberOfRooms: 8))
@@ -594,7 +667,11 @@ final class HomeScreenViewModelTests {
         return (roomListSubject, stateSubject)
     }
     
-    private func setupViewModel(otherAccountUserIDs: [String] = [], securityStatePublisher: CurrentValuePublisher<SessionSecurityState, Never>? = nil, invites: InviteType? = nil, roomSummaryProvider: RoomSummaryProviderMock? = nil) {
+    private func setupViewModel(otherAccountUserIDs: [String] = [],
+                                securityStatePublisher: CurrentValuePublisher<SessionSecurityState, Never>? = nil,
+                                invites: InviteType? = nil,
+                                roomSummaryProvider: RoomSummaryProviderMock? = nil,
+                                staticRoomSummaryProvider: RoomSummaryProviderMock? = nil) {
         cancellables.removeAll()
         
         var rooms: [RoomSummary] = .mockRooms
@@ -612,6 +689,8 @@ final class HomeScreenViewModelTests {
         
         clientProxy = ClientProxyMock(.init(userID: "@mock:client.com",
                                             roomSummaryProvider: self.roomSummaryProvider))
+        
+        if let staticRoomSummaryProvider { clientProxy.staticRoomSummaryProvider = staticRoomSummaryProvider }
         
         clientProxy.joinRoomViaReturnValue = .success(())
         clientProxy.joinRoomAliasReturnValue = .success(())
@@ -644,13 +723,12 @@ final class HomeScreenViewModelTests {
         viewModel = HomeScreenViewModel(userSession: userSession,
                                         availableSessionsPublisher: .init(sessionDetails),
                                         selectedRoomPublisher: CurrentValueSubject<String?, Never>(nil).asCurrentValuePublisher(),
-                                        analyticsService: AnalyticsServiceMock(.init()),
+                                        analyticsService: analyticsService,
                                         bugReportService: BugReportServiceMock(.init()),
                                         userIndicatorController: UserIndicatorControllerMock())
     }
 }
 
-@MainActor
 private extension [HomeScreenRoom] {
     var invites: [HomeScreenRoom] {
         filter { room in
@@ -663,7 +741,6 @@ private extension [HomeScreenRoom] {
     }
 }
 
-@MainActor
 extension HomeScreenViewModelAction: @MainActor @retroactive Equatable {
     public static func == (lhs: HomeScreenViewModelAction, rhs: HomeScreenViewModelAction) -> Bool {
         switch (lhs, rhs) {

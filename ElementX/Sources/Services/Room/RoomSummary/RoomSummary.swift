@@ -56,8 +56,9 @@ nonisolated struct RoomSummary {
     let hasOngoingCall: Bool
     let activeCallIntent: CallIntent?
     
-    let isMarkedUnread: Bool
-    let isFavourite: Bool
+    var isMarkedUnread: Bool
+    var isFavourite: Bool
+    var isLowPriority = false
     let isTombstoned: Bool
     
     var hasUnreadMessages: Bool {
