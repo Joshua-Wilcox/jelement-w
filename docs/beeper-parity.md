@@ -13,7 +13,7 @@ All branches and PRs belong to **Joshua-Wilcox/jelement-w**, remote `origin`. Ne
 1. Read this document, root `AGENTS.md`, recursive `.gitmodules` and available submodule contribution instructions. The only registered submodule is uninitialised `Enterprise`; no contribution file is available there.
 2. Read `.agents/skills/tests/SKILL.md` before any test work and the concurrency skill for Swift concurrency work. No Xcode MCP tools or Apple UI skills are exposed in the initial session; use CLI tools for the unattended run without changing project configuration outside XcodeGen sources.
 3. Check actual Git state and T3 delegate completion messages. Do not poll running delegates. Parent owns integration, shared files and generated-file regeneration. Children must use T3 `delegate_task` worktree isolation, never shell-created worktrees.
-4. Finish the pilot end to end before fanning out. Then complete independent research streams and the code audit before product implementation. At most **one child builds** at a time initially; research and review can run alongside it.
+4. Run independent research, code audit and parent integration work in parallel. The pilot gates **build-dependent implementation**, not independent research. Complete research and the code audit before product implementation. At most **one child builds** at a time initially; research and review run alongside it.
 5. Land foundations before dependent features. Review substantial/risky diffs independently. For visible changes, require simulator fixture screenshots in light, dark and large Dynamic Type, plus logic checks and accessibility review; a compiler pass is insufficient.
 
 ### Baseline and program state
@@ -28,9 +28,9 @@ All branches and PRs belong to **Joshua-Wilcox/jelement-w**, remote `origin`. Ne
 | SDK | `matrix-rust-components-swift -> .sdk-build/matrix-rust-sdk`, pinned HEAD `058d6ce64b4cfa815fc7e4074392243108f5e5a3`; deliberately dirty with tracked FLOE patches |
 | SDK verification | `prepare_sdk.py verify` passed, both `ios-arm64-simulator` and `ios-arm64` slices |
 | Available providers | Codex, Claude, Grok Build and OpenCode reported callable. Antigravity unauthenticated; fx/Kiro/Muse/Pi disabled. No failed provider selection yet. |
-| Pilot | Codex `gpt-6.2-sol`, high reasoning, isolated T3 checkout; recipe/report owned at `docs/beeper-research/worktree-pilot.md` |
+| Pilot | Complete: Codex `gpt-6.2-sol`, high reasoning; [report](beeper-research/worktree-pilot.md), merged [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25) |
 
-Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-00692a6c95cd%3Adelegate-task%3A9c70f0b4-6acf-4700-b4d8-ca6e0f2e62b0`. Completion wakes the parent; do not poll it. The pilot makes documentation changes only, proves fresh-checkout SDK reuse, build and mock launch, and reports assumptions separately.
+Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-00692a6c95cd%3Adelegate-task%3A9c70f0b4-6acf-4700-b4d8-ca6e0f2e62b0`, complete. Branch `t3/beeper-worktree-pilot`, report commit `0247a9b7c`, integration merge `065850eaf`. Parent independently read the build log, passing XCTest summary and rendered screenshot. Build took 415.61 seconds; direct mock launch succeeded on iPhone 17/iOS 27.0. One local-contact XCTest passed on retry; the first invocation stalled before any case ran. No dark/large-text or product-change validation is claimed by this pilot.
 
 ## Evidence rules and references
 
@@ -58,7 +58,7 @@ Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-0069
 | S18 | [mautrix mute implementation](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/bridgev2/matrix/intent.go#L810) and [feature flags](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/versions.go) | Prefer account-data mute only when advertised; otherwise room push-rule fallback. Do not equate a tag with a notification policy. |
 | S19 | [Public homeserver capabilities](https://matrix.beeper.com/_matrix/client/versions), unauthenticated HTTP 200 at `2026-12-11T10:14:54Z` | Reports Matrix through v1.17 and only `com.beeper.msc4169`, `com.beeper.msc4446` among Beeper flags. Does **not** advertise `com.beeper.inbox_state` or `com.beeper.account_data_mute`. Absence does not prove a route unavailable; no account write was attempted. Raw public response in reference scratch directory. |
 
-Public reference images were downloaded outside the app at `/private/tmp/beeper-parity-references/`: seven `appstore-iphone-N.jpg` images, `ios-ux-june-2026.png`, `preferences-2026-12.png`, and source metadata `itunes.json`. These are research-only, not assets to ship. Parent visually inspected all seven App Store images and both primary-source UI images.
+Public reference images were downloaded outside the app at `/private/tmp/beeper-parity-references/`: seven `appstore-iphone-N.jpg` images, seven `appstore-ipad-N.jpg` images, `ios-ux-june-2026.png`, `preferences-2026-12.png`, and source metadata `itunes.json`. These are research-only, not assets to ship. Parent visually inspected all fourteen App Store images and both primary-source UI images. The iPad URLs were present in the original iTunes response and were missed by the first UI research pass; the parent closed this evidence gap independently.
 
 ### Current visual observations
 
@@ -67,6 +67,8 @@ Public reference images were downloaded outside the app at `/private/tmp/beeper-
 - Conversation image 3 and S06: blue outgoing and pale-grey incoming bubbles, generous rounded corners, compact gaps, reactions overlapping a bubble edge, centred contact header. **No visible bubble tails in these examples**; the user's tail hypothesis remains unconfirmed. S06 shows sender names and avatars for group messages and separate read text below a group. (Observed, high.)
 - S06 composer: separate circular plus control, a rounded text capsule, waveform/record control, send arrow when text is present, and a compact emoji suggestion strip above the keyboard. Media panel shows recent thumbnails and labelled photo/camera/file actions. (Observed, high.)
 - S02 Preferences screenshot: minimal/count inbox modes, show/colour network icons, bridge labels, system/light/dark themes, chat wallpaper, optional member-name-change display and optional hiding of deleted messages. (Observed, high.)
+- iPad gallery image 2: **three columns** for Spaces/accounts, Inbox/pins/rows and the conversation. Image 3 also shows a two-column state with network-switch popover and full-width keyboard. Image 5 shows label membership and icon/colour editing sheets. Image 6 shows an account choice popover. Image 7 combines Desktop (left) and iPad (right); the iPad list itself visibly has a blue Draft prefix. The iPhone gallery's image 7 remains Desktop-only. (Observed, high; S04 and its `ipadScreenshotUrls`.)
+- iPad conversation headers are compact horizontal controls with contact name/avatar, expansion control, ellipsis and a search field; they differ from the large centred iPhone contact treatment. Do not impose the iPhone header on wide layouts. (Observed, high; iPad images 2–3.)
 
 ### Conflicting or incomplete evidence
 
@@ -74,6 +76,8 @@ Public reference images were downloaded outside the app at `/private/tmp/beeper-
 - Older subscription FAQ text limits cloud accounts to one per network; October 2026 blog/current listing explicitly advertise multiple cloud accounts. Use the newer dated evidence for capability planning.
 - Mute descriptions vary between suppressing all notifications and allowing mentions/replies. Implement no assumed Beeper notification policy without checking current bridge/server rules and document live verification needs.
 - Public marketing images cannot establish transition timing, context-menu blur, haptics, VoiceOver behaviour or large-text layout. Those require additional visual sources or explicit uncertainty.
+- Current cross-platform inbox guide S03 explicitly expands archive return to received **or sent** messages, reactions and manual unread. The narrower older iOS paragraph is incomplete; implementation must investigate the full activity rule. S03's Unread/Drafts/Unanswered/Groups list appears under a Desktop heading, so it cannot alone establish every filter on iOS.
+- Missing exact Beeper visuals are not a reason to remove useful existing fork behaviour or block a complete accessible original implementation of a confirmed capability. Preserve swipe reply and fork-only voice features regardless of whether their Beeper equivalents were visually confirmed.
 
 ### Existing remote ideas reviewed
 
@@ -89,7 +93,7 @@ Sizes: S = small contained change, M = several related layers, L = substantial s
 | --- | --- | --- | --- |
 | Unified list and bridge DMs | S04 / high | `ClientProxy` classic sync for matrix.beeper.com; `BeeperRoomMetadata` classifies bridge DMs; `RoomSummary` applies contact overrides | Preserve classifications and contact identity; add verified network metadata. M / P0 |
 | Network/avatar badge | S04 image 2; S02 / high | `HomeScreenRoomCell.avatar` renders `RoomAvatarImage` only; metadata currently keeps bridgebot and room type, not protocol/account | Extend metadata and small original badge component. M / P0 |
-| Archive and new-message return | S01, S03 / high for behaviour | Home actions/model have read/favourite only; no archive field in `RoomSummary` | Research wire format first, then synced inbox/archive model and actions. L / P0 |
+| Archive and new-activity return | S01, S03 / high for documented behaviour: sent/received messages, reactions and explicit unread | Home actions/model have read/favourite only; no archive field in `RoomSummary` | Research wire format/activity ordering first, then synced inbox/archive model and actions. L / P0 |
 | Pins | S01 and S04 / high | `isFavourite` mapped to SDK and a filter; room context menu favourites; no pinned avatar grid | Keep `m.favourite` compatibility, add top section with accessible compact states. M / P0 |
 | Low priority | S01, S03 / high | Filter exists in `RoomListFilterModels`; SDK `.nonLowPriority` default; context-menu write is only on remote idea branch | Review existing branch, add write plus correct notification policy. M / P0 |
 | Read/unread | S01 / high | Home context menu and view-model operations already exist; unread/mentions filters exist | Add swipes and coherent row treatment without breaking explicit unread. M / P0 |
@@ -150,11 +154,15 @@ Read [pinned local SDK instructions](../Tools/SDKPatches/BeeperFLOE/README.md). 
 python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py verify
 ```
 
-The pilot will add the tested link/setup/build/test/fixture recipe, timings, simulator choices and artifact paths. Do not rebuild or mutate the warmed SDK from parallel children. The SDK's ignored/untracked patch files are intentional and must not be cleaned. Generated files must be regenerated after integration, never merged manually.
+The [pilot report](beeper-research/worktree-pilot.md) contains the tested link/setup/build/test/fixture recipe, timings, simulator choices and artifact paths. Do not rebuild or mutate the warmed SDK from parallel children. The SDK's ignored/untracked patch files are intentional and must not be cleaned. Generated files must be regenerated after integration, never merged manually.
 
-### Next research delegation (after pilot completion)
+Disk capacity measured after the pilot: **12 GiB available**, with 5.3 GiB in the program's pilot DerivedData and a pre-existing 10 GiB `/private/tmp/jelement-upstream-build` that this program does not own. Do not delete pre-existing caches. Later building children must reserve a single serial build slot and reuse program-owned package/build caches or remove only explicitly disposable program output after retaining test/visual evidence. Do not allocate a new 8 GiB build/cache copy for every child.
 
-Use three independent T3 children with sole ownership of separate reports, then synthesise them into this document before product work:
+Installed host: Xcode 27.0, simulator iOS 27.0. Snapshot helpers expect iOS 27.2, so screenshots on this host are runtime evidence, not matching golden snapshot tests. Deployment target remains iOS 18.5.
+
+### Active parallel research
+
+Three independent T3 children have sole ownership of separate reports; synthesise them into this document before product work:
 
 1. `docs/beeper-research/ios-experience.md`: current iOS visual/feature inventory, deeper screenshot/video evidence, every starting hypothesis, missing features, platform/date conflicts. Reuse inspected scratch images and S01–S16; seek dark/iPad references and distinguish observed timing from inference. A lighter research model is appropriate.
 2. `docs/beeper-research/state-protocols.md`: pinned Beeper/mautrix schemas, endpoints, archive return/order/deletion rules, tags/order, unread, mute/low-priority interactions, drafts/reminders/labels/merged chats, bridge protocol/account identity/capabilities. S08/S17–S19 are starting evidence, not conclusions to rubber-stamp. Use a stronger model for protocol judgement. Do not mistake Desktop loopback API schemas for Matrix storage schemas.
@@ -162,14 +170,36 @@ Use three independent T3 children with sole ownership of separate reports, then 
 
 Children read repository instructions themselves, make no product edits, commit report-only work, report verified versus inferred separately, and return checkout/branch/SHA. Parent opens fork-only workstream PRs targeting integration, merges without rebasing/squashing, regenerates shared outputs as needed and owns the main parity document.
 
+| Report | Model/reasoning | T3 task suffix | State |
+| --- | --- | --- | --- |
+| iOS experience | Codex `gpt-6-luna`, high | `fbe97ea5-cf3e-493d-862c-6e231a478acf` | Report returned: `a32452d7b`, independent evidence review pending |
+| State protocols | Codex `gpt-6.2-sol`, high | `0087090c-932f-434a-bc6e-0f6e57e5b0d2` | Running |
+| Fork audit | Codex `gpt-6.2-sol`, high | `d696ba38-0009-4717-a397-8d012d201a2e` | Running |
+| iOS evidence review | Codex `gpt-6.2-astra`, high | `fbf2c123-41cf-49eb-9143-9db7d16071dc` | Running; fresh review of source/platform claims |
+
+Claude Sonnet 5.5 review attempt (`4ed240c4-6874-414a-8f09-23bfd39bb0a1`) failed before doing work: Bedrock HTTP 403, model unavailable to this account. Failed task was cancelled/closed and replaced with the Codex review above; no Claude-authored results are used. Initial provider discovery advertised availability but did not prove this account's model entitlement.
+
+Full task IDs use `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-00692a6c95cd%3Adelegate-task%3A` plus the suffix. Completion wakes the parent; do not poll. While delegates research, the parent validates source claims and returned artifacts, integrates completed reports, prepares ownership/acceptance briefs, and investigates independent integration constraints. A waiting build is not a reason for parent inactivity.
+
+### Parent integration checks and implementation acceptance
+
+| Area | Requirement / evidence to collect |
+| --- | --- |
+| Swipe implementation | `HomeScreenContent` uses `ScrollView`/`LazyVStack`. Installed SDK confirms iOS 27 adds container swipe APIs, while older OSs need a working alternative. [Apple's current API guidance](https://developer.apple.com/documentation/updates/swiftui) supports scroll/stack/grid containers with the new overload. Verify vertical scroll, row tap, long-press, both directions, full swipe, VoiceOver equivalent actions and reduced motion. |
+| Visible ranges | Current `sendVisibleRange` estimates room indices from total scroll height divided by room count. A pin grid/header and variable Dynamic Type row heights break this estimate; update the geometry/range strategy with the home layout, preserving non-Beeper pagination. |
+| Archive activity | The current metadata sidecar excludes message events. Auto-return needs a verified SDK/server activity source, implementing S03's sent/received/reaction/unread behaviour and testing edits, notices, historical backfill and sparse sync separately. |
+| Inbox state | Test account isolation, cached launch, full lists beyond 100 entries, folder/search combinations, network filters, reordering, stale sync echoes, server failures, retry and cancellation; no success-looking UI on failed writes. |
+| Preservation | Pin contact identity to canonical user ID, keep local override/reset/search semantics, retain background room/account scoping, FLOE package resolution, complete-source voice summaries and recording pause/resume. |
+| Visual fixtures | Direct-launch inbox with pins, network/group rows, drafts, typing, muted/read/unread/failed states; archive and low priority; conversation groups/reactions/reply/voice/media; composer empty/text/reply/edit/recording. Capture light, dark, accessibility text size and iPad where the host permits. Main states get `PreviewProvider` plus `TestablePreview`. |
+
 ### Status
 
 | Workstream | State | Verification / PR |
 | --- | --- | --- |
 | Baseline integrity and SDK | Complete read-only audit | Clean app tree; correct remotes/base; SDK verification passed; no maintenance PR |
-| Fresh-worktree pilot | Running | T3 child; no product edits |
-| Parent initial visual research | In progress | Current listing metadata and 9 images inspected; primary help/blog/changelog read |
-| Parallel deep research and fork audit | Waiting for pilot | No implementation started |
+| Fresh-worktree pilot | Complete and integrated | [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25); build/direct mock launch; one XCTest passed after startup retry |
+| Parent visual/source confirmation | In progress | Current listing metadata and 16 images inspected; primary help/blog/changelog/API guidance checked; iPad evidence gap corrected |
+| Parallel deep research and fork audit | Protocol/audit/evidence-review delegates running | First iOS report returned; source corrections required before synthesis; no product implementation started |
 | Product delivery/review/integration | Pending research | No claims of feature completion |
 
 ## Decisions log
@@ -182,6 +212,10 @@ Children read repository instructions themselves, make no product edits, commit 
 | 11 Dec | Do not add bubble tails based on memory | Inspected current examples show rounded bubbles without visible tails. |
 | 11 Dec | Use original generic network identifiers/assets if needed | User forbids proprietary Beeper artwork/logos/name in the app. |
 | 11 Dec | One building child initially; provider selection per task | Protect local SDK and simulator capacity; pilot proves recipe before fan-out. |
+| 11 Dec | Research/audit run concurrently with pilot; parent keeps an independent verification/integration queue | User corrected unnecessary waiting. The pilot gates builds, not independent work. |
+| 11 Dec | Reuse a serial program-owned build cache instead of copying per child | Host has 12 GiB free after pilot; preserve pre-existing caches and all evidence. |
+| 11 Dec | Independently validate child claims before integrating them | Parent found missed current iPad references and an overbroad mobile-filter claim in the initial UI report. Fresh evidence review is running. |
+| 11 Dec | Use Codex for independent evidence review after Claude access failure | Claude Sonnet 5.5 was advertised but its Bedrock call returned 403 before any work. |
 
 ## User/device checks and unresolved decisions
 
