@@ -1,0 +1,52 @@
+{
+  "devicesAndConfigurations" : [
+    {
+      "device" : {
+        "architecture" : "arm64",
+        "deviceId" : "D2CEFA79-0F69-42BD-BC48-67E730AD0D29",
+        "deviceName" : "Jelement Beeper Worktree Pilot",
+        "modelName" : "iPhone 17",
+        "osBuildNumber" : "24A434",
+        "osVersion" : "27.0",
+        "platform" : "iOS Simulator"
+      },
+      "expectedFailures" : 0,
+      "failedTests" : 0,
+      "passedTests" : 65,
+      "skippedTests" : 0,
+      "testPlanConfiguration" : {
+        "configurationId" : "1",
+        "configurationName" : "Default"
+      }
+    }
+  ],
+  "environmentDescription" : "UnitTests · Built with macOS 27.2",
+  "expectedFailures" : 0,
+  "failedTests" : 0,
+  "finishTime" : 1796986706.343,
+  "passedTests" : 58,
+  "result" : "Passed",
+  "runtimeWarnings" : [
+
+  ],
+  "skippedTests" : 0,
+  "startTime" : 1796986687.643,
+  "statistics" : [
+    {
+      "subtitle" : "10 test runs",
+      "title" : "3 tests ran with dynamic parameters"
+    }
+  ],
+  "testFailures" : [
+
+  ],
+  "title" : "Test - UnitTests",
+  "topInsights" : [
+    {
+      "category" : "Longest Test Runs",
+      "impact" : "25% of duration",
+      "text" : "2 longest test runs with outlier durations exceeding 0.53s (three standard deviations)"
+    }
+  ],
+  "totalTestCount" : 58
+}

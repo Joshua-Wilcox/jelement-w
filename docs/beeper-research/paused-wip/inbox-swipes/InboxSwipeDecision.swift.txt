@@ -1,0 +1,32 @@
+//
+// Copyright 2026 Element Creations Ltd.
+//
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+// Please see LICENSE files in the repository root for full details.
+//
+
+import Foundation
+
+nonisolated enum InboxSwipeEdge: Equatable {
+    case leading, trailing
+}
+
+nonisolated enum InboxSwipeDecision: Equatable {
+    case close
+    case reveal(InboxSwipeEdge)
+    case perform(InboxSwipeEdge)
+
+    static func resolve(offset: CGFloat, velocity: CGFloat, rowWidth: CGFloat, allowsFullSwipe: Bool, cancelled: Bool = false) -> Self {
+        guard !cancelled, offset != 0 else { return .close }
+        let edge: InboxSwipeEdge = offset > 0 ? .leading : .trailing
+        if allowsFullSwipe, abs(offset) >= max(160, rowWidth * 0.55) {
+            return .perform(edge)
+        }
+        let projectedOffset = offset + velocity * 0.12
+        guard projectedOffset * offset > 0 else { return .close }
+        if abs(offset) > 40 || abs(velocity) > 300 {
+            return .reveal(edge)
+        }
+        return .close
+    }
+}

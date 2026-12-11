@@ -1,0 +1,222 @@
+//
+// Copyright 2026 Element Creations Ltd.
+//
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+// Please see LICENSE files in the repository root for full details.
+//
+
+import Compound
+import SwiftUI
+
+struct InboxRowAction {
+    let title: String
+    let icon: KeyPath<CompoundIcons, Image>
+    let tint: Color
+    let perform: () -> Void
+}
+
+struct InboxRowSwipeActions: ViewModifier {
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var openRoomID: String?
+
+    let roomID: String
+    let leading: InboxRowAction?
+    let trailing: InboxRowAction?
+    let allowsFullSwipe: Bool
+    let isEnabled: Bool
+
+    @State private var offset: CGFloat = 0
+    @State private var gestureOrigin: CGFloat = 0
+    @State private var rowWidth: CGFloat = 0
+    private let actionWidth: CGFloat = 80
+
+    private var direction: CGFloat { layoutDirection == .leftToRight ? 1 : -1 }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content
+                .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
+                    actionButton(leading)
+                } onPresentationChanged: { isPresented in
+                    updatePresentation(isPresented)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
+                    actionButton(trailing)
+                } onPresentationChanged: { isPresented in
+                    updatePresentation(isPresented)
+                }
+        } else {
+            fallback(content)
+        }
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background(Color.compound.bgCanvasDefault)
+            .overlay {
+                if offset != 0 {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { close() }
+                }
+            }
+            .offset(x: offset * direction)
+            .background(alignment: offset > 0 ? .leading : .trailing) {
+                if offset != 0, let action = offset > 0 ? leading : trailing {
+                    Button {
+                        close()
+                        action.perform()
+                    } label: {
+                        VStack(spacing: 6) {
+                            CompoundIcon(action.icon, size: .small)
+                            Text(action.title)
+                                .font(.compound.bodySMSemibold)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(width: actionWidth)
+                        .frame(maxHeight: .infinity)
+                        .background(action.tint)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isEnabled)
+                }
+            }
+            .contentShape(Rectangle())
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+            .gesture(InboxRowPanGesture(isEnabled: isEnabled,
+                                       allowsLeading: leading != nil,
+                                       allowsTrailing: trailing != nil,
+                                       direction: direction,
+                                       handle: handle))
+            .onChange(of: openRoomID) { _, value in
+                if value != roomID { close() }
+            }
+            .onChange(of: isEnabled) { _, value in
+                if !value { close() }
+            }
+            .onDisappear {
+                if openRoomID == roomID { openRoomID = nil }
+            }
+    }
+
+    @ViewBuilder
+    private func actionButton(_ action: InboxRowAction?) -> some View {
+        if let action {
+            Button(action: action.perform) {
+                Label(action.title, icon: action.icon)
+            }
+            .tint(action.tint)
+            .disabled(!isEnabled)
+        }
+    }
+
+    private func handle(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            gestureOrigin = offset
+        case .changed:
+            var value = gestureOrigin + gesture.translation(in: nil).x * direction
+            if value > 0, leading == nil { value = 0 }
+            if value < 0, trailing == nil { value = 0 }
+            let limit = allowsFullSwipe ? max(200, rowWidth * 0.7) : actionWidth
+            offset = min(limit, max(-limit, value))
+        case .ended:
+            finish(velocity: gesture.velocity(in: nil).x * direction)
+        case .cancelled, .failed:
+            close()
+        default:
+            break
+        }
+    }
+
+    private func finish(velocity: CGFloat) {
+        switch InboxSwipeDecision.resolve(offset: offset, velocity: velocity, rowWidth: rowWidth, allowsFullSwipe: allowsFullSwipe) {
+        case .close:
+            close()
+        case .reveal(let edge):
+            openRoomID = roomID
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) {
+                offset = edge == .leading ? actionWidth : -actionWidth
+            }
+        case .perform(let edge):
+            let action = edge == .leading ? leading : trailing
+            close()
+            action?.perform()
+        }
+    }
+
+    private func close() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { offset = 0 }
+        if openRoomID == roomID { openRoomID = nil }
+    }
+
+    private func updatePresentation(_ isPresented: Bool) {
+        if isPresented {
+            openRoomID = roomID
+        } else if openRoomID == roomID {
+            openRoomID = nil
+        }
+    }
+}
+
+private struct InboxRowPanGesture: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let allowsLeading: Bool
+    let allowsTrailing: Bool
+    let direction: CGFloat
+    let handle: (UIPanGestureRecognizer) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer = UIPanGestureRecognizer()
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.delegate = context.coordinator
+        updateUIGestureRecognizer(recognizer, context: context)
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled && (allowsLeading || allowsTrailing)
+        context.coordinator.allowsLeading = allowsLeading
+        context.coordinator.allowsTrailing = allowsTrailing
+        context.coordinator.direction = direction
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        handle(recognizer)
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var allowsLeading = false
+        var allowsTrailing = false
+        var direction: CGFloat = 1
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: gestureRecognizer.view)
+            guard abs(velocity.x) > abs(velocity.y) * 1.25 else { return false }
+            return velocity.x * direction > 0 ? allowsLeading : allowsTrailing
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func inboxSwipeContainer() -> some View {
+        if #available(iOS 27.0, *) {
+            swipeActionsContainer()
+        } else {
+            self
+        }
+    }
+}
