@@ -215,13 +215,13 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Slice | Owner / current status | Completion and verification gate |
 | --- | --- | --- |
 | Baseline/pilot | Done, merged PR25 | Verified both SDK slices, compile, direct simulator launch, selected contact test retry; startup stall remains recorded |
-| Source/code research | Done, audit merged PR26; synthesis PR pending | Current iPhone/iPad/images/help/releases and primary protocols + independent corrections; no live account writes |
+| Source/code research | Done, audit merged PR26; synthesis merged [PR27](https://github.com/Joshua-Wilcox/jelement-w/pull/27) | Current iPhone/iPad/images/help/releases and primary protocols + independent corrections; no live account writes |
 | Priority/read/pin foundation | Active child `3e0879ea-70cd-4a00-83b2-6ca913738f85`, GPT-6.2-Astra high | Low Priority setter+flag+index fix, visible failure-aware actions, real-provider logic tests and light/dark/large fixture; **holds sole build/simulator slot** |
-| Conversation style | Active child `3042876e-bf26-4515-8a33-67d9cea9dc22`, GPT-6.2-Sol high | Original shared tokens + bubbles/reactions/preview states, functional preservation; source-only child, parent runs serial runtime checks |
-| Archive feasibility | Active independent review `fb05c39a-d4f7-4c9f-a902-db3a00ec394f`, GPT-6.2-Astra high | Decide implementable archive/restore/activity slice, concrete hard blockers rather than assuming unadvertised APIs unavailable |
-| Inbox presentation | Next after foundation | Accessible pin grid/glyph, badges, configurable swipes, stable filtering/source pagination, per-action feedback |
+| Conversation style | [PR28](https://github.com/Joshua-Wilcox/jelement-w/pull/28) source complete, fresh review received; parent fixes and runtime checks pending | Original shared tokens + bubbles/reactions/preview states, functional preservation; source-only child, parent runs serial runtime checks |
+| Archive feasibility | Review complete, proceed on pinned SDK; implementation child `e8175bf3-76a3-4ecc-a144-ddb4297c0cf3` | Fix sidecar key-acknowledgment cursor, implement transport/activity/cache; Home seam snapshotPublisher + perform intents; parent wires UI after foundation |
+| Inbox presentation | Parent preparing separate pin-grid/viewport and device preferences files; Home integration after foundation | Accessible pin grid/glyph, badges, configurable swipes, stable filtering/source pagination, per-action feedback |
 | Bridge identity | Next independent source stream when slot frees | m.bridge network projection + original glyph/filters, preserve DM/override identity; account unknown fallback |
-| Draft projection | Next behind inbox controls | Successful-save/clear local account index, row indicator/shortcut, preserve rich/thread/edit drafts; no fake sync |
+| Draft projection | Active child `517cac49-d4c8-471c-b97f-c6ac2c80cd74`, GPT-6.2-Sol high | Successful-save/clear local account index, row indicator/shortcut, preserve rich/thread/edit drafts; no fake sync |
 | Composer polish | After conversation tokens | Compact capsule/voice/reply/edit, original attachment panel, preserve permissions/upload/recording |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/labels/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
@@ -265,3 +265,9 @@ No credential is currently required for independent implementation. Keep unanswe
 - Evaluate thousands of rooms/long histories/offline cache start, background/resume/second-device updates, battery and scrolling. Simulator fixtures are synthetic, not a real Beeper performance benchmark.
 - CI secrets/runner configuration remain outside product implementation; record normal Tests package-resolution failure and unavailable Enterprise/Codecov tokens. No credentials in logs or documents.
 - Unknown shared bookmark/customization/reminder/draft/label/merge semantics and bridged new-chat APIs remain work, not shipped parity. Send Later requires originating device running/online; no silent background-delivery promise.
+
+### Pending review and integration notes
+
+- PR28 independent source review found a narrow reaction controls overflow at90pt, unstable DM preview classification and a noninteractive five-reaction smoke sample. Parent must fix before merge; missing27.2 snapshot baselines remain a known runtime limitation. Critical warning precedence and body/timestamp contrast passed source review.
+- Archive reviewer verified SDK-processed SyncResponseV2.nextBatch can anchor the filtered sidecar. Never acknowledge sidecar-only tokens: Synapse may otherwise remove room keys before Rust consumes them. Implementation proceeds in Swift, with uncertain history/decryption explicitly pending and manual restore always available.
+- New local settings keys belong to Untranslated.strings and generated **UntranslatedL10n**, as existing fork features do; do not hand-add them to generated Localizable L10n.

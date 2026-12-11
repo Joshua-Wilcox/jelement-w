@@ -64,6 +64,34 @@ internal nonisolated enum UntranslatedL10n {
   internal static var errorVoiceMessageTranscriptionUnsupportedLanguageIos: String { return UntranslatedL10n.tr("Untranslated", "error_voice_message_transcription_unsupported_language_ios") }
   /// Search
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
+  /// Archive or restore
+  internal static var screenInboxPreferencesArchiveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_archive_ios") }
+  /// These preferences apply on this device.
+  internal static var screenInboxPreferencesDeviceFooterIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_device_footer_ios") }
+  /// Allow full swipe
+  internal static var screenInboxPreferencesFullSwipeIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_full_swipe_ios") }
+  /// Mute or unmute
+  internal static var screenInboxPreferencesMuteIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_mute_ios") }
+  /// No action
+  internal static var screenInboxPreferencesNoActionIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_no_action_ios") }
+  /// Pin or unpin
+  internal static var screenInboxPreferencesPinIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_pin_ios") }
+  /// Read or unread
+  internal static var screenInboxPreferencesReadStateIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_read_state_ios") }
+  /// Network badges
+  internal static var screenInboxPreferencesShowNetworkBadgesIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_show_network_badges_ios") }
+  /// Pinned chats at the top
+  internal static var screenInboxPreferencesShowPinsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_show_pins_ios") }
+  /// Swipe actions
+  internal static var screenInboxPreferencesSwipeActionsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_actions_ios") }
+  /// Swipe a chat to reveal an action. Hold a chat to open its menu.
+  internal static var screenInboxPreferencesSwipeFooterIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_footer_ios") }
+  /// Swipe left
+  internal static var screenInboxPreferencesSwipeLeftIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_left_ios") }
+  /// Swipe right
+  internal static var screenInboxPreferencesSwipeRightIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_right_ios") }
+  /// Inbox
+  internal static var screenInboxPreferencesTitleIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_title_ios") }
   /// Chat background
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Search for chats and messages

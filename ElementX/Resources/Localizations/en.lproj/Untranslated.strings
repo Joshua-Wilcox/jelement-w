@@ -40,3 +40,17 @@
 "action_clear_local_contact_photo_ios" = "Use profile photo";
 "common_local_contact_explanation_ios" = "These changes are only visible to you on this device.";
 "error_local_contact_ios" = "Couldn’t update the local contact.";
+"screen_inbox_preferences_title_ios" = "Inbox";
+"screen_inbox_preferences_swipe_right_ios" = "Swipe right";
+"screen_inbox_preferences_swipe_left_ios" = "Swipe left";
+"screen_inbox_preferences_full_swipe_ios" = "Allow full swipe";
+"screen_inbox_preferences_swipe_actions_ios" = "Swipe actions";
+"screen_inbox_preferences_swipe_footer_ios" = "Swipe a chat to reveal an action. Hold a chat to open its menu.";
+"screen_inbox_preferences_show_pins_ios" = "Pinned chats at the top";
+"screen_inbox_preferences_show_network_badges_ios" = "Network badges";
+"screen_inbox_preferences_read_state_ios" = "Read or unread";
+"screen_inbox_preferences_pin_ios" = "Pin or unpin";
+"screen_inbox_preferences_mute_ios" = "Mute or unmute";
+"screen_inbox_preferences_archive_ios" = "Archive or restore";
+"screen_inbox_preferences_no_action_ios" = "No action";
+"screen_inbox_preferences_device_footer_ios" = "These preferences apply on this device.";
