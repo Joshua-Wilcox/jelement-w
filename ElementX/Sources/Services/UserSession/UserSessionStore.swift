@@ -192,7 +192,8 @@ class UserSessionStore: UserSessionStoreProtocol {
                                          networkMonitor: networkMonitor,
                                          userSettings: userSettings,
                                          analyticsService: analyticsService,
-                                         localContactStore: .init(file: sessionDirectories.dataDirectory.appending(path: "LocalContacts.plist")))
+                                         localContactStore: .init(file: sessionDirectories.dataDirectory.appending(path: "LocalContacts.plist")),
+                                         inboxCacheURL: sessionDirectories.cacheDirectory.appending(path: "BeeperInbox.json"))
         } catch {
             throw UserSessionStoreError.failedSettingUpClientProxy(error)
         }

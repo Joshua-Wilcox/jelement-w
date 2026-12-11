@@ -119,6 +119,8 @@ protocol ClientProxyProtocol: AnyObject {
     
     var homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never> { get }
     
+    // sourcery: mainActorStorage
+    var beeperInbox: BeeperInboxServiceProtocol? { get }
     var localContactStore: LocalContactStore? { get }
     var userID: String { get }
     

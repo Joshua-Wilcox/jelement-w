@@ -8,6 +8,10 @@
 nonisolated struct BeeperSyncCoverage {
     private(set) var since: String?
     
+    init(since: String? = nil) {
+        self.since = since
+    }
+    
     mutating func didCover(_ anchorCapturedBeforeRead: String) {
         since = anchorCapturedBeforeRead
     }

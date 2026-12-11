@@ -124,8 +124,9 @@ final class BeeperInboxTransport {
         case 401: throw BeeperInboxError.unauthenticated
         case 403: throw BeeperInboxError.permissionDenied
         case 429:
-            let seconds = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0
-            let until = now().addingTimeInterval(max(1, seconds, Double(error?.retry_after_ms ?? 0) / 1000))
+            let received = now()
+            let seconds = Self.retryInterval(http.value(forHTTPHeaderField: "Retry-After"), received: received)
+            let until = received.addingTimeInterval(max(1, seconds, Double(error?.retryAfterMilliseconds ?? 0) / 1000))
             retryAfter = until
             throw BeeperInboxError.rateLimited(until: until)
         case 400...405 where [400, 404, 405].contains(http.statusCode) && error?.errcode == "M_UNRECOGNIZED": throw BeeperInboxError.unsupported
@@ -133,6 +134,16 @@ final class BeeperInboxTransport {
         case 500...599: throw BeeperInboxError.unconfirmed
         default: throw BeeperInboxError.unavailable
         }
+    }
+    
+    private static func retryInterval(_ header: String?, received: Date) -> TimeInterval {
+        guard let header else { return 0 }
+        if let seconds = Double(header), seconds.isFinite { return seconds }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .gmt
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss z"
+        return formatter.date(from: header)?.timeIntervalSince(received) ?? 0
     }
     
     private static func beeperOrigin(_ string: String) -> URLComponents? {
@@ -144,7 +155,11 @@ final class BeeperInboxTransport {
     
     private struct MatrixErrorBody: Decodable {
         let errcode: String?
-        let retry_after_ms: Int64?
+        let retryAfterMilliseconds: Int64?
+        enum CodingKeys: String, CodingKey {
+            case errcode
+            case retryAfterMilliseconds = "retry_after_ms"
+        }
     }
     
     private final nonisolated class NoRedirect: NSObject, URLSessionTaskDelegate {

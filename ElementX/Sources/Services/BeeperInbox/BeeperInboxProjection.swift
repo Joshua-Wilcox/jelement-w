@@ -29,6 +29,7 @@ nonisolated struct BeeperInboxProjection: Codable {
         var marker: BeeperArchiveMarker?
         var returned = false
         var unread: Bool?
+        var latestUnreadTimestamp: Int64?
         var maximumOrder: Int64?
         var candidates: [Candidate] = []
         var gap: Gap?
@@ -48,7 +49,7 @@ nonisolated struct BeeperInboxProjection: Codable {
             }
             guard next != marker else { return }
             marker = next
-            returned = false
+            returned = next.map { marker in latestUnreadTimestamp.map { $0 > marker.updated } ?? false } ?? false
             if let order = next?.order, order > 0, let maximumOrder, maximumOrder > order { returned = true }
         }
         
@@ -99,6 +100,7 @@ nonisolated struct BeeperInboxProjection: Codable {
             // Stable unread takes precedence when both forms occur in one delta.
             let flag = account.last { $0.type == "m.marked_unread" } ?? account.last { $0.type == "com.famedly.marked_unread" }
             if case .unread(let value, let timestamp) = flag?.inbox {
+                if value, let timestamp { latestUnreadTimestamp = max(latestUnreadTimestamp ?? timestamp, timestamp) }
                 if let marker, value, timestamp.map({ $0 > marker.updated }) ?? (established && unread == false) {
                     returned = true
                 }
