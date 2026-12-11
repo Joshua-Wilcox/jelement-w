@@ -87,7 +87,7 @@ private struct HomeScreenPinnedChatCell: View {
             .overlay(alignment: .topTrailing) { unreadBadge }
             .overlay(alignment: .bottomTrailing) {
                 if room.badges.isMuteShown {
-                    CompoundIcon(\.notificationsOffSolid, size: .xSmall)
+                    CompoundIcon(\.notificationsOffSolid, size: .xSmall, relativeTo: .compound.bodySM)
                         .foregroundStyle(.compound.iconSecondary)
                         .padding(3)
                         .background(.compound.bgCanvasDefault, in: Circle())
@@ -141,6 +141,6 @@ struct HomeScreenPinnedChats_Previews: PreviewProvider, TestablePreview {
     }
     
     private static var rooms: [HomeScreenRoom] {
-        RoomSummary.mockRoomsWithNotificationsState.map { HomeScreenRoom(summary: $0) }
+        [RoomSummary].mockRoomsWithNotificationsState.map { HomeScreenRoom(summary: $0) }
     }
 }
