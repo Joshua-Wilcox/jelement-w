@@ -7,13 +7,15 @@
 //
 
 import Foundation
+import MatrixRustSDK
 
 final class ComposerDraftService: ComposerDraftServiceProtocol {
     private let roomProxy: JoinedRoomProxyProtocol
     private let scope: ComposerDraftPreviewStore.Scope
     private let timelineItemFactory: RoomTimelineItemFactoryProtocol
     private let previewStore: ComposerDraftPreviewStore
-    private let composerID = UUID()
+    private let cursor = ComposerDraftPreviewStore.Cursor()
+    private var submission: (id: UUID, revision: UUID?)?
     private var volatileDraft: ComposerDraftProxy?
     
     init(roomProxy: JoinedRoomProxyProtocol,
@@ -28,40 +30,29 @@ final class ComposerDraftService: ComposerDraftServiceProtocol {
     
     @discardableResult
     func persistDraft(_ draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
-        let preview = scope.isMainRoom ? draft.flatMap(ComposerDraftPreview.init(draft:)) : nil
-        return previewStore.enqueueWrite(for: scope, composerID: composerID, preview: preview) { [roomProxy, scope] in
-            if let draft {
-                await roomProxy.saveDraft(draft.toRust, threadRootEventID: scope.threadRootEventID)
-                    .mapError { _ in .failedToSaveDraft }
-            } else {
-                await roomProxy.clearDraft(threadRootEventID: scope.threadRootEventID)
-                    .mapError { _ in .failedToClearDraft }
-            }
-        }
+        submission = nil
+        return enqueueWrite(draft, intent: .userEdit)
     }
     
     func beginSend() -> UUID {
-        previewStore.beginSend(for: scope, composerID: composerID)
+        let id = UUID()
+        submission = (id, cursor.submittedRevision)
+        return id
     }
     
-    func finishSend(id: UUID) -> Bool {
-        previewStore.finishSend(for: scope, id: id)
+    @discardableResult
+    func finishSend(id: UUID, restoring draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
+        guard let submission, submission.id == id else { return Task { .failure(.conflictingRevision) } }
+        self.submission = nil
+        return enqueueWrite(draft, intent: .acceptedSend(submittedRevision: submission.revision))
     }
     
     func loadDraft() async -> Result<ComposerDraftProxy?, ComposerDraftServiceError> {
-        await previewStore.load(for: scope) { [roomProxy, scope] in
-            switch await roomProxy.loadDraft(threadRootEventID: scope.threadRootEventID) {
-            case .success(let rustDraft):
-                let draft = rustDraft.map(ComposerDraftProxy.init(from:))
-                let preview: ComposerDraftPreview? = if scope.isMainRoom, rustDraft?.attachments.isEmpty == true {
-                    draft.flatMap(ComposerDraftPreview.init(draft:))
-                } else {
-                    nil
-                }
-                return .success(.init(draft: draft, preview: preview))
-            case .failure:
-                return .failure(.failedToLoadDraft)
-            }
+        submission = nil
+        return await previewStore.load(for: scope, cursor: cursor) {
+            await roomProxy.loadDraft(threadRootEventID: scope.threadRootEventID)
+                .map { $0.map(ComposerDraftProxy.init(from:)) }
+                .mapError { _ in .failedToLoadDraft }
         }
     }
     
@@ -86,10 +77,39 @@ final class ComposerDraftService: ComposerDraftServiceProtocol {
     func clearVolatileDraft() {
         volatileDraft = nil
     }
+    
+    private func enqueueWrite(_ draft: ComposerDraftProxy?, intent: ComposerDraftPreviewStore.WriteIntent) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
+        previewStore.enqueueWrite(for: scope, cursor: cursor, intent: intent) { [roomProxy, scope, previewStore] mayHaveAttachments in
+            var attachments = [DraftAttachment]()
+            if mayHaveAttachments {
+                switch await roomProxy.loadDraft(threadRootEventID: scope.threadRootEventID) {
+                case .success(let stored):
+                    if let stored, !stored.attachments.isEmpty {
+                        guard intent == .userEdit, let draft, draft.hasAttachments, draft.draftType == .init(from: stored.draftType) else {
+                            return .failure(.attachmentDraft)
+                        }
+                        attachments = stored.attachments
+                    }
+                case .failure:
+                    return .failure(.failedToLoadDraft)
+                }
+            }
+            
+            guard previewStore.isActive else { return .failure(.inactiveSession) }
+            if var draft {
+                draft.hasAttachments = !attachments.isEmpty
+                return await roomProxy.saveDraft(draft.rustDraft(keeping: attachments), threadRootEventID: scope.threadRootEventID)
+                    .map { draft }.mapError { _ in .failedToSaveDraft }
+            }
+            return await roomProxy.clearDraft(threadRootEventID: scope.threadRootEventID)
+                .map { nil }.mapError { _ in .failedToClearDraft }
+        }
+    }
 }
 
-private extension ComposerDraftPreview {
+extension ComposerDraftPreview {
     init?(draft: ComposerDraftProxy) {
+        guard !draft.hasAttachments else { return nil }
         let kind: Kind
         switch draft.draftType {
         case .newMessage:

@@ -4992,44 +4992,45 @@ nonisolated class ComposerDraftServiceMock: ComposerDraftServiceProtocol, @unche
     }
     //MARK: - finishSend
 
-    private let finishSendIdCallsCountLock = NSLock()
-    private nonisolated(unsafe) var finishSendIdUnderlyingCallsCount = 0
-    var finishSendIdCallsCount: Int {
-        get { finishSendIdCallsCountLock.withLock { finishSendIdUnderlyingCallsCount } }
-        set { finishSendIdCallsCountLock.withLock { finishSendIdUnderlyingCallsCount = newValue } }
+    private let finishSendIdRestoringCallsCountLock = NSLock()
+    private nonisolated(unsafe) var finishSendIdRestoringUnderlyingCallsCount = 0
+    var finishSendIdRestoringCallsCount: Int {
+        get { finishSendIdRestoringCallsCountLock.withLock { finishSendIdRestoringUnderlyingCallsCount } }
+        set { finishSendIdRestoringCallsCountLock.withLock { finishSendIdRestoringUnderlyingCallsCount = newValue } }
     }
-    var finishSendIdCalled: Bool {
-        return finishSendIdCallsCount > 0
+    var finishSendIdRestoringCalled: Bool {
+        return finishSendIdRestoringCallsCount > 0
     }
-    private let finishSendIdReceivedIdLock = NSLock()
-    private nonisolated(unsafe) var finishSendIdUnderlyingReceivedId: UUID?
-    var finishSendIdReceivedId: UUID? {
-        get { finishSendIdReceivedIdLock.withLock { finishSendIdUnderlyingReceivedId } }
-        set { finishSendIdReceivedIdLock.withLock { finishSendIdUnderlyingReceivedId = newValue } }
+    private let finishSendIdRestoringReceivedArgumentsLock = NSLock()
+    private nonisolated(unsafe) var finishSendIdRestoringUnderlyingReceivedArguments: (id: UUID, draft: ComposerDraftProxy?)?
+    var finishSendIdRestoringReceivedArguments: (id: UUID, draft: ComposerDraftProxy?)? {
+        get { finishSendIdRestoringReceivedArgumentsLock.withLock { finishSendIdRestoringUnderlyingReceivedArguments } }
+        set { finishSendIdRestoringReceivedArgumentsLock.withLock { finishSendIdRestoringUnderlyingReceivedArguments = newValue } }
     }
-    private let finishSendIdReceivedInvocationsLock = NSLock()
-    private nonisolated(unsafe) var finishSendIdUnderlyingReceivedInvocations: [UUID] = []
-    var finishSendIdReceivedInvocations: [UUID] {
-        get { finishSendIdReceivedInvocationsLock.withLock { finishSendIdUnderlyingReceivedInvocations } }
-        set { finishSendIdReceivedInvocationsLock.withLock { finishSendIdUnderlyingReceivedInvocations = newValue } }
+    private let finishSendIdRestoringReceivedInvocationsLock = NSLock()
+    private nonisolated(unsafe) var finishSendIdRestoringUnderlyingReceivedInvocations: [(id: UUID, draft: ComposerDraftProxy?)] = []
+    var finishSendIdRestoringReceivedInvocations: [(id: UUID, draft: ComposerDraftProxy?)] {
+        get { finishSendIdRestoringReceivedInvocationsLock.withLock { finishSendIdRestoringUnderlyingReceivedInvocations } }
+        set { finishSendIdRestoringReceivedInvocationsLock.withLock { finishSendIdRestoringUnderlyingReceivedInvocations = newValue } }
     }
 
-    private let finishSendIdReturnValueLock = NSLock()
-    private nonisolated(unsafe) var finishSendIdUnderlyingReturnValue: Bool!
-    var finishSendIdReturnValue: Bool! {
-        get { finishSendIdReturnValueLock.withLock { finishSendIdUnderlyingReturnValue } }
-        set { finishSendIdReturnValueLock.withLock { finishSendIdUnderlyingReturnValue = newValue } }
+    private let finishSendIdRestoringReturnValueLock = NSLock()
+    private nonisolated(unsafe) var finishSendIdRestoringUnderlyingReturnValue: Task<Result<Void, ComposerDraftServiceError>, Never>!
+    var finishSendIdRestoringReturnValue: Task<Result<Void, ComposerDraftServiceError>, Never>! {
+        get { finishSendIdRestoringReturnValueLock.withLock { finishSendIdRestoringUnderlyingReturnValue } }
+        set { finishSendIdRestoringReturnValueLock.withLock { finishSendIdRestoringUnderlyingReturnValue = newValue } }
     }
-    nonisolated(unsafe) var finishSendIdClosure: ((UUID) -> Bool)?
+    nonisolated(unsafe) var finishSendIdRestoringClosure: ((UUID, ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>)?
 
-    func finishSend(id: UUID) -> Bool {
-        finishSendIdCallsCountLock.withLock { finishSendIdUnderlyingCallsCount += 1 }
-        finishSendIdReceivedId = id
-        finishSendIdReceivedInvocationsLock.withLock { finishSendIdUnderlyingReceivedInvocations.append(id) }
-        if let finishSendIdClosure = finishSendIdClosure {
-            return finishSendIdClosure(id)
+    @discardableResult
+    func finishSend(id: UUID, restoring draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
+        finishSendIdRestoringCallsCountLock.withLock { finishSendIdRestoringUnderlyingCallsCount += 1 }
+        finishSendIdRestoringReceivedArguments = (id: id, draft: draft)
+        finishSendIdRestoringReceivedInvocationsLock.withLock { finishSendIdRestoringUnderlyingReceivedInvocations.append((id: id, draft: draft)) }
+        if let finishSendIdRestoringClosure = finishSendIdRestoringClosure {
+            return finishSendIdRestoringClosure(id, draft)
         } else {
-            return finishSendIdReturnValue
+            return finishSendIdRestoringReturnValue
         }
     }
     //MARK: - saveVolatileDraft

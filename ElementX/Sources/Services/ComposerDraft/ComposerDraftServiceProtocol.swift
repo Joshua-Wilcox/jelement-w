@@ -42,13 +42,16 @@ nonisolated struct ComposerDraftProxy: Equatable, Sendable {
     let htmlText: String?
     let draftType: ComposerDraftType
     
-    var toRust: ComposerDraft {
-        ComposerDraft(plainText: plainText, htmlText: htmlText, draftType: draftType.toRust, attachments: [])
+    var hasAttachments = false
+    
+    func rustDraft(keeping attachments: [DraftAttachment]) -> ComposerDraft {
+        ComposerDraft(plainText: plainText, htmlText: htmlText, draftType: draftType.toRust, attachments: attachments)
     }
 }
 
 extension ComposerDraftProxy {
     init(from rustDraft: ComposerDraft) {
+        hasAttachments = !rustDraft.attachments.isEmpty
         plainText = rustDraft.plainText
         htmlText = rustDraft.htmlText
         draftType = ComposerDraftType(from: rustDraft.draftType)
@@ -56,6 +59,8 @@ extension ComposerDraftProxy {
 }
 
 enum ComposerDraftServiceError: Error {
+    case conflictingRevision
+    case attachmentDraft
     case cancelledLoad
     case inactiveSession
     case failedToLoadDraft
@@ -72,8 +77,9 @@ protocol ComposerDraftServiceProtocol {
     @discardableResult
     func persistDraft(_ draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>
     func beginSend() -> UUID
-    /// Returns whether this send still owns draft persistence for the composer scope.
-    func finishSend(id: UUID) -> Bool
+    /// Enqueues cleanup only for the submitted revision after SDK acceptance.
+    @discardableResult
+    func finishSend(id: UUID, restoring draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>
     func saveVolatileDraft(_ draft: ComposerDraftProxy)
     func loadDraft() async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>
     func loadVolatileDraft() -> ComposerDraftProxy?

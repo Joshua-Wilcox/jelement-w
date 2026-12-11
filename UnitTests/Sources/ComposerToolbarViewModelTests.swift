@@ -318,18 +318,18 @@ final class ComposerToolbarViewModelTests {
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test("Saving an empty composer clears its stored draft")
+    @Test("Leaving an untouched empty composer skips the SDK write")
     func saveEmptyComposer() {
         viewModel.context.composerFormattingEnabled = false
         
         #expect(!draftServiceMock.persistDraftCalled)
         viewModel.saveDraft()
         
-        #expect(draftServiceMock.persistDraftReceivedInvocations == [nil])
+        #expect(!draftServiceMock.persistDraftCalled)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test("Saving a voice preview without a reply clears the text draft")
+    @Test("A voice preview without a reply skips text-only persistence")
     func saveVoicePreviewDraft() {
         viewModel.context.composerFormattingEnabled = false
         let waveformData: [Float] = Array(repeating: 1.0, count: 1000)
@@ -341,7 +341,7 @@ final class ComposerToolbarViewModelTests {
         #expect(!draftServiceMock.persistDraftCalled)
         viewModel.saveDraft()
         
-        #expect(draftServiceMock.persistDraftReceivedInvocations == [nil])
+        #expect(!draftServiceMock.persistDraftCalled)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
@@ -432,10 +432,12 @@ final class ComposerToolbarViewModelTests {
         #expect(draftServiceMock.persistDraftReceivedDraft?.plainText == "Waiting to send")
         
         complete(accepted)
-        #expect(draftServiceMock.persistDraftCallsCount == (accepted ? 2 : 1))
+        complete(!accepted)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
+        #expect(draftServiceMock.finishSendIdRestoringCallsCount == (accepted ? 1 : 0))
         #expect(viewModel.context.plainComposerText.string == (accepted ? "" : "Waiting to send"))
         if accepted {
-            #expect(draftServiceMock.persistDraftReceivedDraft == nil)
+            #expect(draftServiceMock.finishSendIdRestoringReceivedArguments?.draft == nil)
         }
     }
     
@@ -849,7 +851,7 @@ final class ComposerToolbarViewModelTests {
         viewModel.context.composerFormattingEnabled = false
         await viewModel.loadDraft()
         
-        #expect(!draftLoadCalled)
+        #expect(draftLoadCalled)
         #expect(!viewModel.context.composerFormattingEnabled)
         #expect(viewModel.state.composerMode == .default)
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: sharedText))

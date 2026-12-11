@@ -60,9 +60,12 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     private var replyLoadingTask: Task<Void, Never>?
     private var draftLoadingTask: Task<Void, Never>?
     private var draftLoadID: UUID?
-    private var canClearEmptyDraft = true
-    private var restoredDraft: ComposerDraftProxy?
-    private var isSendingText = false
+    private var editRevision = 0
+    private var savedRevision: Int? = 0
+    private var savedDraft: ComposerDraftProxy?
+    private var restoredFormatting: Bool?
+    private var attachmentDraftType: ComposerDraftProxy.ComposerDraftType?
+    private var activeSendID: UUID?
     private var isStopped = false
     private var voiceMessageRecordingObserver: AnyCancellable?
     
@@ -134,13 +137,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             }
             .store(in: &cancellables)
         
-        context.$viewState
-            .map(\.bindings.plainComposerText)
-            .removeDuplicates()
-            .sink { [weak self] plainComposerText in
-                self?.actionsSubject.send(.contentChanged(isEmpty: plainComposerText.string.isEmpty))
-            }
-            .store(in: &cancellables)
+        observeDraftEdits()
         
         wysiwygViewModel.$actionStates
             .map { actions in
@@ -191,7 +188,6 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     func start() {
         cancelDraftLoad()
         isStopped = false
-        canClearEmptyDraft = false
         draftLoadingTask = Task { [weak self] in await self?.loadDraft() }
     }
     
@@ -214,7 +210,11 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             case .recordVoiceMessage, .previewVoiceMessage:
                 actionsSubject.send(.voiceMessage(.send(inReplyToEventID: state.voiceMessageReply?.eventID)))
             default:
-                guard !isSendingText else { return }
+                guard activeSendID == nil else { return }
+                if attachmentDraftType != nil {
+                    presentDraftError(.attachmentDraft)
+                    return
+                }
                 if state.composerMode.isEdit, currentContent == originalEditContent {
                     MXLog.info("Edit content is unchanged, cancelling the edit instead of sending it.")
                     cancelEdit()
@@ -267,6 +267,9 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         case .selectedTextChanged:
             completionSuggestionService.processTextMessage(state.bindings.plainComposerText.string, selectedRange: context.viewState.bindings.selectedRange)
         case .didToggleFormattingOptions:
+            let restored = restoredFormatting
+            restoredFormatting = nil
+            guard restored != context.composerFormattingEnabled else { return }
             if context.composerFormattingEnabled {
                 guard !context.plainComposerText.string.isEmpty else {
                     return
@@ -285,7 +288,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         switch timelineAction {
         case .setMode(mode: let mode):
             if state.composerMode.isComposingNewMessage, mode.isEdit {
-                handleSaveDraft(isVolatile: true)
+                saveVolatileDraft()
             }
             set(mode: mode)
         case .setText(let plainText, let htmlText):
@@ -303,44 +306,73 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         case .removeFocus:
             state.bindings.composerFocused = false
         case .clear:
-            clearComposer(canPersist: true)
+            let draft = resetComposer()
+            saveDraft(draft)
         }
     }
     
     func loadDraft() async {
         guard !Task.isCancelled else { return }
         if let initialText {
+            self.initialText = nil
             set(text: initialText)
             set(mode: .default)
             state.bindings.composerFocused = true
-            canClearEmptyDraft = true
-        } else {
-            let loadID = UUID()
-            draftLoadID = loadID
-            let originalContent = currentContent
-            let canRestore = originalContent.plain.isEmpty && state.composerMode == .default
-            canClearEmptyDraft = false
-            
-            let result = await draftService.loadDraft()
-            guard !Task.isCancelled, draftLoadID == loadID else { return }
-            draftLoadID = nil
-            guard case let .success(draft) = result else { return }
-            canClearEmptyDraft = draft == nil
-            guard let draft, canRestore, currentContent == originalContent, state.composerMode == .default else {
-                return
-            }
-            handleLoadDraft(draft)
-            restoredDraft = makeDraft()
-            canClearEmptyDraft = restoredDraft != nil
+            _ = await draftService.loadDraft()
+            return
         }
+        guard activeSendID == nil, currentContent.plain.isEmpty, state.composerMode == .default else { return }
+        let loadID = UUID()
+        draftLoadID = loadID
+        let originalRevision = editRevision
+        var result = await draftService.loadDraft()
+        if case .failure(.cancelledLoad) = result, !Task.isCancelled, draftLoadID == loadID, editRevision == originalRevision {
+            result = await draftService.loadDraft()
+        }
+        guard !Task.isCancelled, draftLoadID == loadID else { return }
+        draftLoadID = nil
+        guard case .success(let draft) = result, editRevision == originalRevision else { return }
+        if let draft { handleLoadDraft(draft) }
+        savedDraft = makeDraft()
+        savedRevision = editRevision
     }
     
     func saveDraft() {
-        guard !isStopped else { return }
-        handleSaveDraft(isVolatile: false)
+        guard !isStopped, savedRevision != editRevision else { return }
+        saveDraft(makeDraft())
     }
     
     // MARK: - Private
+    
+    private func observeDraftEdits() {
+        wysiwygViewModel.$attributedContent
+            .map(\.text)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self, context.composerFormattingEnabled else { return }
+                editRevision += 1
+            }
+            .store(in: &cancellables)
+        
+        context.$viewState
+            .map(\.bindings.composerFormattingEnabled)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.editRevision += 1 }
+            .store(in: &cancellables)
+        
+        context.$viewState
+            .map(\.bindings.plainComposerText)
+            .removeDuplicates()
+            .sink { [weak self] plainComposerText in
+                guard let self else { return }
+                if !context.composerFormattingEnabled { editRevision += 1 }
+                actionsSubject.send(.contentChanged(isEmpty: plainComposerText.string.isEmpty))
+            }
+            .store(in: &cancellables)
+        savedRevision = editRevision
+    }
     
     private func cancelDraftLoad() {
         draftLoadID = nil
@@ -355,32 +387,33 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     }
     
     private func prepareTextSend() -> ComposerSendCompletion {
-        isSendingText = true
-        let sentDraft = makeDraft()
-        let sentContent = currentContent
-        let sentMode = state.composerMode
+        let submittedDraft = makeDraft()
+        saveDraft(submittedDraft)
+        let submittedRevision = editRevision
         let sendID = draftService.beginSend()
+        activeSendID = sendID
         return { [self] accepted in
-            isSendingText = false
-            let canPersist = draftService.finishSend(id: sendID)
+            guard activeSendID == sendID else { return }
+            defer { activeSendID = nil }
             guard accepted else { return }
-            let isSameDraft = if let sentDraft {
-                makeDraft() == sentDraft && !state.isVoiceMessageModeActivated
-            } else {
-                currentContent == sentContent && state.composerMode == sentMode
-            }
-            guard isSameDraft else {
-                if canPersist { saveDraft() }
+            guard editRevision == submittedRevision else {
+                saveDraft()
                 return
             }
-            clearComposer(canPersist: canPersist)
+            let draft = resetComposer()
+            guard submittedDraft != nil else {
+                if let draft { saveDraft(draft) }
+                return
+            }
+            let write = draftService.finishSend(id: sendID, restoring: draft)
+            // A stale cleanup is expected when another window has already saved a draft.
+            observeWrite(write, draft: draft, afterSend: true)
         }
     }
     
-    private func clearComposer(canPersist: Bool) {
+    private func resetComposer() -> ComposerDraftProxy? {
         cancelDraftLoad()
-        canClearEmptyDraft = canPersist
-        restoredDraft = nil
+        attachmentDraftType = nil
         let draft = draftService.loadVolatileDraft()
         if let draft {
             handleLoadDraft(draft)
@@ -389,12 +422,13 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             set(mode: .default)
             set(text: "")
         }
-        if canPersist {
-            draftService.persistDraft(draft)
-        }
+        return draft
     }
     
     private func handleLoadDraft(_ draft: ComposerDraftProxy) {
+        attachmentDraftType = draft.hasAttachments ? draft.draftType : nil
+        let usesFormatting = draft.htmlText != nil
+        if context.composerFormattingEnabled != usesFormatting { restoredFormatting = usesFormatting }
         if let html = draft.htmlText {
             setupRichComposerIfNeeded()
             if !context.composerFormattingEnabled {
@@ -437,21 +471,50 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         }
     }
     
-    private func handleSaveDraft(isVolatile: Bool) {
-        let draft = makeDraft()
-        if isVolatile {
-            if let draft {
-                draftService.saveVolatileDraft(draft)
-            } else {
-                draftService.clearVolatileDraft()
-            }
+    private func saveVolatileDraft() {
+        if let draft = makeDraft() {
+            draftService.saveVolatileDraft(draft)
         } else {
-            guard draft != nil || canClearEmptyDraft, restoredDraft == nil || draft != restoredDraft else { return }
-            cancelDraftLoad()
-            canClearEmptyDraft = true
-            restoredDraft = nil
-            draftService.persistDraft(draft)
+            draftService.clearVolatileDraft()
         }
+    }
+    
+    private func saveDraft(_ draft: ComposerDraftProxy?) {
+        guard savedRevision != editRevision,
+              draft != nil || state.composerMode == .default,
+              draft != savedDraft || savedRevision == nil || activeSendID != nil else { return }
+        cancelDraftLoad()
+        let write = draftService.persistDraft(draft)
+        observeWrite(write, draft: draft, afterSend: false)
+    }
+    
+    private func observeWrite(_ write: Task<Result<Void, ComposerDraftServiceError>, Never>, draft: ComposerDraftProxy?, afterSend: Bool) {
+        let revision = editRevision
+        savedRevision = revision
+        savedDraft = draft
+        Task { [weak self] in
+            let result = await write.value
+            guard let self, savedRevision == revision else { return }
+            switch result {
+            case .success:
+                break
+            case .failure(.conflictingRevision) where afterSend && draft == nil:
+                break
+            case .failure(let error):
+                savedRevision = nil
+                presentDraftError(error)
+            }
+        }
+    }
+    
+    private func presentDraftError(_ error: ComposerDraftServiceError) {
+        let message = switch error {
+        case .conflictingRevision: UntranslatedL10n.errorComposerDraftConflictIos
+        case .attachmentDraft: UntranslatedL10n.errorComposerAttachmentDraftIos
+        default: L10n.commonSomethingWentWrong
+        }
+        MXLog.error("Composer draft operation failed: \(error)")
+        state.bindings.alertInfo = .init(id: UUID(), title: L10n.commonError, message: message)
     }
     
     private func makeDraft() -> ComposerDraftProxy? {
@@ -462,13 +525,13 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         let composerMode = state.voiceMessageReply?.composerMode ?? state.composerMode
         
         if context.composerFormattingEnabled {
-            if wysiwygViewModel.isContentEmpty, composerMode == .default {
+            if wysiwygViewModel.isContentEmpty, composerMode == .default, attachmentDraftType != .newMessage {
                 return nil
             }
             plainText = wysiwygViewModel.content.markdown
             htmlText = wysiwygViewModel.content.html
         } else {
-            if context.plainComposerText.string.isEmpty, composerMode == .default {
+            if context.plainComposerText.string.isEmpty, composerMode == .default, attachmentDraftType != .newMessage {
                 return nil
             }
             plainText = plainComposerContent.text
@@ -486,7 +549,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             return nil
         }
         
-        return .init(plainText: plainText, htmlText: htmlText, draftType: type)
+        return .init(plainText: plainText, htmlText: htmlText, draftType: type, hasAttachments: type == attachmentDraftType)
     }
     
     private var plainComposerContent: PlainComposerContent {
@@ -681,6 +744,9 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         }
         
         guard mode != state.composerMode else { return }
+        if mode.replyEventID == nil || mode.replyEventID != state.composerMode.replyEventID {
+            editRevision += 1
+        }
         
         switch (state.composerMode, mode) {
         case (.reply, .recordVoiceMessage):

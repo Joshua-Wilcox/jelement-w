@@ -28,19 +28,24 @@ final class ComposerDraftPreviewStore {
         var isMainRoom: Bool { threadRootEventID == nil }
     }
     
-    nonisolated struct LoadedDraft: Sendable {
-        let draft: ComposerDraftProxy?
-        let preview: ComposerDraftPreview?
+    /// One composer's observed SDK revision, advanced inside the scope's write queue.
+    final class Cursor {
+        fileprivate(set) var submittedRevision: UUID?
+        fileprivate var revision: UUID?
+        fileprivate var isConfirmed = false
+        fileprivate var mayHaveAttachments = true
+        fileprivate var loadID: UUID?
     }
     
-    private struct Operation<Value: Sendable> {
-        let id: UUID
-        let task: Task<Result<Value, ComposerDraftServiceError>, Never>
+    enum WriteIntent: Equatable {
+        case userEdit
+        case acceptedSend(submittedRevision: UUID?)
     }
     
-    private struct SendAttempt {
-        let id: UUID
-        let composerID: UUID
+    private final class ScopeWrites {
+        var confirmedRevision: UUID?
+        var lastWriteID: UUID?
+        var pending: Task<Result<Void, ComposerDraftServiceError>, Never>?
     }
     
     private let fileURL: URL?
@@ -48,10 +53,8 @@ final class ComposerDraftPreviewStore {
     private var confirmedPreviews: [String: ComposerDraftPreview]
     private var diskPreviews: [String: ComposerDraftPreview]
     private var pendingPreviewRoomIDs = Set<String>()
-    private var writes: [Scope: Operation<Void>] = [:]
-    private var loads: [Scope: Operation<LoadedDraft>] = [:]
-    private var sends: [Scope: SendAttempt] = [:]
-    private var isActive = true
+    private var writes: [Scope: ScopeWrites] = [:]
+    private(set) var isActive = true
     
     var snapshotsPublisher: CurrentValuePublisher<[String: ComposerDraftPreview], Never> {
         snapshotsSubject.asCurrentValuePublisher()
@@ -71,18 +74,36 @@ final class ComposerDraftPreviewStore {
     }
     
     func enqueueWrite(for scope: Scope,
-                      composerID: UUID,
-                      preview: ComposerDraftPreview?,
-                      write: @escaping () async -> Result<Void, ComposerDraftServiceError>) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
-        if sends[scope]?.composerID != composerID {
-            sends[scope] = nil
-        }
-        loads[scope]?.task.cancel()
-        let previous = writes[scope]?.task
+                      cursor: Cursor,
+                      intent: WriteIntent,
+                      write: @escaping (_ mayHaveAttachments: Bool) async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
+        cursor.loadID = nil
+        let queue = writes[scope] ?? ScopeWrites()
+        writes[scope] = queue
+        let previous = queue.pending
         let id = UUID()
+        queue.lastWriteID = id
+        cursor.submittedRevision = id
         let task = Task<Result<Void, ComposerDraftServiceError>, Never> {
             _ = await previous?.value
             guard isActive else { return .failure(.inactiveSession) }
+            defer {
+                if isActive, queue.lastWriteID == id {
+                    queue.pending = nil
+                    if scope.isMainRoom {
+                        pendingPreviewRoomIDs.remove(scope.roomID)
+                        persistPreviews()
+                        publishPreview(for: scope.roomID)
+                    }
+                }
+            }
+            guard queue.confirmedRevision == cursor.revision else {
+                if intent == .userEdit { MXLog.info("Skipped a conflicting local composer draft write") }
+                return .failure(.conflictingRevision)
+            }
+            if case .acceptedSend(let submittedRevision) = intent, !cursor.isConfirmed || submittedRevision != cursor.revision {
+                return .failure(.conflictingRevision)
+            }
             
             // If the app stops mid-write, this room is rediscovered from the SDK on open.
             if scope.isMainRoom {
@@ -90,77 +111,55 @@ final class ComposerDraftPreviewStore {
                 persistPreviews()
             }
             
-            let result = await write()
+            let result = await write(cursor.mayHaveAttachments)
             guard isActive else { return .failure(.inactiveSession) }
-            
-            if scope.isMainRoom, case .success = result {
-                confirmedPreviews[scope.roomID] = preview
+            switch result {
+            case .success(let draft):
+                queue.confirmedRevision = id
+                cursor.revision = id
+                cursor.isConfirmed = true
+                cursor.mayHaveAttachments = draft?.hasAttachments == true
+                if scope.isMainRoom { confirmedPreviews[scope.roomID] = draft.flatMap(ComposerDraftPreview.init(draft:)) }
+                return .success(())
+            case .failure(let error):
+                cursor.isConfirmed = false
+                return .failure(error)
             }
-            if writes[scope]?.id == id {
-                writes[scope] = nil
-                if scope.isMainRoom {
-                    pendingPreviewRoomIDs.remove(scope.roomID)
-                    persistPreviews()
-                    publishPreview(for: scope.roomID)
-                }
-            }
-            return result
         }
-        writes[scope] = Operation(id: id, task: task)
+        queue.pending = task
         return task
     }
     
-    func load(for scope: Scope, read: @escaping () async -> Result<LoadedDraft, ComposerDraftServiceError>) async -> Result<ComposerDraftProxy?, ComposerDraftServiceError> {
-        guard isActive else { return .failure(.inactiveSession) }
-        guard !Task.isCancelled else { return .failure(.cancelledLoad) }
-        
-        loads[scope]?.task.cancel()
-        let previousWrite = writes[scope]?.task
+    func load(for scope: Scope, cursor: Cursor,
+              read: () async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>) async -> Result<ComposerDraftProxy?, ComposerDraftServiceError> {
         let id = UUID()
-        let task = Task<Result<LoadedDraft, ComposerDraftServiceError>, Never> {
-            _ = await previousWrite?.value
-            guard isActive else { return .failure(.inactiveSession) }
-            guard !Task.isCancelled else { return .failure(.cancelledLoad) }
-            return await read()
-        }
-        loads[scope] = Operation(id: id, task: task)
-        let result = await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        
+        cursor.loadID = id
+        let writeID = writes[scope]?.lastWriteID
+        _ = await writes[scope]?.pending?.value
         guard isActive else { return .failure(.inactiveSession) }
-        guard loads[scope]?.id == id else { return .failure(.cancelledLoad) }
-        loads[scope] = nil
-        guard !Task.isCancelled, !task.isCancelled else { return .failure(.cancelledLoad) }
+        guard !Task.isCancelled, cursor.loadID == id, writes[scope]?.lastWriteID == writeID else { return .failure(.cancelledLoad) }
+        let result = await read()
+        guard isActive else { return .failure(.inactiveSession) }
+        guard !Task.isCancelled, cursor.loadID == id, writes[scope]?.lastWriteID == writeID else { return .failure(.cancelledLoad) }
         
-        if case .success(let loaded) = result, scope.isMainRoom {
-            confirmedPreviews[scope.roomID] = loaded.preview
-            persistPreviews()
-            publishPreview(for: scope.roomID)
+        if case .success(let draft) = result {
+            let revision = writes[scope]?.confirmedRevision
+            cursor.submittedRevision = revision
+            cursor.revision = revision
+            cursor.isConfirmed = true
+            cursor.mayHaveAttachments = draft?.hasAttachments == true
+            if scope.isMainRoom {
+                confirmedPreviews[scope.roomID] = draft.flatMap(ComposerDraftPreview.init(draft:))
+                persistPreviews()
+                publishPreview(for: scope.roomID)
+            }
         }
-        return result.map(\.draft)
-    }
-    
-    func beginSend(for scope: Scope, composerID: UUID) -> UUID {
-        let id = UUID()
-        sends[scope] = SendAttempt(id: id, composerID: composerID)
-        return id
-    }
-    
-    func finishSend(for scope: Scope, id: UUID) -> Bool {
-        guard isActive, sends[scope]?.id == id else { return false }
-        sends[scope] = nil
-        return true
+        return result
     }
     
     func invalidate() {
         isActive = false
-        loads.values.forEach { $0.task.cancel() }
-        loads.removeAll()
         writes.removeAll()
-        sends.removeAll()
         pendingPreviewRoomIDs.removeAll()
         confirmedPreviews.removeAll()
         diskPreviews.removeAll()

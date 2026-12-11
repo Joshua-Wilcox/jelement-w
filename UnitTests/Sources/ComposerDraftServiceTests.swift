@@ -11,6 +11,7 @@ import Combine
 import Foundation
 import MatrixRustSDK
 import Testing
+import WysiwygComposer
 
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerDraftServiceTests {
@@ -67,7 +68,7 @@ struct ComposerDraftServiceTests {
         let draft = ComposerDraftProxy(plainText: "__See you__\nsoon",
                                        htmlText: "<strong>See you</strong>\nsoon",
                                        draftType: .reply(eventID: "$target"))
-        let room = JoinedRoomProxyMock(.init(id: roomID, composerDraft: draft.toRust))
+        let room = JoinedRoomProxyMock(.init(id: roomID, composerDraft: draft.rustDraft(keeping: [])))
         let store = ComposerDraftPreviewStore(sessionDirectory: directory)
         let service = makeService(store: store, room: room)
         
@@ -128,18 +129,24 @@ struct ComposerDraftServiceTests {
     @Test("A thread save and clear use the thread root and leave the parent preview alone")
     func threadDraft() async throws {
         let store = ComposerDraftPreviewStore()
-        let room = JoinedRoomProxyMock(.init(id: roomID))
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID)
         let main = makeService(store: store, room: room)
         let thread = makeService(store: store, room: room, threadRootEventID: "$thread")
         try await main.persistDraft(original).value.get()
+        let mainSend = main.beginSend()
         #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
         
         try await thread.persistDraft(replacement).value.get()
         #expect(room.saveDraftThreadRootEventIDReceivedArguments?.threadRootEventID == "$thread")
         #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
+        try await main.finishSend(id: mainSend, restoring: nil).value.get()
+        #expect(try await thread.loadDraft().get() == replacement)
+        #expect(store.snapshotsPublisher.value.isEmpty)
         
-        try await thread.persistDraft(nil).value.get()
-        #expect(room.clearDraftThreadRootEventIDReceivedInvocations == ["$thread"])
+        try await main.persistDraft(original).value.get()
+        try await thread.finishSend(id: thread.beginSend(), restoring: nil).value.get()
+        #expect(room.clearDraftThreadRootEventIDReceivedInvocations == [nil, "$thread"])
+        #expect(try await main.loadDraft().get() == original)
         #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
     }
     
@@ -198,7 +205,7 @@ struct ComposerDraftServiceTests {
         try await deferredSaveStarted.fulfill()
         #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
         #expect(ComposerDraftPreviewStore(sessionDirectory: directory).snapshotsPublisher.value.isEmpty)
-        let clear = reopened.persistDraft(nil)
+        let clear = service.persistDraft(nil)
         #expect(!room.clearDraftThreadRootEventIDCalled)
         saveGate.open()
         
@@ -209,54 +216,289 @@ struct ComposerDraftServiceTests {
         #expect(ComposerDraftPreviewStore(sessionDirectory: directory).snapshotsPublisher.value.isEmpty)
     }
     
-    @Test("The latest SDK load wins when an earlier cancelled read still returns a draft")
-    func overlappingLoads() async throws {
-        let loadGate = DraftTestGate()
-        defer { loadGate.open() }
-        let loadStarted = PassthroughSubject<Void, Never>()
-        let deferredLoadStarted = deferFulfillment(loadStarted, timeout: .seconds(5)) { _ in true }
+    enum ReadInterleaving: CaseIterable { case unchanged, cancelledCaller, write }
+    
+    @Test("Concurrent readers see the same SDK draft and only obsolete or cancelled reads are discarded", arguments: ReadInterleaving.allCases)
+    func overlappingLoads(interleaving: ReadInterleaving) async throws {
+        let gate = DraftTestGate()
+        defer { gate.open() }
         let store = ComposerDraftPreviewStore()
-        let room = JoinedRoomProxyMock(.init(id: roomID))
-        let service = makeService(store: store, room: room)
-        let oldDraft = original.toRust
-        let newDraft = replacement.toRust
-        room.loadDraftThreadRootEventIDClosure = { [weak room] _ in
-            guard room?.loadDraftThreadRootEventIDCallsCount == 1 else { return .success(newDraft) }
-            loadStarted.send(())
-            _ = try? await loadGate.wait()
-            #expect(Task.isCancelled)
-            return .success(oldDraft)
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let writer = makeService(store: store, room: room)
+        let first = makeService(store: store, room: room)
+        let second = makeService(store: store, room: room)
+        #expect(try await writer.loadDraft().get() == original)
+        
+        let read = try #require(room.loadDraftThreadRootEventIDClosure)
+        let started = PassthroughSubject<Void, Never>()
+        let bothStarted = deferFulfillment(started.collect(2).map(\.count), timeout: .seconds(5)) { $0 == 2 }
+        room.loadDraftThreadRootEventIDClosure = { root in
+            let snapshot = await read(root)
+            started.send(())
+            try? await gate.wait()
+            return snapshot
         }
-        
-        let olderLoad = Task { await service.loadDraft() }
-        try await deferredLoadStarted.fulfill()
-        #expect(store.snapshotsPublisher.value.isEmpty)
-        
-        #expect(try await service.loadDraft().get() == replacement)
-        loadGate.open()
-        await #expect(throws: ComposerDraftServiceError.cancelledLoad) { try await olderLoad.value.get() }
-        #expect(store.snapshotsPublisher.value[roomID]?.plainText == replacement.plainText)
+        let a = Task { await first.loadDraft() }
+        let b = Task { await second.loadDraft() }
+        try await bothStarted.fulfill()
+        switch interleaving {
+        case .unchanged: break
+        case .cancelledCaller: a.cancel()
+        case .write: try await writer.persistDraft(replacement).value.get()
+        }
+        gate.open()
+        if interleaving == .unchanged {
+            #expect(try await a.value.get() == original)
+        } else {
+            await #expect(throws: ComposerDraftServiceError.cancelledLoad) { try await a.value.get() }
+        }
+        if interleaving == .write {
+            await #expect(throws: ComposerDraftServiceError.cancelledLoad) { try await b.value.get() }
+            #expect(store.snapshotsPublisher.value[roomID]?.plainText == replacement.plainText)
+        } else {
+            #expect(try await b.value.get() == original)
+            #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
+        }
     }
     
-    @Test("A send that completes after a new composer writes cannot clear the new draft")
-    func sendOwnership() async throws {
+    @Test("A send clears only its submitted room revision even when the other window saved before submission", arguments: [true, false])
+    func sendOwnership(saveBeforeSubmission: Bool) async throws {
         let store = ComposerDraftPreviewStore()
-        let room = JoinedRoomProxyMock(.init(id: roomID))
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
         let previous = makeService(store: store, room: room)
         let current = makeService(store: store, room: room)
-        try await previous.persistDraft(original).value.get()
+        #expect(try await previous.loadDraft().get() == original)
+        #expect(try await current.loadDraft().get() == original)
+        if saveBeforeSubmission { try await current.persistDraft(replacement).value.get() }
         let sendID = previous.beginSend()
-        #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
+        if !saveBeforeSubmission { try await current.persistDraft(replacement).value.get() }
         
-        let save = current.persistDraft(replacement)
-        #expect(!previous.finishSend(id: sendID))
-        try await save.value.get()
+        await #expect(throws: ComposerDraftServiceError.conflictingRevision) { try await previous.finishSend(id: sendID, restoring: nil).value.get() }
+        #expect(!room.clearDraftThreadRootEventIDCalled)
+        #expect(try await current.loadDraft().get() == replacement)
         #expect(store.snapshotsPublisher.value[roomID]?.plainText == replacement.plainText)
         
         let currentSendID = current.beginSend()
-        #expect(current.finishSend(id: currentSendID))
-        try await current.persistDraft(nil).value.get()
+        try await current.finishSend(id: currentSendID, restoring: nil).value.get()
+        #expect(try await current.loadDraft().get() == nil)
         #expect(store.snapshotsPublisher.value.isEmpty)
+    }
+    
+    @Test("A failed submission save cannot lend its cleanup the revision of an older stored draft")
+    func failedSubmissionSave() async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let service = makeService(store: store, room: room)
+        #expect(try await service.loadDraft().get() == original)
+        room.saveDraftThreadRootEventIDClosure = { _, _ in .failure(.sdkError(RoomProxyMockError.generic)) }
+        let save = service.persistDraft(replacement)
+        let sendID = service.beginSend()
+        let clear = service.finishSend(id: sendID, restoring: nil)
+        await #expect(throws: ComposerDraftServiceError.failedToSaveDraft) { try await save.value.get() }
+        await #expect(throws: ComposerDraftServiceError.conflictingRevision) { try await clear.value.get() }
+        #expect(!room.clearDraftThreadRootEventIDCalled)
+        #expect(try await service.loadDraft().get() == original)
+    }
+    
+    @Test("Untouched room composers leave another window’s saved text alone", arguments: [nil, "Earlier"] as [String?])
+    func untouchedWindow(initialText: String?) async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: initialText.map {
+            ComposerDraft(plainText: $0, htmlText: nil, draftType: .newMessage, attachments: [])
+        })
+        let a = makeToolbar(store: store, room: room)
+        let b = makeToolbar(store: store, room: room)
+        await a.loadDraft()
+        await b.loadDraft()
+        #expect(a.context.plainComposerText.string == (initialText ?? ""))
+        #expect(b.context.plainComposerText.string == (initialText ?? ""))
+        b.context.plainComposerText = .init(string: "Second")
+        b.saveDraft()
+        let reader = makeService(store: store, room: room)
+        #expect(try await reader.loadDraft().get()?.plainText == "Second")
+        
+        a.context.send(viewAction: .composerDisappeared)
+        a.stop()
+        b.stop()
+        #expect(try await reader.loadDraft().get()?.plainText == "Second")
+        #expect(room.saveDraftThreadRootEventIDCallsCount == 1)
+        #expect(!room.clearDraftThreadRootEventIDCalled)
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == "Second")
+    }
+    
+    @Test("An intentional deletion clears the composer’s own saved draft")
+    func deleteSavedText() async throws {
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let store = ComposerDraftPreviewStore()
+        let toolbar = makeToolbar(store: store, room: room)
+        await toolbar.loadDraft()
+        #expect(toolbar.context.plainComposerText.string == original.plainText)
+        toolbar.context.plainComposerText = .init(string: "")
+        toolbar.stop()
+        #expect(try await makeService(store: store, room: room).loadDraft().get() == nil)
+        #expect(room.clearDraftThreadRootEventIDCallsCount == 1)
+        #expect(store.snapshotsPublisher.value.isEmpty)
+    }
+    
+    @Test("A conflicting edit keeps the newer SDK draft and reports the conflict to the editing window")
+    func conflictingEdit() async throws {
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let store = ComposerDraftPreviewStore()
+        let a = makeToolbar(store: store, room: room)
+        let b = makeToolbar(store: store, room: room)
+        await a.loadDraft()
+        await b.loadDraft()
+        #expect(a.context.plainComposerText.string == original.plainText)
+        b.context.plainComposerText = .init(string: replacement.plainText)
+        b.saveDraft()
+        a.context.plainComposerText = .init(string: "Conflicting edit")
+        let alert = deferFulfillment(a.context.$viewState.map { $0.bindings.alertInfo?.message }, timeout: .seconds(5)) {
+            $0 == UntranslatedL10n.errorComposerDraftConflictIos
+        }
+        a.saveDraft()
+        try await alert.fulfill()
+        #expect(a.context.plainComposerText.string == "Conflicting edit")
+        #expect(try await makeService(store: store, room: room).loadDraft().get() == replacement)
+        #expect(room.saveDraftThreadRootEventIDCallsCount == 1)
+    }
+    
+    @Test("A RoomScreen send that finishes after navigation preserves the second window’s draft", arguments: [true, false])
+    func roomWindows(saveBeforeSubmission: Bool) async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let session = UserSessionMock(.init(composerDraftPreviews: store))
+        let timeline = TimelineControllerMock(.init(roomProxy: room))
+        var a: RoomScreenCoordinator? = makeWindow(session: session, room: room, timeline: timeline)
+        let b = makeWindow(session: session, room: room, timeline: TimelineControllerMock(.init(roomProxy: room)))
+        let context = try #require(a?.composerContext)
+        let restoredA = deferFulfillment(context.$viewState.map(\.bindings.plainComposerText.string), timeout: .seconds(5)) { $0 == original.plainText }
+        let restoredB = deferFulfillment(b.composerContext.$viewState.map(\.bindings.plainComposerText.string), timeout: .seconds(5)) { $0 == original.plainText }
+        a?.start()
+        b.start()
+        try await restoredA.fulfill()
+        try await restoredB.fulfill()
+        
+        let gate = DraftTestGate()
+        defer { gate.open() }
+        let sending = PassthroughSubject<String, Never>()
+        let started = deferFulfillment(sending, timeout: .seconds(5)) { $0 == original.plainText }
+        timeline.sendMessageHtmlInReplyToEventIDIntentionalMentionsClosure = { text, _, _, _ in
+            sending.send(text)
+            guard await (try? gate.wait()) != nil else { return .failure(.sdkError(RoomProxyMockError.generic)) }
+            return .success(())
+        }
+        func saveSecondWindow() async throws {
+            b.shareText(replacement.plainText)
+            b.stop()
+            #expect(try await makeService(store: store, room: room).loadDraft().get() == replacement)
+        }
+        if saveBeforeSubmission { try await saveSecondWindow() }
+        let clearedLocally = deferFulfillment(context.$viewState.map(\.bindings.plainComposerText.string), timeout: .seconds(5)) { $0.isEmpty }
+        context.send(viewAction: .sendMessage)
+        try await started.fulfill()
+        a?.stop()
+        weak var retired = a
+        a = nil
+        #expect(retired == nil)
+        if !saveBeforeSubmission { try await saveSecondWindow() }
+        gate.open()
+        try await clearedLocally.fulfill()
+        #expect(try await makeService(store: store, room: room).loadDraft().get() == replacement)
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == replacement.plainText)
+        #expect(!room.clearDraftThreadRootEventIDCalled)
+    }
+    
+    @Test("Deleting and retyping the submitted text creates a new draft revision", arguments: [false, true])
+    func retypeDuringSend(rich: Bool) async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID)
+        let toolbar = makeToolbar(store: store, room: room)
+        await toolbar.loadDraft()
+        toolbar.context.composerFormattingEnabled = rich
+        func type(_ text: String) {
+            if rich {
+                toolbar.state.wysiwygViewModel.setHtmlContent(text)
+            } else {
+                toolbar.context.plainComposerText = .init(string: text)
+            }
+        }
+        type(original.plainText)
+        var completion: ComposerSendCompletion?
+        let subscription = toolbar.actions.sink {
+            if case .sendMessage(_, _, _, _, let callback) = $0 { completion = callback }
+        }
+        defer { subscription.cancel() }
+        toolbar.context.send(viewAction: .sendMessage)
+        let accepted = try #require(completion)
+        let reader = makeService(store: store, room: room)
+        #expect(try await reader.loadDraft().get()?.plainText == original.plainText)
+        type("")
+        type(original.plainText)
+        accepted(true)
+        accepted(true)
+        toolbar.stop()
+        #expect(try await reader.loadDraft().get()?.plainText == original.plainText)
+        #expect(room.saveDraftThreadRootEventIDCallsCount == 2)
+        #expect(!room.clearDraftThreadRootEventIDCalled)
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
+    }
+    
+    @Test("Attachment caption edits retain SDK attachment bytes and stay out of the relaunched index", arguments: ["Edited caption", ""])
+    func editAttachmentCaption(caption: String) async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ComposerDraftPreviewStore(sessionDirectory: directory)
+        let bytes = Data([0, 1, 2, 3])
+        let attachment = DraftAttachment.audio(audioInfo: .init(duration: nil, size: 4, mimetype: "audio/ogg"),
+                                               source: .data(bytes: bytes, filename: "clip.ogg"))
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: .init(plainText: "Caption", htmlText: nil, draftType: .newMessage, attachments: [attachment]))
+        let toolbar = makeToolbar(store: store, room: room)
+        await toolbar.loadDraft()
+        #expect(toolbar.context.plainComposerText.string == "Caption")
+        #expect(store.snapshotsPublisher.value.isEmpty)
+        var previews = [ComposerDraftPreview?]()
+        let subscription = store.snapshotsPublisher.sink { previews.append($0[roomID]) }
+        defer { subscription.cancel() }
+        toolbar.context.send(viewAction: .sendMessage)
+        #expect(toolbar.context.viewState.bindings.alertInfo?.message == UntranslatedL10n.errorComposerAttachmentDraftIos)
+        toolbar.context.plainComposerText = .init(string: caption)
+        toolbar.stop()
+        #expect(try await makeService(store: store, room: room).loadDraft().get()?.hasAttachments == true)
+        #expect(previews == [nil])
+        
+        let raw = try #require(try await room.loadDraft(threadRootEventID: nil).get())
+        #expect(raw.plainText == caption)
+        #expect(raw.attachments.count == 1)
+        guard case .audio(let info, .data(let storedBytes, let filename)) = raw.attachments.first else {
+            Issue.record("Missing SDK audio attachment")
+            return
+        }
+        #expect(info.mimetype == "audio/ogg")
+        #expect(storedBytes == bytes)
+        #expect(filename == "clip.ogg")
+        let relaunched = ComposerDraftPreviewStore(sessionDirectory: directory)
+        #expect(relaunched.snapshotsPublisher.value.isEmpty)
+        let reopened = makeToolbar(store: relaunched, room: room)
+        await reopened.loadDraft()
+        #expect(reopened.context.plainComposerText.string == caption)
+        #expect(relaunched.snapshotsPublisher.value.isEmpty)
+    }
+    
+    private func makeToolbar(store: ComposerDraftPreviewStore, room: JoinedRoomProxyMock) -> ComposerToolbarViewModel {
+        ComposerToolbarViewModel(roomProxy: room, wysiwygViewModel: WysiwygComposerViewModel(),
+                                 completionSuggestionService: CompletionSuggestionServiceMock(configuration: .init()),
+                                 mediaProvider: MediaProviderMock(.init()), mentionDisplayHelper: ComposerMentionDisplayHelper.mock,
+                                 userSettings: .mock(), analyticsService: AnalyticsServiceMock(.init()),
+                                 composerDraftService: makeService(store: store, room: room))
+    }
+    
+    private func makeWindow(session: UserSessionMock, room: JoinedRoomProxyMock, timeline: TimelineControllerMock) -> RoomScreenCoordinator {
+        RoomScreenCoordinator(parameters: .init(userSession: session, roomProxy: room, timelineController: timeline,
+                                                mediaPlayerProvider: MediaPlayerProviderMock(), emojiProvider: EmojiProvider(userSettings: session.userSettings),
+                                                linkMetadataProvider: LinkMetadataProvider(), completionSuggestionService: CompletionSuggestionServiceMock(configuration: .init()),
+                                                appMediator: AppMediatorMock(.init()), analytics: AnalyticsServiceMock(.init()),
+                                                composerDraftService: makeService(store: session.composerDraftPreviews, room: room), timelineControllerFactory: TimelineControllerFactoryMock(.init()),
+                                                userIndicatorController: UserIndicatorControllerMock()))
     }
     
     private func makeService(store: ComposerDraftPreviewStore, room: JoinedRoomProxyMock, threadRootEventID: String? = nil) -> ComposerDraftService {
@@ -292,4 +534,26 @@ struct DraftTestGate {
         continuation.yield(())
         continuation.finish()
     }
+}
+
+extension JoinedRoomProxyMock {
+    static func withDraftStorage(id: String, draft: ComposerDraft? = nil) -> JoinedRoomProxyMock {
+        let storage = DraftTestStorage(draft: draft)
+        let room = JoinedRoomProxyMock(.init(id: id))
+        room.loadDraftThreadRootEventIDClosure = { root in await .success(storage.load(root: root)) }
+        room.saveDraftThreadRootEventIDClosure = { draft, root in await .success(storage.save(draft, root: root)) }
+        room.clearDraftThreadRootEventIDClosure = { root in await .success(storage.save(nil, root: root)) }
+        return room
+    }
+}
+
+private actor DraftTestStorage {
+    private var drafts: [String?: ComposerDraft] = [:]
+    
+    init(draft: ComposerDraft?) {
+        drafts[nil] = draft
+    }
+    
+    func load(root: String?) -> ComposerDraft? { drafts[root] }
+    func save(_ draft: ComposerDraft?, root: String?) { drafts[root] = draft }
 }
