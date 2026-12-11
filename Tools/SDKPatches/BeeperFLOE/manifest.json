@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "components_version": "26.12.02",
+  "sdk": {
+    "repo_url": "https://github.com/matrix-org/matrix-rust-sdk.git",
+    "commit": "058d6ce64b4cfa815fc7e4074392243108f5e5a3",
+    "rust_version": "1.96",
+    "upstream_cargo_lock_sha256": "b28b5fb6ceb6d3889ba18a2ac70040b98be9f3a01a677c8953ba57228685dd46",
+    "seed_cargo_lock_sha256": "890f5e3173cc98e26807e1655f58f765d84413d72cd77207757c29c5a31718a5"
+  },
+  "lockfile": {
+    "path": "Cargo.lock",
+    "sha256": "85e0e03e988f0987e739c3cea123bf60beed91e84f5dfb0ef3e72478b1b822eb"
+  },
+  "vendored_crates": [
+    {
+      "name": "ruma-events",
+      "version": "0.36.0",
+      "url": "https://static.crates.io/crates/ruma-events/ruma-events-0.36.0.crate",
+      "crate_sha256": "1d67250468a5e7395ec8f24ab0f7e582ac1c7405272a6c0bbdc387f7172684e9",
+      "vendor_relpath": "vendor/ruma-events-0.36.0",
+      "patch": "ruma-events.patch",
+      "patch_sha256": "6b721573d5b707ee8f8f234d9260557280caf1f4473ba116b4a8f225cb6f815a"
+    }
+  ],
+  "sdk_patches": [
+    {
+      "name": "matrix-sdk-crypto",
+      "path": "matrix-sdk-crypto.patch",
+      "required": true,
+      "sha256": "545271771d3db2159905ec062c2e2102abcd36a46db330b511130e24fc297a27",
+      "description": "Beeper FLOE v1 attachment decryption support in matrix-sdk-crypto. Pin sha256 via `prepare_sdk.py pin-checksums` after integrating the crypto patch."
+    },
+    {
+      "name": "sdk-integration-tests",
+      "path": "sdk-integration-tests.patch",
+      "required": false,
+      "sha256": "8000e6fc70ca38f769fa0a7b2c0581129e9682d9d88ee58f01c3ca14afe67e9b",
+      "description": "Optional explicit loopback SDK media/cache/timeline integration tests; applied automatically if present unless `--skip-integration-tests-patch` is specified."
+    }
+  ]
+}
