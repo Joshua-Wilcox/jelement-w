@@ -1,54 +1,48 @@
 # Beeper experience parity
 
-Living research, delivery plan and handover for this personal Element X fork. Last updated: 11 December 2026. Product implementation has **not started**; the baseline pilot and research gates come first.
+Living research, delivery plan and handover for this personal Element X fork. Updated **11 December 2026**. Research and the isolated build pilot are complete. First inbox implementation and conversation styling are in progress; no new product feature is integrated yet.
 
-## Objective and boundaries
+## Objective, boundaries and resumption
 
-Make everyday messaging feel close to current Beeper iOS, with original code and assets. Prefer the experience over upstream merge convenience. Keep FLOE media, the verified local Rust SDK, transcription and summaries, recording pause/resume, per-chat backgrounds, local contact overrides, bridge DM presentation and the custom icon.
+Make daily messaging close to current Beeper iOS, with original code and assets. Prefer experience over upstream merge convenience. Preserve FLOE media, the pinned local Rust SDK, transcription and summaries, recording pause/resume, backgrounds, local contacts, bridge DM presentation and the custom icon. Bridge login/management is late stretch work.
 
-All branches and PRs belong to **Joshua-Wilcox/jelement-w**, remote `origin`. Never push to `upstream`, force-push, rewrite history, delete pre-existing branches, or merge `develop`. Preserve signing, bundle identifiers and entitlements unless a concrete feature needs a change. Never log user content or secrets. Bridge connection management is a late stretch goal.
+All pushes and PRs target **Joshua-Wilcox/jelement-w**, `origin`. Never push upstream, rewrite/force history, delete pre-existing branches or merge `develop`. Keep signing, bundle identifiers and entitlements. Never log content or secrets. Parent integrates and regenerates shared outputs. Children use T3 `delegate_task`, `isolation: worktree`; no shell-created child checkouts. Independent research/review/source work runs alongside one build. Follow each delegate's `next`, never poll a running task.
 
-## Resume here
+A fresh agent should read this document, [code audit](beeper-research/fork-audit.md), [state contracts](beeper-research/state-protocols.md), [independent evidence review](beeper-research/ios-evidence-review.md), and [pilot recipe](beeper-research/worktree-pilot.md). The [iOS experience report](beeper-research/ios-experience.md) is detailed supporting research; its original claims were corrected by the independent review. Then inspect actual Git/PR/delegate state. Read root `AGENTS.md`, recursively walk `.gitmodules` and any submodule `CONTRIBUTING.md`. `Enterprise` is the sole registered app submodule and is uninitialized. Use the `tests` skill for all tests/mocks/previews and concurrency skill for async Swift. No Xcode MCP/Apple UI skill was exposed, so this run uses CLI tools.
 
-1. Read this document, root `AGENTS.md`, recursive `.gitmodules` and available submodule contribution instructions. The only registered submodule is uninitialised `Enterprise`; no contribution file is available there.
-2. Read `.agents/skills/tests/SKILL.md` before any test work and the concurrency skill for Swift concurrency work. No Xcode MCP tools or Apple UI skills are exposed in the initial session; use CLI tools for the unattended run without changing project configuration outside XcodeGen sources.
-3. Check actual Git state and T3 delegate completion messages. Do not poll running delegates. Parent owns integration, shared files and generated-file regeneration. Children must use T3 `delegate_task` worktree isolation, never shell-created worktrees.
-4. Run independent research, code audit and parent integration work in parallel. The pilot gates **build-dependent implementation**, not independent research. Complete research and the code audit before product implementation. At most **one child builds** at a time initially; research and review run alongside it.
-5. Land foundations before dependent features. Review substantial/risky diffs independently. For visible changes, require simulator fixture screenshots in light, dark and large Dynamic Type, plus logic checks and accessibility review; a compiler pass is insufficient.
-
-### Baseline and program state
+### Repository and build state
 
 | Item | Verified state |
 | --- | --- |
-| Starting branch | `maintenance/beeper-media-compatibility` |
-| Required base HEAD | `fc4e64a8f132b2b7283094c818635a000603162b` |
-| Baseline relative to `origin/develop` | 14 commits ahead, initially clean checkout |
-| Maintenance PR | None open, checked with fork-explicit GitHub query on 11 December |
-| Integration branch | `beeper-ux/integration`, created at the required base; no tracking of `develop` |
-| SDK | `matrix-rust-components-swift -> .sdk-build/matrix-rust-sdk`, pinned HEAD `058d6ce64b4cfa815fc7e4074392243108f5e5a3`; deliberately dirty with tracked FLOE patches |
-| SDK verification | `prepare_sdk.py verify` passed, both `ios-arm64-simulator` and `ios-arm64` slices |
-| Available providers | Codex, Claude, Grok Build and OpenCode reported callable. Antigravity unauthenticated; fx/Kiro/Muse/Pi disabled. No failed provider selection yet. |
-| Pilot | Complete: Codex `gpt-6.2-sol`, high reasoning; [report](beeper-research/worktree-pilot.md), merged [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25) |
+| Required starting HEAD | `maintenance/beeper-media-compatibility`, `fc4e64a8f132b2b7283094c818635a000603162b`, initially 14 commits ahead of origin/develop and clean |
+| Starting maintenance PR | No open PR, checked fork-explicitly on 11 December |
+| Integration | `beeper-ux/integration`, created at that HEAD, tracking origin/integration rather than develop |
+| SDK | `matrix-rust-components-swift -> .sdk-build/matrix-rust-sdk`, Rust `058d6ce64b4cfa815fc7e4074392243108f5e5a3`, components 26.12.02; intentionally patched for FLOE |
+| SDK validation | `prepare_sdk.py verify` passed for simulator and device; no SDK mutations by this program |
+| Pilot | [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25) merged, report `0247a9b7c`, merge `065850eaf`; build-for-testing 415.61 seconds |
+| Pilot runtime | iPhone 17/iOS 27.0; direct mock launch rendered. One contact-override XCTest passed after direct install; first XCTest attempt stalled before executing cases and was cancelled |
+| Code audit | [PR #26](https://github.com/Joshua-Wilcox/jelement-w/pull/26) merged, report `80da3d3ff`, merge `ee53a5724`; source audit, not product tests |
+| Providers | Codex usable. Claude Sonnet 5.5 on Bedrock returned 403 model unavailable; independent review was rerun with Codex GPT-6.2-Astra. No silent fallback |
+| Build concurrency/disk | One build/simulator owner at a time. About 12 GiB free at the start of delivery. Reuse program-owned caches serially; do not allocate 8 GiB per child or delete pre-existing build artifacts |
+| CI limitation | PR26 Enterprise checkout fails before tests because its token is missing. Normal Tests fails before tests: runner has no local matrix-rust-components-swift package. Codecov separately rejects its missing token. Generic snapshot-mismatch CI text does not establish actual failing snapshots. No claim of green remote CI |
 
-Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-00692a6c95cd%3Adelegate-task%3A9c70f0b4-6acf-4700-b4d8-ca6e0f2e62b0`, complete. Branch `t3/beeper-worktree-pilot`, report commit `0247a9b7c`, integration merge `065850eaf`. Parent independently read the build log, passing XCTest summary and rendered screenshot. Build took 415.61 seconds; direct mock launch succeeded on iPhone 17/iOS 27.0. One local-contact XCTest passed on retry; the first invocation stalled before any case ran. No dark/large-text or product-change validation is claimed by this pilot.
+## Evidence and visual reference
 
-## Evidence rules and references
-
-**Observed** means visible in an inspected screenshot/video frame or explicit primary-source text; it does not mean tested on a real Beeper account. **Inferred** identifies a design conclusion or likely implementation, never a confirmed protocol. Confidence: high = current, direct primary evidence; medium = explicit but older/platform-ambiguous evidence; low = unconfirmed hypothesis. SDK/code facts use the current checkout. Public source access date: 11 December 2026.
+**Observed (O)** means an inspected publisher image/frame or explicit primary text; **inferred (I)** is our design/policy, not a verified contract. **High (H)** is current direct evidence; **medium (M)** is older/platform-limited; **low (L)** is an open hypothesis. Neither publisher screenshots nor source code establishes a successful live bridge round-trip. Unless an integrated change below says otherwise, fork facts are source-audited at required baseline `fc4e64a8f` and current product code is identical to it.
 
 | ID | Source and date | Use and limitations |
 | --- | --- | --- |
 | S01 | [Beeper iOS inbox guide](https://help.beeper.com/en_US/ios/beeper-ios-managing-your-inbox) | Explicit behaviour; some linked GIFs date from December 2024, so not a reliable current layout reference. |
 | S02 | [Beeper iOS settings guide](https://help.beeper.com/en_US/ios/beeper-ios-app-settings) | Current text includes expanded swipe choices and return-to-send. Linked Preferences screenshot is dated 7 December 2026. |
-| S03 | [Cross-platform inbox guide](https://help.beeper.com/inbox-tips-and-tricks-all-apps-guide) | Cross-check iOS-specific bulk actions, labels and text-draft sync. Platform qualifiers matter. |
+| S03 | [Cross-platform inbox guide](https://help.beeper.com/en_US/quick-references/inbox-tips-and-tricks-all-apps-guide) | Cross-check iOS-specific bulk actions, labels and text-draft sync. Platform qualifiers matter. |
 | S04 | [App Store listing](https://apps.apple.com/us/app/beeper-every-chat-in-one-app/id6499013100), refreshed 7 December 2026 | iTunes lookup independently reports version **4.5.5**, release timestamp `2026-12-07T21:30:21Z`. Marketing images demonstrate layouts, not interaction timing. |
 | S05 | [iOS 4.5.5 changelog](https://www.beeper.com/changelog/ios/4.5.5-39037), 7 December 2026 | Current reference release; translation action and several timeline/voice fixes. |
 | S06 | [June iOS redesign](https://blog.beeper.com/2026/06/23/beeper-june/), 23 June 2026 | [Inspected UI montage](https://blog.beeper.com/wp-content/uploads/2026/06/ios-ux.png): chat density, header, composer, media panel and bulk actions. |
 | S07 | [2026 blog archive](https://blog.beeper.com/2026/) | Finds dated posts on labels/merging, request folders, sounds and other additions; cite individual posts in final inventory where available. |
 | S08 | [Beeper server account-data implementation](https://github.com/beeper/synapse/blob/41717268d184439e375ff783c1379eb27231dc1e/synapse/rest/client/account_data.py#L323), pinned source | Primary evidence for archive writes, explicit unread and batch archive; does not prove client-side folder classification. Read with fork-explicit GitHub API when web fetch failed. |
 | S09 | [Send Later guide](https://help.beeper.com/beeper-plus/send-later-getting-started-guide) | iOS uses plus then Schedule; pending schedule is device-local and requires that device connected/running. Android long-press-send is not iOS proof. |
-| S10 | [Incognito guide](https://help.beeper.com/en_US/beeper-plus/incognito-mode-getting-started-guide) | Settings are per device; explicit read/reply syncs. Typing setting is separate. No current evidence for per-chat iOS incognito. |
-| S11 | [Chat Reminders guide](https://help.beeper.com/beeper-plus/chat-reminders-getting-started-guide) | Cross-device reminder, optional archive, reply-sensitive versus regardless behaviour. Matrix wire schema still unknown. |
+| S10 | [Incognito guide](https://help.beeper.com/en_US/beeper-plus/incognito-mode-getting-started-guide) | Settings are per device; explicit read/reply syncs. Typing setting is separate. A chat-menu submenu is observed in S33; inheritance and effects remain unknown. |
+| S11 | [Chat Reminders guide](https://help.beeper.com/beeper-plus/chat-reminders-getting-started-guide) | Cross-device reminder, optional archive, reply-sensitive versus regardless behaviour. Corroborated Matrix candidates are recorded below; hosted round-trip is unverified. |
 | S12 | [Start a New Chat on iOS](https://help.beeper.com/en_US/ios/beeper-ios-start-a-new-chat) | Name/number lookup followed by available-network selection; network capability restrictions apply. |
 | S13 | [Getting Started on iOS](https://help.beeper.com/en_US/ios/beeper-mobile-getting-started-guide) | Explicit confirmation that swiping left in a conversation reveals timestamps. |
 | S14 | [Focus modes and Labels](https://help.beeper.com/en_US/ios/beeper-ios-using-focus-modes-with-beeper) | Additional missing feature: label-based Focus Filters on iPhone/iPad. P3 after core messaging. |
@@ -58,168 +52,216 @@ Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-0069
 | S18 | [mautrix mute implementation](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/bridgev2/matrix/intent.go#L810) and [feature flags](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/versions.go) | Prefer account-data mute only when advertised; otherwise room push-rule fallback. Do not equate a tag with a notification policy. |
 | S19 | [Public homeserver capabilities](https://matrix.beeper.com/_matrix/client/versions), unauthenticated HTTP 200 at `2026-12-11T10:14:54Z` | Reports Matrix through v1.17 and only `com.beeper.msc4169`, `com.beeper.msc4446` among Beeper flags. Does **not** advertise `com.beeper.inbox_state` or `com.beeper.account_data_mute`. Absence does not prove a route unavailable; no account write was attempted. Raw public response in reference scratch directory. |
 
-Public reference images were downloaded outside the app at `/private/tmp/beeper-parity-references/`: seven `appstore-iphone-N.jpg` images, seven `appstore-ipad-N.jpg` images, `ios-ux-june-2026.png`, `preferences-2026-12.png`, and source metadata `itunes.json`. These are research-only, not assets to ship. Parent visually inspected all fourteen App Store images and both primary-source UI images. The iPad URLs were present in the original iTunes response and were missed by the first UI research pass; the parent closed this evidence gap independently.
+| S20 | [August feature announcement](https://blog.beeper.com/2026/08/10/beeper-august-2026/) | iOS labels, merge and mobile Spacebar; bubble colour customization in its Android section is not iOS proof. |
+| S21 | [Requests announcement](https://blog.beeper.com/2026/02/13/beeper-january/) | Requests for supported networks; S03 confirms the current mobile bulk flow. |
+| S22 | [October wrap-up](https://blog.beeper.com/2026/11/03/october-wrap-up/) | Multiple cloud accounts, iPad windows/keyboard/pointer, iOS galleries and camera video. |
+| S23 | [iOS release index](https://www.beeper.com/changelog/ios) | Use individual release/build URLs in the independent review; do not attribute every historical fix to 4.5.5. |
+| S27 | [Voice transcriptions](https://help.beeper.com/beeper-plus/voice-transcriptions) | iOS transcription and sync, not proof of fork-style summaries. |
+| S30 | [Merge guide](https://help.beeper.com/en_US/beeper-plus/merge-chats-getting-started-guide) | Merge/unmerge, member-network routing and per-client default send network. |
+| S33 | [iOS reminder demonstration](https://static.helpjuice.com/helpjuice_production/uploads/upload/image/13900/direct/1796656211707/CleanShot%202026-12-07%20at%2011.09.46%20AM.gif), dated 7 December | Frame 35 shows an inbox-row conversation preview and Incognito submenu. This is not a message long-press overlay. |
+| S34 | [iOS 4.3.13 build 29729](https://www.beeper.com/changelog/ios/4.3.13-29729), 21 October | Swipe-to-reply, typing on pins and Archive All for loaded selected chats. Regular-row typing is still unconfirmed. |
+| S35 | [iOS 4.3.9](https://www.beeper.com/changelog/ios/4.3.9-25288), 24 September, and [September wrap-up](https://blog.beeper.com/2026/10/02/september-wrap-up/) | Message bookmarks on iOS and private cross-device sync. Desktop Bookmark Space layout remains separate. |
+| S36 | [iOS 4.3.5](https://www.beeper.com/changelog/ios/4.3.5-23679), 3 September, and [avatar guide](https://help.beeper.com/en_US/chat-networks/how-beeper-handles-avatar-updates-across-chat-networks) | Private custom names AND photos sync on iOS; wire storage remains unknown. |
+| S37 | [iOS 4.3.8](https://www.beeper.com/changelog/ios/4.3.8-24778), 16 September | Draft previews, also visible in the current iPad gallery. |
+| S38 | [iOS 4.2.0](https://www.beeper.com/changelog/ios/4.2.0-16859), 2 June | Composer drag/drop, HEIF/HEIC paste, searchable Chat Info members. |
+| S39 | [iOS 4.1.17](https://www.beeper.com/changelog/ios/4.1.17-8646), 11 March, and [iOS 4.0.6](https://www.beeper.com/changelog/ios/4.0.6-10104), 31 May 2025 | Member read timestamps and historically shipped voice speed; current control/rates need a device check. |
 
-### Current visual observations
+Reference assets are research-only under `/private/tmp/beeper-parity-references/`: `itunes.json`, seven `appstore-iphone-N.jpg`, seven `appstore-ipad-N.jpg`, `ios-ux-june-2026.png`, `preferences-2026-12.png`, pinned server source and public versions JSON. Parent inspected all fourteen App Store images and both stills. These must never ship as app artwork.
 
-- App Store image 2: small Inbox title with dropdown, compose control at top right, **three-column/two-row grid of pinned avatars**, then rows with contact avatar, small network badge, bold name, grey two-line preview, trailing timestamp and count. Group previews include a sender prefix. Muted counts use grey; active unread counts use the accent. (Observed, high; S04.)
-- Image 6: account/folder selector includes Inbox, Archive, Reminders, Send Later, Low Priority and individual network accounts. Labels have an icon/colour editor (image 5). Image 7 is a desktop reference and shows a blue draft prefix; do not silently call that iOS proof. (Observed, high for visible platforms; S04.)
-- Conversation image 3 and S06: blue outgoing and pale-grey incoming bubbles, generous rounded corners, compact gaps, reactions overlapping a bubble edge, centred contact header. **No visible bubble tails in these examples**; the user's tail hypothesis remains unconfirmed. S06 shows sender names and avatars for group messages and separate read text below a group. (Observed, high.)
-- S06 composer: separate circular plus control, a rounded text capsule, waveform/record control, send arrow when text is present, and a compact emoji suggestion strip above the keyboard. Media panel shows recent thumbnails and labelled photo/camera/file actions. (Observed, high.)
-- S02 Preferences screenshot: minimal/count inbox modes, show/colour network icons, bridge labels, system/light/dark themes, chat wallpaper, optional member-name-change display and optional hiding of deleted messages. (Observed, high.)
-- iPad gallery image 2: **three columns** for Spaces/accounts, Inbox/pins/rows and the conversation. Image 3 also shows a two-column state with network-switch popover and full-width keyboard. Image 5 shows label membership and icon/colour editing sheets. Image 6 shows an account choice popover. Image 7 combines Desktop (left) and iPad (right); the iPad list itself visibly has a blue Draft prefix. The iPhone gallery's image 7 remains Desktop-only. (Observed, high; S04 and its `ipadScreenshotUrls`.)
-- iPad conversation headers are compact horizontal controls with contact name/avatar, expansion control, ellipsis and a search field; they differ from the large centred iPhone contact treatment. Do not impose the iPhone header on wide layouts. (Observed, high; iPad images 2–3.)
+- **Inbox:** title/dropdown and compose; three-column/two-row pinned avatar grid in iPhone image 2; regular avatar rows with small network badge, bold name, two-line grey preview, group sender prefix, trailing time/count and quiet separators. Muted counts are grey. This is observed geometry, not an instruction to hard-code three columns on iPad.
+- **Conversation:** blue outgoing/white text and pale neutral incoming/dark text, rounded corners, dense grouping, reaction chips at bubble edges, group sender/avatar/read detail. The inspected examples have **no tails**. Derive accessible original dark colours; no current dark inbox or clear message-menu overlay was inspected.
+- **Composer/details:** separate round plus, compact text capsule, voice/send control, emoji completions above keyboard, media thumbnails and Photos/Camera/File actions. Chat Info has compact action tiles and shared media/labels. The June emoji panel is composer completion, not a lifted-message reaction bar.
+- **iPad:** image 2 shows three columns (Spaces, Inbox, conversation); image 3 shows two columns, full-width keyboard and send-network popover. Headers are compact horizontal controls. Image 7 is Desktop left and iPad right; the iPad row has a blue **Draft:** prefix. Only the iPhone gallery's image 7 is Desktop-only. Listing release date does not establish each image's capture date.
+- **Menus:** S33 shows an inbox-row conversation preview above a menu over a dimmed inbox, plus an Incognito submenu. Message long-press backdrop, reaction/menu placement, timing and privacy inheritance remain unobserved.
+- **Preferences:** System/Light/Dark, Minimal/Count inbox, network-icon display/colour, bridge labels, wallpaper, member-change/deleted-message controls. Android accent/bubble customization is not proof of iOS controls.
 
-### Conflicting or incomplete evidence
+**Corrections:** mobile S03 explicitly lists Unread, Drafts, Unanswered, DMs and groups. A Drafts filter/search shortcut can coexist with S01 saying there is no dedicated folder. Archive returns on sent/received messages, reactions and manual unread. Swipe-to-reply, iOS bookmarks and synced private names/photos are confirmed. Swipe actions are configurable; menu customization is unconfirmed. Generic mute mention/reply exceptions conflict with the iOS sound guide's all-suppressed wording; Silent retains visual notifications. Preserve existing fork capabilities regardless of incomplete matching visuals.
 
-- S01 says iOS has no dedicated Drafts folder, but current App Store iPhone image 4 visibly offers a Drafts search shortcut. Record that shortcut as observed and the blanket exclusion as likely stale; do not repeat the exclusion as current fact.
-- Older subscription FAQ text limits cloud accounts to one per network; October 2026 blog/current listing explicitly advertise multiple cloud accounts. Use the newer dated evidence for capability planning.
-- Mute descriptions vary between suppressing all notifications and allowing mentions/replies. Implement no assumed Beeper notification policy without checking current bridge/server rules and document live verification needs.
-- Public marketing images cannot establish transition timing, context-menu blur, haptics, VoiceOver behaviour or large-text layout. Those require additional visual sources or explicit uncertainty.
-- Current cross-platform inbox guide S03 explicitly expands archive return to received **or sent** messages, reactions and manual unread. The narrower older iOS paragraph is incomplete; implementation must investigate the full activity rule. S03's Unread/Drafts/Unanswered/Groups list appears under a Desktop heading, so it cannot alone establish every filter on iOS.
-- Missing exact Beeper visuals are not a reason to remove useful existing fork behaviour or block a complete accessible original implementation of a confirmed capability. Preserve swipe reply and fork-only voice features regardless of whether their Beeper equivalents were visually confirmed.
+## Inventory, current fork and gaps
 
-### Existing remote ideas reviewed
+Each row gives a verified source or explicit uncertainty, current inspected implementation, and remaining work. Sizes: **S** contained; **M** several layers; **L** substantial; **XL** new contract/architecture. Priority **P0** inbox, **P1** conversation/composer, **P2** secondary daily workflows, **P3** stretch. Detailed file links, paths and acceptance matrices are in the [code audit](beeper-research/fork-audit.md). Existing means a code path exists, not live-device validation.
 
-All six `origin/codex/*` branches (bridge DMs, sliding sync, icon, contact overrides, backgrounds and voice summaries) are already ancestors of the required baseline. No duplicate implementation is needed.
+### Inbox and chat list
 
-`origin/copilot/add-low-priority-context-menu-action` has one unmerged commit, `a4883e2a5`. Its diff was inspected: it propagates `isLowPriority`, wraps `setIsLowPriority`, and adds a home context action, but does not implement archive, network badges, a pin grid or Beeper mute policy. It also manually removes opposite tags despite the pinned Rust SDK already doing that in `Room::set_is_favourite`/`set_is_low_priority`. Adapt the useful shape after research; do not merge its old generated mocks or introduce redundant tag writes and log-only failures.
-
-## Inventory and fork gap audit
-
-Sizes: S = small contained change, M = several related layers, L = substantial service/UI work, XL = new protocol or major architecture. Priorities: P0 daily inbox, P1 conversation/composer, P2 search/details/settings, P3 stretch. This table is preliminary until research and the code audit finish. An unchecked hypothesis is not a promised implementation.
-
-| Item | Beeper evidence / confidence | Fork today: inspected code | Gap / size / priority |
+| Item | Beeper evidence / confidence | Fork today: inspected code | Remaining gap / size / priority |
 | --- | --- | --- | --- |
-| Unified list and bridge DMs | S04 / high | `ClientProxy` classic sync for matrix.beeper.com; `BeeperRoomMetadata` classifies bridge DMs; `RoomSummary` applies contact overrides | Preserve classifications and contact identity; add verified network metadata. M / P0 |
-| Network/avatar badge | S04 image 2; S02 / high | `HomeScreenRoomCell.avatar` renders `RoomAvatarImage` only; metadata currently keeps bridgebot and room type, not protocol/account | Extend metadata and small original badge component. M / P0 |
-| Archive and new-activity return | S01, S03 / high for documented behaviour: sent/received messages, reactions and explicit unread | Home actions/model have read/favourite only; no archive field in `RoomSummary` | Research wire format/activity ordering first, then synced inbox/archive model and actions. L / P0 |
-| Pins | S01 and S04 / high | `isFavourite` mapped to SDK and a filter; room context menu favourites; no pinned avatar grid | Keep `m.favourite` compatibility, add top section with accessible compact states. M / P0 |
-| Low priority | S01, S03 / high | Filter exists in `RoomListFilterModels`; SDK `.nonLowPriority` default; context-menu write is only on remote idea branch | Review existing branch, add write plus correct notification policy. M / P0 |
-| Read/unread | S01 / high | Home context menu and view-model operations already exist; unread/mentions filters exist | Add swipes and coherent row treatment without breaking explicit unread. M / P0 |
-| Swipe preferences | S02 / high | No swipe actions in inspected `HomeScreenRoomList` | Configurable leading/trailing actions, error presentation in VM. M / P0 |
-| Rich row | S04 image 2 / high | Relative timestamp; two preview lines; mute/call/mention/count/dot; sending/failed status exist | Pin treatment, network, drafts and typing; sent/read only when SDK evidence supports it. L / P0 |
-| People/group/network/account filters | S01/S04 / high | People, rooms, unread, mentions, favourites, invites, low-priority SDK filters exist | Network/account filtering and cleaner folder navigation. M / P0 |
-| Context preview | User hypothesis, source pending / low | Room list has context menu but no preview closure | Confirm privacy/preview behaviour, then design. M / P1 |
-| Dense rounded conversation | S04 image 3/S06 / high | Timeline styling audit pending | Blue/neutral fork tokens and compact grouping; no unverified tails. M / P1 |
-| Composer/media panel | S06 / high | Detailed composer audit pending | Preserve existing recording/transcription; style after inbox foundation. M / P1 |
-| Global search | S01/S04 image 4 / high | Dedicated global-search flow exists (home model note); detailed audit pending | Classify content/network gaps before implementation. L / P2 |
-| Labels and merged chats | S04/S07 / high | Audit pending | Added to inventory because absent from starting list; wire protocol and room identity need research. XL / P2 |
-| Persisted drafts | S03 text sync; S04 iPhone Drafts shortcut / high | `ComposerDraftService` uses joined-room save/load/clear; Rust `room/mod.rs` stores `ComposerDraft` in the **local state store**, not room account data | Existing persistence must survive. Add list projection; synced Beeper schema still required. M/L / P0/P1 |
-| Incognito | S10 / high | `RoomScreenViewModel` selects public/private read receipts using `AccountSettings.sharePresence`; detailed typing/explicit-read audit pending | Separate privacy controls and clear behaviour; no invented per-chat server setting. M / P2 |
-| Horizontal timestamps | S13 / high | Detailed timeline gesture audit pending | Confirm gesture conflict with existing swipe-reply before changing it. M / P1 |
-| New chat network choice | S12 / high | Start-chat flow audit pending | Phone/name/network lookup gap depends on bridge APIs. L / P2 |
+| Unified inbox/bridged DMs | O/H S01/S04 | ClientProxy classic sync + BeeperRoomMetadata + RoomSummary bridge/contact overlay | Preserve identity/cache/unknown metadata fallback. S/P0 |
+| Network badge | O/H S02/S04 | HomeScreenRoomCell avatar only; metadata stores bridgebot/type, not network | Decode primary m.bridge protocol, original badge and spoken network; no guessed account. M/P0 |
+| Archive/restore/new activity | O/H S01/S03/S08 | No archive action/state; sidecar excludes room accountdata/ordinary activity | Synced watermark/folder/restore, sent/received/reaction/manual-unread return; activity proof unresolved. L/P0 |
+| Archive read/bulk selection | O/H S03/S34 | No inbox multiselect/bulk archive | Define eligibility/protected pins, full vs loaded selection, partial failure. M after archive/P0 |
+| Pinned chats | O/H S01/S04 | RoomSummary.isFavourite, SDK setter, favourite filter/context action | Responsive avatar grid, glyph, overflow, source-index-safe paging. M/P0 |
+| Pin order | O/H S03 drag reorder | SDK flag writes nil order; no ranked projection | m.tag order is standard; Beeper favourites_order candidate needs validation before shared reorder. L/P0 |
+| Low Priority | O/H S01/S03/S17 | Gated filter exists; no app setter/summary flag | Propagate SDK flag/setter, restore action, fix complete static index. Keep mute independent. M/P0, active |
+| Permanent/timed mute | O/H S01/S15/S18 | RoomDetails/notification settings expose SDK modes; no Home mute | Reuse permanent mute in inbox; timer conditional capability, policy conflict. S/L/P0 |
+| Read/unread/unread filter | O/H S01/S03 | Home VM + SDK manual flag/receipts + counts/dot + filter | Visible failure handling, common action path, swipes; preserve private receipt semantics. S/M/P0, active |
+| Configurable swipes | O/H S02 | LazyVStack rows/context menu, no swipe | Preferences + accessible actions + cancellation/RTL; iOS27 stack API with working18.5 fallback. M/P0 |
+| Unread/DM/group filters | O/H S03 mobile section | Rust unreads/mentions/people/rooms/favourites/invites/priority chips | Calm folder/filter presentation; clarify unread count vs manual flag. M/P0 |
+| Network/account filters | O/H S02/S03/S04 | No bridge identity filter; Matrix accounts separate | Network first; account only if verified receiver/login, preserve global search. M/L/P0 |
+| Drafts/Unanswered filters | O/H S03; S04 shortcut | No draft row/index or last-sender filter | Local draft projection first; unanswered definition and complete indexed scope. M/P0/P2 |
+| Group preview/media icons | O/H S04/S34 | RoomMessageEventStringBuilder + HomeScreenRoom sender/media formatting | Refine density/type icon and preserve redaction/decryption/unsupported fallbacks. S/P0 |
+| Draft row | O/H S37 + iPad7 | SDK-local draft storage only; no Home draft state | Account-scoped successful-save index and blue draft preview, explicit local scope. M/P0 |
+| Typing preview | O/H S34 **pins only**; regular rows L | JoinedRoomProxy typing only for open chat | Efficient all-room feed, expiry/privacy; no task/subscription per row. L/P0 |
+| Sent/read/failure preview | O/M recent release fixes don't prove exact row glyphs | Home row has sending/failed; Matrix timeline receipts | Add only SDK-backed state, don't call server acceptance network delivery. M/P0 |
+| Mute/pin/count/dot/time | O/H S04 | Mute/call/mention/count/dot/relative time; no pin glyph | Compact consistent hierarchy and Dynamic Type. S/P0 |
+| Row long-press preview | O/H S33 | Home menu actions, no preview closure | Privacy-aware cached preview; current menu action customization unknown. M/P1 |
+| Global search | O/H S01/S04 | SearchScreen room/message index/backfill, local-name union, breadcrumbs | People/media categories/network scope, preserve complete index access. L/P2 |
+| Requests | O/H S03/S21 | Bridge request booleans unprojected; ordinary invites distinct | Verified request detection/accept/delete/network rules; don't mislabel invites. L/P2 |
+| Labels/Spaces | O/H S04/S20 | Matrix Spaces flow, no Beeper labels schema | Label-specific presentation/policy/store; candidate below. XL/P2 |
+| Merged chats | O/H S20/S30 | No union container/routing | Preserve member IDs/receipts, merge/unmerge/default network. XL/P2 |
 
-### Full research coverage still required
+### Conversation and message interactions
 
-Each item below must become an evidence-backed row with current code location, gap, size and priority (or an explicitly rejected hypothesis):
-
-- Inbox: auto-unarchive semantics, archive-read bulk action, pin ordering/grid, low-priority mention notifications, timed mute, all swipe choices, unread-only, per-account/network filters, media preview icons, local/synced drafts, typing previews, last-message sent/read states, pinned/muted glyphs, timestamps, context preview, global people/message search, requests, labels, merged chats, snooze-until-last.
-- Conversation: grouping, tails (unconfirmed), sender names/avatars, emoji-only sizing, blurred long-press/reactions/menu, swipe reply, quote jump/highlight, reaction people, delivery/read states and retry, group receipts, typing, floating date, horizontal timestamp reveal, unread jump/button/count, image albums/viewer transitions, inline video/GIF/sticker/link/file content, voice waveform/speed/transcription/summaries, edit/delete/forward/copy/multiselect/pins/chat search, Matrix/bridge notice suppression, disappearing timers, haptics/reduced motion and send/receive animations.
-- Composer: attachment choices (photos/camera/files/location/poll), paste/drag images, GIF/sticker/emoji pickers, mentions, hold-to-record/pause/resume, draft persistence and sync, send later entry point, reply/edit banners, keyboard behaviour.
-- Chat/app: reminders/snooze, global/per-chat incognito, participants/media/links/files/network/account/nicknames/contact overrides/backgrounds in details, network-selecting new chat with phone/username lookup, Notes to Self, theme/accent/bubbles/text/icon, notification sounds and actions/contact/network identity, privacy/app lock, account status, iPad columns/shortcuts, cache-first launch/performance, bridge management last.
-
-## Server state compatibility
-
-**Do not implement guessed Beeper payloads.** Confirm types, endpoint scope, JSON fields/units, deletion semantics and interaction rules from pinned Beeper/mautrix source. Document exactly which clients/formats were inspected. If undiscoverable, use a small local per-account abstraction and visibly record the lack of round-trip support; never claim local state syncs.
-
-| State | Hypothesis awaiting source verification | Existing fork/SDK route |
-| --- | --- | --- |
-| Archive | **S08 confirmed:** room account data `com.beeper.inbox.done`, `updated_ts` and `at_ts` in milliseconds; optional `at_order`. Server inbox endpoint creates `at_ts = serverNow + done.at_delta` (default 0). Effective classification and unarchive rules still require client/source evidence. | Swift FFI exposes only typed fully-read/marked-unread/tag room account data, no arbitrary room account-data getter/writer. Consider extending existing metadata sidecar, without a new SDK rebuild. |
-| Pin | **S17 confirmed:** `m.tag` content `{"tags":{"m.favourite":{"order":number}}}`; optional order | Pinned Rust `room/mod.rs` confirms `set_is_favourite(true, tag_order)` sets favourite and removes low-priority tag. Client-specific tie-breaking still needs research. |
-| Low priority | **S17 confirmed:** same tags map with `m.lowpriority`; notification policy distinct from tag | Pinned Rust confirms set-low-priority removes favourite. Filter exists; remote implementation branch inspected. |
-| Mark unread | **S08 confirmed:** room account data `m.marked_unread`, `{"unread": bool, "ts": serverNow}` through inbox endpoint. | SDK `set_unread_flag` writes `MarkedUnreadEventContent`; reads stable and unstable types. Confirm compatibility with server timestamp handling. |
-| Mute/timed mute | **S17/S18 confirmed:** room `com.beeper.mute` content `{"muted_until": int64}`; negative = forever, 0/empty = unmuted, future Unix milliseconds = timed mute. S18 uses this only with `com.beeper.account_data_mute`; otherwise creates/removes a room push rule with empty actions. | Existing SDK notification mode is push-rule based; inspect low-priority mention policy and avoid overwriting an explicitly muted room. S19 does not advertise the custom mute flag. |
-| Reminders/snooze | Unknown | No implementation authorised from guessed schema. |
-| Drafts | Current Beeper text drafts sync (S03); exact encrypted/plain schema unknown | Audit storage and SDK APIs. |
-| Labels/merged chats | Unknown | Must preserve room/contact identity if added. |
-| Incognito | **S10 confirmed:** per-device preference, not a shared server flag. Explicit read and reply have network effects. | `AccountSettings.sharePresence` currently gates both typing and public receipts; private receipts still update local Matrix read state. Full Beeper-equivalent semantics remain to audit. |
-
-S08 server routes: `PUT /_matrix/client/unstable/com.beeper.inbox/user/{userID}/rooms/{roomID}/inbox_state` accepts `done`, `marked_unread` and `read_markers`. `POST /_matrix/client/unstable/com.beeper.inbox/batch_archive` takes `{"room_ids": [...]}` and writes one server timestamp to each room. The latter's docstring says PUT but the actual handler is **POST**; follow executable code. These are source observations, not assertions that this account's deployed server exposes them.
-
-## Delivery sequence and ownership
-
-1. Pilot, research, code audit and a concrete parity plan. No product edits before this gate.
-2. Inbox state foundation: real formats, caching and sync, model propagation and logic tests. Independent review before dependent UI.
-3. Inbox UI: folder/filter controls, pin section, rows/network metadata, swipe/context actions and preferences. Parent serialises edits to central home files, `Untranslated.strings`, generated strings/mocks and project sources.
-4. Conversation appearance and complete interactions, preserving voice/media/backgrounds. Shared fork styling goes in one clearly named directory.
-5. Composer, then search/details/settings. Finish a useful feature before starting another. Record unsupported server/SDK requirements and move to independent work.
-6. Combined build/tests and visual/accessibility inspection, then final integration-to-`develop` PR, left for the user.
-
-## Worktree and verification recipe
-
-Read [pinned local SDK instructions](../Tools/SDKPatches/BeeperFLOE/README.md). Parent verification command passed:
-
-```sh
-python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py verify
-```
-
-The [pilot report](beeper-research/worktree-pilot.md) contains the tested link/setup/build/test/fixture recipe, timings, simulator choices and artifact paths. Do not rebuild or mutate the warmed SDK from parallel children. The SDK's ignored/untracked patch files are intentional and must not be cleaned. Generated files must be regenerated after integration, never merged manually.
-
-Disk capacity measured after the pilot: **12 GiB available**, with 5.3 GiB in the program's pilot DerivedData and a pre-existing 10 GiB `/private/tmp/jelement-upstream-build` that this program does not own. Do not delete pre-existing caches. Later building children must reserve a single serial build slot and reuse program-owned package/build caches or remove only explicitly disposable program output after retaining test/visual evidence. Do not allocate a new 8 GiB build/cache copy for every child.
-
-Installed host: Xcode 27.0, simulator iOS 27.0. Snapshot helpers expect iOS 27.2, so screenshots on this host are runtime evidence, not matching golden snapshot tests. Deployment target remains iOS 18.5.
-
-### Active parallel research
-
-Three independent T3 children have sole ownership of separate reports; synthesise them into this document before product work:
-
-1. `docs/beeper-research/ios-experience.md`: current iOS visual/feature inventory, deeper screenshot/video evidence, every starting hypothesis, missing features, platform/date conflicts. Reuse inspected scratch images and S01–S16; seek dark/iPad references and distinguish observed timing from inference. A lighter research model is appropriate.
-2. `docs/beeper-research/state-protocols.md`: pinned Beeper/mautrix schemas, endpoints, archive return/order/deletion rules, tags/order, unread, mute/low-priority interactions, drafts/reminders/labels/merged chats, bridge protocol/account identity/capabilities. S08/S17–S19 are starting evidence, not conclusions to rubber-stamp. Use a stronger model for protocol judgement. Do not mistake Desktop loopback API schemas for Matrix storage schemas.
-3. `docs/beeper-research/fork-audit.md`: current source audit for every feature group, preservation map, concrete file ownership/dependency plan, test/fixture opportunities, performance constraints. Beeper providers already load `.max` pages under classic sync; non-Beeper lists use 100-item pages. Preserve full-list filtering/search and do not add per-row network requests. No build needed; pilot owns that resource. Use a strong code-reading model.
-
-Children read repository instructions themselves, make no product edits, commit report-only work, report verified versus inferred separately, and return checkout/branch/SHA. Parent opens fork-only workstream PRs targeting integration, merges without rebasing/squashing, regenerates shared outputs as needed and owns the main parity document.
-
-| Report | Model/reasoning | T3 task suffix | State |
+| Item | Beeper evidence / confidence | Fork today: inspected code | Remaining gap / size / priority |
 | --- | --- | --- | --- |
-| iOS experience | Codex `gpt-6-luna`, high | `fbe97ea5-cf3e-493d-862c-6e231a478acf` | Report returned: `a32452d7b`, independent evidence review pending |
-| State protocols | Codex `gpt-6.2-sol`, high | `0087090c-932f-434a-bc6e-0f6e57e5b0d2` | Running |
-| Fork audit | Codex `gpt-6.2-sol`, high | `d696ba38-0009-4717-a397-8d012d201a2e` | Running |
-| iOS evidence review | Codex `gpt-6.2-astra`, high | `fbf2c123-41cf-49eb-9143-9db7d16071dc` | Running; fresh review of source/platform claims |
+| Compact native bubbles/grouping | O/H S04/S06; tails L | TimelineItemBubbledStylerView, shapes/group styler, sender avatar/name | Coherent blue/neutral tokens, tighter gaps and readable dark/wallpaper adaptation; preserve states. M/P1, active |
+| Emoji-only messages | O/M montage, exact threshold L | SDK shouldBoost -> factory -> FormattedBodyText | Preserve boost, mixed emoji/large-text layout. S/P1 |
+| Message long-press/reactions | O/H menu/reaction capabilities; overlay geometry L | LongPressWithFeedback -> TimelineItemMenu **sheet**, Mac menu | Explore anchored presentation after geometry/interaction design; keep permissions/actions/picker. L/P1 |
+| Swipe reply/quote jump | O/H S34; exact thresholds I | SwipeRightAction, TimelineReplyView, focusOnEvent detached timeline + highlight | Preserve vertical/diagonal arbitration, selection, missing/redacted/off-window quote. S/P1 |
+| Reaction chips/people | O/H chips; people layout M | TimelineReactionsView + ReactionsSummaryView + effects | Compact chips/readable counts and picker state; Reduce Motion. S/P1 |
+| Sending/sent/delivered/read/retry | O/H release/docs; network meaning varies | TimelineDeliveryStatusView, error/retry actions, SDK receipts | Restyle; native delivered semantics need bridge capability, no guessed checks. M/L/P1 |
+| Group read avatars/times | O/H S06/S39 | TimelineReadReceiptsView + summary people | Preserve group count/names/timestamps/privacy; exact network support device-only. S/P1 |
+| Typing/floating date | O/H S01/S06 | TypingIndicatorView, table typing row, FloatingDateBadge | Compact styling/privacy expiry; no behavior regression. S/P1 |
+| Sideways timestamps | O/H S13 | Inline/overlay send-info, right-swipe reply, table gestures | Add leftward reveal without stealing back/scroll/selection; accessible timestamp remains. M/P1 |
+| First unread/bottom navigation | O/H guide/releases; count semantics M | scrollToReadMarker loads/focuses event; new-message **boolean** and controls | Style existing jump; count only with complete definition, preserve detached history. M/P1 |
+| Media albums/viewer | O/H S22 | Gallery factory/grid, timeline media preview, QuickLook source transitions | Grouped gallery/zoom polish and bridged grouping validation. M/P1 |
+| Inline video | O/H media capability; current exact autoplay L | Thumbnail/play -> preview, not timeline inline playback | Audio/data/lifecycle policies before inline player. L/P1 |
+| GIF/sticker/link/file display | O/H docs/releases | GIF image renderer, stickers, optional link cards, files | Preserve loads/scanning/FLOE/captions; tune original styling. S/P1 |
+| Voice waveform/speed/transcript | O/H S27; historical speed S39 M | VoiceMessageRoomTimelineView, scrub/playback speed, transcription | Fit new bubbles, preserve retry/cancel/cache/device model constraints. M/P1 |
+| Voice summaries | Beeper parity L; required fork feature | VoiceMessageSummarizer + whole-source section/negation logic | Preserve as fork capability; no Beeper claim. S/P1 |
+| Edit/delete/copy/forward | O/H current menu/releases | Menu provider + TimelineInteractionHandler | Retain permissions/caption/full source/error feedback; no remove-for-all confusion. S/P1 |
+| Select multiple/messages pins | O/M requested, precise Beeper scope varies | Ordered forwarding selection, pins banner/timeline | Preserve; bulk copy/delete need independent semantics, room favourite != message pin. M/P1 |
+| Bookmarks/remove from Beeper | O/H S35, iOS4.4.4 | No private bookmark index or Beeper-only hide contract | Add to plan; discover sync/private deletion scope, don't replace redaction. L/P2 |
+| In-chat search | O/H Chat Info Search S06 | Global result can focus event; FFI search has no scoped query | Complete room-scoped query, not filtering a single global page. L/P1/P2 |
+| Bridge/system noise | O/H settings + releases | TimelineController collapse, state string builder, notice/redacted rows | Separate optional membership/deleted noise from security events. M/P1 |
+| Disappearing messages | O/H expiry grouping; timer controls M | No interoperable timer settings; normal redaction/location expiry exist | Capability, units, authority, history; never a cosmetic timer. XL/P2/P3 |
+| Haptics/spring animation | I for exact feel; publisher fixes O/M | Feedback primitives, live-row animation, Reduce Motion guards | Tune measured transitions, no animations on historical/cache refresh. M/P1 |
 
-Claude Sonnet 5.5 review attempt (`4ed240c4-6874-414a-8f09-23bfd39bb0a1`) failed before doing work: Bedrock HTTP 403, model unavailable to this account. Failed task was cancelled/closed and replaced with the Codex review above; no Claude-authored results are used. Initial provider discovery advertised availability but did not prove this account's model entitlement.
+### Composer
 
-Full task IDs use `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-00692a6c95cd%3Adelegate-task%3A` plus the suffix. Completion wakes the parent; do not poll. While delegates research, the parent validates source claims and returned artifacts, integrates completed reports, prepares ownership/acceptance briefs, and investigates independent integration constraints. A waiting build is not a reason for parent inactivity.
+| Item | Beeper evidence / confidence | Fork today: inspected code | Remaining gap / size / priority |
+| --- | --- | --- | --- |
+| Rounded compact input | O/H S06 | ComposerToolbar, MessageComposer, formatting/send controls | Shared capsule/attachment/voice tokens, keyboard/IME/large type. M/P1 |
+| Photos/camera/files/location/poll | O/H Photos/Camera/File; polls current, exact location menu M | RoomAttachmentPicker + feature-gated location/poll + coordinator uploads | Reuse routes; optional recent photos panel with limited/denied permissions. M/P1 |
+| Paste/drag images/files | O/H S38 | MessageComposerTextField.paste, TimelineView drop, provider handler | Preserve one/many/HEIF/provider failures/focus. S/P1 |
+| GIF/sticker/emoji pickers | O/H emoji completion + GIF search; iOS stickers M | Mention completion, reaction emoji picker; GIF/sticker display | Composer emoji completion first, provider/capability-backed GIF/sticker send later. M/L/P1/P2 |
+| Mentions | O/H montage/releases | CompletionSuggestionService/toolbar: user/room/audience IDs | Style, local-name lookup, don't replace IDs with display names. S/P1 |
+| Hold/tap record + pause/resume | O/H voice; pause exact Beeper iOS L | Recorder/record button/interaction handler with paused segments, preview/send/delete | Preserve fork pause/resume and accessible gestures; style waveform. S/M/P1 |
+| Draft persistence/preview/sync | O/H S03/S37 | ComposerDraftService SDK-local room/thread rich draft store | Local index/row first; encrypted shared draft adapter only once contract/crypto verified. M/XL/P0/P1 |
+| Send Later | O/H S09 iOS plus->Schedule | Immediate send only | Durable device schedule, relaunch/offline/missed state; device must run/online. L/P2 |
+| Reply/edit banners | O/H S06/release | MessageComposer.header variants | Compact styling, keep reply identity/edit draft and keyboard controls. S/P1 |
+| Return-to-send | O/H S02 default off; hardware separate | Return/Shift-Return/Escape/Cmd-Return handlers exist | Preference must cover plain/rich/soft/hardware input without breaking IME. M/P2 |
 
-### Parent integration checks and implementation acceptance
+### Chat details and app
 
-| Area | Requirement / evidence to collect |
-| --- | --- |
-| Swipe implementation | `HomeScreenContent` uses `ScrollView`/`LazyVStack`. Installed SDK confirms iOS 27 adds container swipe APIs, while older OSs need a working alternative. [Apple's current API guidance](https://developer.apple.com/documentation/updates/swiftui) supports scroll/stack/grid containers with the new overload. Verify vertical scroll, row tap, long-press, both directions, full swipe, VoiceOver equivalent actions and reduced motion. |
-| Visible ranges | Current `sendVisibleRange` estimates room indices from total scroll height divided by room count. A pin grid/header and variable Dynamic Type row heights break this estimate; update the geometry/range strategy with the home layout, preserving non-Beeper pagination. |
-| Archive activity | The current metadata sidecar excludes message events. Auto-return needs a verified SDK/server activity source, implementing S03's sent/received/reaction/unread behaviour and testing edits, notices, historical backfill and sparse sync separately. |
-| Inbox state | Test account isolation, cached launch, full lists beyond 100 entries, folder/search combinations, network filters, reordering, stale sync echoes, server failures, retry and cancellation; no success-looking UI on failed writes. |
-| Preservation | Pin contact identity to canonical user ID, keep local override/reset/search semantics, retain background room/account scoping, FLOE package resolution, complete-source voice summaries and recording pause/resume. |
-| Visual fixtures | Direct-launch inbox with pins, network/group rows, drafts, typing, muted/read/unread/failed states; archive and low priority; conversation groups/reactions/reply/voice/media; composer empty/text/reply/edit/recording. Capture light, dark, accessibility text size and iPad where the host permits. Main states get `PreviewProvider` plus `TestablePreview`. |
+| Item | Beeper evidence / confidence | Fork today: inspected code | Remaining gap / size / priority |
+| --- | --- | --- | --- |
+| Reminders/snooze | O/H S11/S33; 'snooze until last' L | No chat reminder scheduler/store | Candidate formats below; cancellation/delivery/account scope. L/P2 |
+| Incognito/typing privacy | O/H per-device S10; submenu S33 O/H, effect L | AccountSettings.sharePresence couples receipts/presence/typing; private receipts still alter read state | Independent local policy/typing, explicit read/reply semantics; no guessed per-chat sync. M/P2 |
+| Participants/details | O/H S06/S38 | RoomDetailsScreen, member roles/list/pins/notifications | Calm shared action/detail layout, existing member search. M/P2 |
+| Shared media/files/links | O/H S06/S04 search | MediaEventsTimelineScreen media/files; no links catalogue | Paginated links index; preserve voice in Files/FLOE viewer. M/L/P2 |
+| Private names/photos | O/H S36 sync | LocalContactStore independent name/photo/reset, header/search overlays | Preserve local identities; Beeper shared store unknown. L/P2 |
+| Backgrounds | O/H S02/S06 | ChatBackgroundStore scoped room/account, RoomScreen transparency | Contrast in both themes; preserve reset/reopen behavior. S/P1 |
+| Network/account information | O/H S02/S04 | Beeper DM type/contact, Matrix account settings | Verified m.bridge network/receiver first; bridge status directory candidate. M/L/P2 |
+| New chat via network/phone/username | O/H S12 | Matrix StartChat/UserDiscoveryService, no bridge contact creation | Provisioning/capability-backed network chooser/lookup, no unsupported fake send. XL/P2 |
+| Notes to Self | L current iOS destination unverified | No special self-chat destination found | Research supported self-room and identity semantics before shortcut. M/P2 |
+| Appearance/theme/text/icon | O/H S02 theme/wallpaper; accent/bubble options iOS L | AppAppearance themes, Compound, Dynamic Type, JelementAppIcon | Coherent original tokens first; don't add Android-only controls as parity. M/P1/P2 |
+| Notifications/sounds/actions | O/H S15 | NotificationSettingsProxy/NSE content; UN reply/default/mark-read routes | Account-scoped local contact/network cache for NSE, per-chat sound contract. L/P2 |
+| Privacy/app lock | M exact current Beeper layout | Existing AppLockService/settings/lock flow | Preserve security, integrate calm settings and device check. S/P2 |
+| Accounts/status | O/H S22 multi-cloud | Root account add/switch, Matrix status; no external bridge directory | Don't confuse Matrix presence with bridge health. L/P2 |
+| iPad columns/windows/keyboard | O/H S04/S22 | NavigationSplitCoordinator, detached rooms, Cmd-K/settings/search/composer shortcuts | Adapt grid/density/selection/toolbar at narrow and wide widths. M/P1/P2 |
+| Fast cached startup/scroll | O/M performance fixes; cache-first architecture I | Cached list states/SDK store, deferred providers, off-main summarization/cache | Profile large inbox/history, no per-row network, avoid stale rebuilds. M/P0 |
+| Bridge login/management/Focus | O/H S02/S14 | No bridge provisioning/Focus workflow | Behind messaging, labels/OS API prerequisites. XL/P3 |
 
-### Status
+## State compatibility and storage
 
-| Workstream | State | Verification / PR |
+The [protocol report](beeper-research/state-protocols.md) pins primary source versions, fields/units/routes, independent candidates, uncertainties and a transport test matrix. These distinctions control implementation. No private Beeper account was accessed or mutated during research.
+
+| State | Exact discoverable format | Delivery policy and unresolved points |
 | --- | --- | --- |
-| Baseline integrity and SDK | Complete read-only audit | Clean app tree; correct remotes/base; SDK verification passed; no maintenance PR |
-| Fresh-worktree pilot | Complete and integrated | [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25); build/direct mock launch; one XCTest passed after startup retry |
-| Parent visual/source confirmation | In progress | Current listing metadata and 16 images inspected; primary help/blog/changelog/API guidance checked; iPad evidence gap corrected |
-| Parallel deep research and fork audit | Protocol/audit/evidence-review delegates running | First iOS report returned; source corrections required before synthesis; no product implementation started |
-| Product delivery/review/integration | Pending research | No claims of feature completion |
+| Favourite/Low Priority | Room `m.tag`: `{"tags":{"m.favourite":{"order":0.25},"m.lowpriority":{}}}`; tag presence membership, optional numerical order0–1. Existing SDK tag setters remove the opposite tag sequentially | Use SDK once, preserve unrelated tags. Standard tag rank does not prove Beeper drag rank. Never infer push policy from low priority |
+| Beeper pin ordering | Corroborated independent client **global** `com.beeper.favourites_order`, `{"Inbox":[roomID,...]}` | No pinned Beeper/mautrix producer found. Do not upload guessed ranks. Stable local/source ordering until compatible adapter verified |
+| Archive marker | Room `com.beeper.inbox.done`: `{"updated_ts":unixMS,"at_ts":unixMS,"at_order":optional signed64}` | Marker separate from effective folder. Live qualifying new message/reaction/manual-unread can resurface without ambient writes; exclude edits/state/redaction/backfill. Exact order-zero/equal/suborder precedence unresolved |
+| Archive route | PUT `/_matrix/client/unstable/com.beeper.inbox/user/{userID}/rooms/{roomID}/inbox_state`, body `done:{at_delta?:milliseconds,at_order?:int64}`, optional `marked_unread:bool`, `read_markers` | Server samples time once, writes updated_ts and at_ts=now+delta. Omission leaves state; `done:{}` archives now, null does not unarchive. Fields written sequentially; partial success possible |
+| Batch/restore | POST `/_matrix/client/unstable/com.beeper.inbox/batch_archive` with `room_ids:[...]`, same marker clock, per-room nontransactional. Generic v3 room accountdata PUT `{}` clears marker; corroborated client uses it to restore | Batch method is POST despite stale server docstring. No receipt/manual unread change. Empty restore semantics primary generic storage + corroborated client, hosted round-trip untested. Don't use a public archive receipt with different visibility |
+| Manual unread/read | Room `m.marked_unread:{unread:bool}`; combined inbox route adds server `ts`. `m.fully_read:{event_id}`; `m.read` vs `m.read.private` receipts | SDK operations exist and clear manual unread as applicable. Mark unread preserves read position. Private receipts still change own read state. Incognito must gate incidental reads rather than merely switch receipt kind |
+| Mute/timer | Room `com.beeper.mute:{muted_until:int64}`: negative forever,0/omitted unmute, positive Unix-ms deadline | Primary mautrix uses only with `com.beeper.account_data_mute`; otherwise room push-rule actions[]/delete. No guaranteed suspended-app expiry in fallback. Keep existing SDK notifications. Public versions lacks this flag, not proof route absent |
+| Reminder | Corroborated room `com.beeper.chats.reminder:{remind_at_ms:int64,dismiss_on_incoming_message:bool}`, clear `{}`; one client adds remind_at_client | Backend fire/cancel, APNs and metadata ownership unverified. If local adapter implemented, explicitly device-only and account scoped; don't pretend sync |
+| Snooze | Corroborated room `com.beeper.chats.snoozed:{snoozed_until_ms:int64}`, clear `{}` | Desktop API additionally projects userSnoozedAt. Raw field/last-used semantics unknown. Prefer isolated local abstraction until verified |
+| Draft | Existing SDK state-store ComposerDraft(roomID,threadRoot), **local**. Corroborated shared room `com.beeper.draft`: clear revision/device_id/ts, contents[] of message content, optional send_room_id/send_later | Encrypted candidate uses SSSS secret `dev.zirco.msc4483.account_data.key`, encrypted ciphertext/iv/mac. Never upload plaintext as fallback. Tombstone revision+device_id without contents. Preserve rich/reply/edit/thread local drafts |
+| Draft CAS | Primary generic accountdata supports `?com.beeper.expect_revision_id=...`,409 `COM.BEEPER.REVISION_ID_MISMATCH` with current_content | Crypto/hosted conflicts require tests; preserve local text on conflict. Missing/nonstring stored revision accepts expectation; don't equate local store with synced drafts |
+| Labels | Corroborated private `m.space`, creation `com.beeper.label:true`, m.room.name, custom label.color{color_index}, label.icon{icon}, label.inbox_visibility{visibility}; muted state; m.space.child membership via[]/{} | Combined inbox/mute/ownership/deletion rules unverified. Preserve unknown data. Existing Matrix Spaces are not automatically labels |
+| Merged chats | Corroborated private room type/create flag `com.beeper.union`, m.space.child members, name/avatar, derive_dm_sender_names{enabled:true} | Preserve actual member message IDs/network/receipts/routing. Default network per device documented. Parent deletion/conflicts/union precedence unverified |
+| Custom names/photos/bookmarks | Product sync confirmed; exact primary storage not established | Keep current local contact override abstraction and existing message pins. Don't label either as Beeper shared customizations/bookmarks |
+| Incognito | Documented **per-device** preference; row submenu observed | Local account/device preference abstraction. Per-chat override inheritance/clear behavior unknown; separate typing preference from presence/read sharing |
+| Bridge metadata | Primary `m.bridge` / `uk.half-shot.bridge`: bridgebot, protocol{id,displayname,avatar_url?}, optional network/channel; channel.fi.mau.receiver optional login; room_type.v2 distinguishes dm/group_dm/space | Deduplicate equivalent legacy/modern events by provenance; protocol != account/workspace. Network-only badge on ambiguity, no personal remote identifiers for attribution |
+| Bridge capabilities/status | Primary com.beeper.room_features flags/limits; support levels−2 reject,−1 drop,0 unsupported/fallback,1 partial,2 full. Provisioning whoami logins/network and bridge status types known | Hosted directory/global com.beeper.bridge_state wrapper only corroborated. Unknown != unsupported. External archive capability != Beeper inbox archive |
+| Account inbox visibility | Corroborated global com.beeper.chat_list_rules visibility keys all/dmOnly/none with historical/versioned account keys | Key construction/precedence with archive/labels unverified. No guessed shared writes |
+
+Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/snooze, labels/merge/account projections and sort keys. It is **loopback**, not a Matrix wire schema or an iPhone dependency. Pinned API and all candidate links are in the protocol report. Format adapters must isolate unknown shared schemas and permit replacement; local fallback must be honestly labelled. Known formats can be implemented with fixtures and real-device checks remaining, rather than treating missing account access as universal prohibition. A focused independent archive feasibility review is resolving the actual minimum slice.
+
+## Architecture, performance and ownership
+
+- Four provider roles: main Home (invites/knocks), alternate joined pickers, independent global search, static complete index (`.max` on every homeserver). Beeper classic lists use `.max`; normal main/alternate/search use100-item paging. Preserve this. A Home folder must not remove entries from static/search/picker indices. Local contact-name search ORs canonical-room IDs with SDK name search; keep original names searchable too.
+- **Confirmed static-index defect:** enabling lowPriorityFilterEnabled adds nonLowPriority to static `.all([])`, hiding excluded chats from override-only searches/breadcrumbs/lookup. Fix before enabling Low Priority. Pending foundation owns wrapper/read/write/filter tests.
+- **Source-level async risk:** notification rebuild snapshots/awaits/reassigns rooms separately from FIFO list diffs. Serialize with the consumer or validate/retry a generation; test a controlled stale rebuild. No stale result should resurrect a removed room.
+- Shared state belongs to one session service/reducer, not per-row tasks. Account scope by homeserver+user+room, preserve missing vs explicit empty, remove left rooms, reject cancelled generations, and atomically persist cursor with state/filter revision. Don't compare opaque sync tokens or device clocks as server revisions.
+- Current metadata sidecar excludes room accountdata and ordinary message/reaction/ephemeral events; latestEvent FFI lacks eventID/server order and Swift summary timestamps round to seconds. Archive activity needs a verified richer projection, not display-date guesses. Source transport review in progress; leave SDK/FLOE untouched unless a real missing seam requires a separate reviewed SDK change.
+- Home is ScrollView/LazyVStack. Measured visible IDs/source mapping must replace average-height range estimates before a pin grid/variable rows. iOS27 has arbitrary-container swipeActions with onPresentationChanged and swipeActionsContainer; deployment18.5 needs an actual older-OS gesture/accessibility equivalent, not unreachable modifiers.
+- One styling home: proposed `ElementX/Sources/Other/SwiftUI/Style/JelementStyle.swift`, owned initially by conversation child then shared. Use Compound defaults and original fork tokens for blue bubbles/row accents/spacing. Preserve critical scanning/error styling over accent.
+- Generated strings/mocks/preview registrations are regenerated after merges, never manually conflict-merged. Parent owns central Home/RoomSummary handoffs and shared Untranslated strings. No new networking in rows, no expensive whole-list work on every frame, no content/secret logging.
+
+## Delivery sequence and status
+
+| Slice | Owner / current status | Completion and verification gate |
+| --- | --- | --- |
+| Baseline/pilot | Done, merged PR25 | Verified both SDK slices, compile, direct simulator launch, selected contact test retry; startup stall remains recorded |
+| Source/code research | Done, audit merged PR26; synthesis PR pending | Current iPhone/iPad/images/help/releases and primary protocols + independent corrections; no live account writes |
+| Priority/read/pin foundation | Active child `3e0879ea-70cd-4a00-83b2-6ca913738f85`, GPT-6.2-Astra high | Low Priority setter+flag+index fix, visible failure-aware actions, real-provider logic tests and light/dark/large fixture; **holds sole build/simulator slot** |
+| Conversation style | Active child `3042876e-bf26-4515-8a33-67d9cea9dc22`, GPT-6.2-Sol high | Original shared tokens + bubbles/reactions/preview states, functional preservation; source-only child, parent runs serial runtime checks |
+| Archive feasibility | Active independent review `fb05c39a-d4f7-4c9f-a902-db3a00ec394f`, GPT-6.2-Astra high | Decide implementable archive/restore/activity slice, concrete hard blockers rather than assuming unadvertised APIs unavailable |
+| Inbox presentation | Next after foundation | Accessible pin grid/glyph, badges, configurable swipes, stable filtering/source pagination, per-action feedback |
+| Bridge identity | Next independent source stream when slot frees | m.bridge network projection + original glyph/filters, preserve DM/override identity; account unknown fallback |
+| Draft projection | Next behind inbox controls | Successful-save/clear local account index, row indicator/shortcut, preserve rich/thread/edit drafts; no fake sync |
+| Composer polish | After conversation tokens | Compact capsule/voice/reply/edit, original attachment panel, preserve permissions/upload/recording |
+| Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
+| Reminders/labels/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
+| Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |
+
+### Verification recipe and evidence
+
+[Pilot recipe](beeper-research/worktree-pilot.md) contains commands and cache paths. Parent initially verified root local SDK both slices. A fresh T3 child may have a real clean nested SDK directory rather than the warmed package: check its own CONTRIBUTING/status, preserve it with a task-owned move, link root warmed SDK with prepare_sdk.py, verify, generate XcodeGen; restore the preserved nested checkout before handback. No stock fallback or Rust rebuild. `swift run tools setup-project` unnecessarily invokes installers here.
+
+Serial delivery uses `/private/tmp/jelement-beeper-worktree-pilot.zsM1Xcq5/{DerivedData,SourcePackages,PackageCache}` with distinct result/log paths, rather than copying per child. Device UUID **D2CEFA79-0F69-42BD-BC48-67E730AD0D29**, iPhone17/iOS27.0. Build jobs4, parallel testing NO. Only slot owner may build/install/boot/modify this simulator. Golden preview snapshots expect27.2; host27.0 cannot establish golden parity. Existing `/private/tmp/jelement-upstream-build` is pre-existing and must not be deleted.
+
+For every visible slice: direct mock fixture in light/dark and accessibility text size, inspect actual rendered content, compare screenshot-backed hierarchy above, exercise key actions, record paths and real logic tests. Parent's early `/private/tmp/beeper-baseline-visuals.ppuz50ek` capture loop used1.5s after launch and produced blank statusbar-only images; **invalid evidence**, do not count those twelve captures as UI validation. Use deterministic readiness/bounded content wait. Pilot's original inbox screenshot is valid. Add TestablePreview main states, labels/hit targets/Reduce Motion, fixture cases for errors/unknown metadata/grouping/overflow and large lists. Avoid tests that just assert colour constants.
+
+Use actual SDK-provider mocks for independent search/paging/static-index cases; simplified smoke adapters alone cannot prove them. Test read/tag/mute error and partial writes; stale sync after local write; two accounts; no per-row requests; backfill/edits/reaction/manual-unread archive classification; viewport/source mapping at sparse pages and normal100-page boundaries. Fresh independent reviewer sees diff+brief, not author's reasoning. Parent fixes small findings.
 
 ## Decisions log
 
-| Date | Decision | Reason/evidence |
-| --- | --- | --- |
-| 11 Dec | Base integration on `fc4e64a8f`, not remote `develop` | Preserve the 14 required media/voice/SDK commits. |
-| 11 Dec | Primary comparison is Beeper iOS 4.5.5; retain dated older sources as secondary | Current App Store lookup and 7 December changelog agree; old guide assets conflict with modern layout. |
-| 11 Dec | Add Labels, merged chats, requests and newer swipe options to research | Current primary sources show features missing from the starting inventory. |
-| 11 Dec | Do not add bubble tails based on memory | Inspected current examples show rounded bubbles without visible tails. |
-| 11 Dec | Use original generic network identifiers/assets if needed | User forbids proprietary Beeper artwork/logos/name in the app. |
-| 11 Dec | One building child initially; provider selection per task | Protect local SDK and simulator capacity; pilot proves recipe before fan-out. |
-| 11 Dec | Research/audit run concurrently with pilot; parent keeps an independent verification/integration queue | User corrected unnecessary waiting. The pilot gates builds, not independent work. |
-| 11 Dec | Reuse a serial program-owned build cache instead of copying per child | Host has 12 GiB free after pilot; preserve pre-existing caches and all evidence. |
-| 11 Dec | Independently validate child claims before integrating them | Parent found missed current iPad references and an overbroad mobile-filter claim in the initial UI report. Fresh evidence review is running. |
-| 11 Dec | Use Codex for independent evidence review after Claude access failure | Claude Sonnet 5.5 was advertised but its Bedrock call returned 403 before any work. |
+| Date | Decision and reason |
+| --- | --- |
+| 11 Dec | Required maintenance HEAD is the base, not origin/develop; preserve all14 commits and leave integration PR for user |
+| 11 Dec | Research/pilot independent work parallel; user correctly challenged idle waiting. One building child, active parent integration/review/research alongside it |
+| 11 Dec | Existing codex remote ideas all ancestors of baseline; no reimplementation. Copilot low-priority commit a4883e2a5 inspected, useful shape only; don't import old generated mocks or redundant opposite-tag writes |
+| 11 Dec | Independent review corrected iPad, bookmarks, swipe reply, synced private photos, filters, menu and release attribution before scope decisions |
+| 11 Dec | Tail-less rounded bubbles match inspected stills; accessible original dark theme inferred. Preserve all existing gestures/fork voice features |
+| 11 Dec | Low-priority membership and notification policy remain separate; do not clobber existing mute/custom push rules |
+| 11 Dec | Unknown protocols isolated/local and honestly labelled; Desktop API fields are not room account-data contracts |
+| 11 Dec | Public capability absence is uncertainty, not proof of unavailable routes. Archive feasibility review challenges unnecessary account-verification gates |
+| 11 Dec | Claude Bedrock403 replaced with explicitly chosen Codex reviewer; record provider failure instead of claiming its review occurred |
+| 11 Dec | Reuse program build caches serially because disk is nearly full. Invalid fast-launch screenshots rejected |
 
-## User/device checks and unresolved decisions
+## On-device checks, user-only inputs and remaining risks
 
-- No real Beeper account/device behaviour has been tested in this program. Cross-client archive, pin ordering, low-priority mentions, explicit unread, mute, reminders and draft compatibility require on-device round-trip checks after implementation.
-- Confirm native network delivery/read semantics and notifications with actual bridged chats; synthetic fixtures cannot prove these.
-- Preserve and recheck transcription/summaries, recording pause/resume, contact override reset/search, backgrounds across relaunch, custom icon and FLOE attachments on device.
-- Credentials or private Beeper protocol access, if required, are a blocker for that feature only. Record the exact missing capability and continue independent work; no new credential is currently required.
+No credential is currently required for independent implementation. Keep unanswered questions here and continue unrelated work.
+
+- Validate archive/pin/priority/read/mute **both directions** alongside Beeper apps, including sent/received/reaction/manual-unread returns, backfill, equal/zero/missing order, explicit restore and errors. Confirm current hosted feature behavior; public versions alone insufficient.
+- Check ordinary muted messages, intentional mentions, replies and calls on WhatsApp/Signal/Telegram/etc separately; Silent vs mute, timed expiry, notification counts and native receipt/delivered semantics vary by network.
+- Confirm incognito global/row submenu inheritance, explicit read/reply effects, typing-off expiry and read-on-preview privacy. A private receipt is not 'remain unread'.
+- Exercise real FLOE thumbnails/full media and ordinary Matrix media, voice transcription/model availability/summary boundaries, record pause->resume->preview->send/delete, permission failures and earpiece routing.
+- Check local names/photos reset independently, original/override searches across excluded folders, backgrounds/contrast/relaunch and account isolation; no claim of synced custom override until adapter exists.
+- Validate swipes/vertical scroll/back navigation/RTL/VoiceOver/reduced motion, large text, iPad narrow/wide columns, split selection, detached windows and keyboard shortcuts. Exact Beeper dark palette/menu timing/haptics remain uncertain.
+- Evaluate thousands of rooms/long histories/offline cache start, background/resume/second-device updates, battery and scrolling. Simulator fixtures are synthetic, not a real Beeper performance benchmark.
+- CI secrets/runner configuration remain outside product implementation; record normal Tests package-resolution failure and unavailable Enterprise/Codecov tokens. No credentials in logs or documents.
+- Unknown shared bookmark/customization/reminder/draft/label/merge semantics and bridged new-chat APIs remain work, not shipped parity. Send Later requires originating device running/online; no silent background-delivery promise.
