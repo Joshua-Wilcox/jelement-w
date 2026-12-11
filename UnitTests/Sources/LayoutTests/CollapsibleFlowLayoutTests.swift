@@ -11,8 +11,8 @@ import SwiftUI
 import Testing
 
 struct CollapsibleFlowLayoutTests {
-    @Test
-    func flowLayoutWithExpandAndCollapse() {
+    @Test("A long reaction list shows more rows when expanded")
+    func expandAndCollapse() {
         let containerSize = CGSize(width: 250, height: 400)
         var flowLayout = CollapsibleReactionLayout(itemSpacing: 5, rowSpacing: 5, rowsBeforeCollapsible: 2)
         
@@ -65,8 +65,8 @@ struct CollapsibleFlowLayoutTests {
         #expect(placedViews == targetPlacements)
     }
     
-    @Test
-    func flowLayoutWithExpandButtonAndAddMoreIsHidden() {
+    @Test("A short reaction list hides the expand button and keeps the add button visible")
+    func shortList() {
         let containerSize = CGSize(width: 250, height: 400)
         let flowLayout = CollapsibleReactionLayout(itemSpacing: 5, rowSpacing: 5, rowsBeforeCollapsible: 2)
         
@@ -95,8 +95,8 @@ struct CollapsibleFlowLayoutTests {
         #expect(placedViews == targetPlacements)
     }
     
-    @Test
-    func heightIsCorrectGivenASmallerAddButton() {
+    @Test("Rows have consistent height when the add button is shorter")
+    func smallerAddButton() {
         let containerSize = CGSize(width: 250, height: 400)
         let flowLayout = CollapsibleReactionLayout(itemSpacing: 5, rowSpacing: 5, rowsBeforeCollapsible: 2)
         
@@ -127,8 +127,8 @@ struct CollapsibleFlowLayoutTests {
         #expect(placedViews == targetPlacements)
     }
     
-    @Test
-    func flowLayoutEmptyState() {
+    @Test("An empty reaction list hides both controls")
+    func emptyList() {
         let containerSize = CGSize(width: 250, height: 400)
         let flowLayout = CollapsibleReactionLayout(itemSpacing: 5, rowSpacing: 5, rowsBeforeCollapsible: 2)
         
@@ -152,10 +152,31 @@ struct CollapsibleFlowLayoutTests {
         #expect(placedViews == targetPlacements)
     }
     
-    func createReactionLayoutSubviews(with sizes: [CGSize],
-                                      expandCollapseSize: CGSize = CGSize(width: 100, height: 50),
-                                      addMoreSize: CGSize = CGSize(width: 100, height: 50),
-                                      placedPositionCallback: @escaping (CGRect) -> Void) -> [LayoutSubviewMock] {
+    @Test("Reactions and the add button wrap without an expand control when spacing would exceed the width")
+    func narrowListWithoutExpandControl() {
+        let targetSize = CGSize(width: 44, height: 44)
+        let flowLayout = CollapsibleReactionLayout(itemSpacing: 3, rowSpacing: 0)
+        var placedViews: [CGRect] = []
+        let subviews = createReactionLayoutSubviews(with: [targetSize, targetSize],
+                                                    addMoreSize: targetSize) { placedViews.append($0) }
+            .filter { $0[ReactionLayoutItemType.self] != .expandCollapse }
+        let subviewsMock = LayoutSubviewsMock(subviews: subviews)
+        let proposal = ProposedViewSize(width: 90, height: nil)
+        var cache: () = ()
+        
+        let size = flowLayout.sizeThatFits(proposal: proposal, subviews: subviewsMock, cache: &cache)
+        #expect(size == CGSize(width: 44, height: 132))
+        
+        flowLayout.placeSubviews(in: CGRect(origin: .zero, size: size), proposal: proposal, subviews: subviewsMock, cache: &cache)
+        #expect(placedViews == [CGRect(x: 0, y: 22, width: 44, height: 44),
+                                CGRect(x: 0, y: 66, width: 44, height: 44),
+                                CGRect(x: 0, y: 110, width: 44, height: 44)])
+    }
+    
+    private func createReactionLayoutSubviews(with sizes: [CGSize],
+                                              expandCollapseSize: CGSize = CGSize(width: 100, height: 50),
+                                              addMoreSize: CGSize = CGSize(width: 100, height: 50),
+                                              placedPositionCallback: @escaping (CGRect) -> Void) -> [LayoutSubviewMock] {
         sizes.map { size in
             LayoutSubviewMock(size: size,
                               layoutValues: [String(describing: ReactionLayoutItemType.self): ReactionLayoutItem.reaction],

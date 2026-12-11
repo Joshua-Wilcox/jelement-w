@@ -31,13 +31,13 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         // Calculate the layout of the rows with the reactions button and add more button
         let reactionsAndAddMore = calculateRows(proposal: proposal, subviews: Array(subviewsByType.reactions + [subviewsByType.addMoreButton]))
         // If we have extended beyond the defined number of rows we are showing the expand/collapse ui
-        if let rowsBeforeCollapsible, reactionsAndAddMore.count > rowsBeforeCollapsible {
+        if let rowsBeforeCollapsible, let collapseButton = subviewsByType.collapseButton, reactionsAndAddMore.count > rowsBeforeCollapsible {
             if collapsed {
                 // Truncate to `rowsBeforeCollapsible` number of rows and replace the item at the end of the last row with the button
                 let collapsedRows = Array(reactionsAndAddMore.prefix(rowsBeforeCollapsible))
                 let (collapsedRowsWithButtons, _) = replaceTrailingItemsWithButtons(rowWidth: proposal.width ?? 0,
                                                                                     rows: collapsedRows,
-                                                                                    collapseButton: subviewsByType.collapseButton,
+                                                                                    collapseButton: collapseButton,
                                                                                     addMoreButton: subviewsByType.addMoreButton)
                 return sizeThatFits(rows: collapsedRowsWithButtons)
             } else {
@@ -63,13 +63,13 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         // Calculate the layout of the rows with the reactions button and add more button
         let reactionsAndAddMore = calculateRows(proposal: ProposedViewSize(bounds.size), subviews: Array(subviewsByType.reactions + [subviewsByType.addMoreButton]))
         // If we have extended beyond the defined number of rows we are showing the expand/collapse ui
-        if let rowsBeforeCollapsible, reactionsAndAddMore.count > rowsBeforeCollapsible {
+        if let rowsBeforeCollapsible, let collapseButton = subviewsByType.collapseButton, reactionsAndAddMore.count > rowsBeforeCollapsible {
             if collapsed {
                 // Truncate to `rowsBeforeCollapsible` number of rows and replace the item at the end of the last row with the button
                 let collapsedRows = Array(reactionsAndAddMore.prefix(rowsBeforeCollapsible))
                 let (collapsedRowsWithButtons, subviewsToHide) = replaceTrailingItemsWithButtons(rowWidth: bounds.width,
                                                                                                  rows: collapsedRows,
-                                                                                                 collapseButton: subviewsByType.collapseButton,
+                                                                                                 collapseButton: collapseButton,
                                                                                                  addMoreButton: subviewsByType.addMoreButton)
                 
                 var remainingSubviews = subviewsToHide + Array(reactionsAndAddMore.suffix(reactionsAndAddMore.count - rowsBeforeCollapsible)).joined()
@@ -91,7 +91,7 @@ nonisolated struct CollapsibleReactionLayout: Layout {
             // Otherwise we are just placing the reactions and add button
             placeSubviews(in: bounds, rows: reactionsAndAddMore)
             // "Remove"(place with a proposed zero frame) the collapse button
-            subviewsByType.collapseButton.place(at: Self.pointOffscreen, anchor: .leading, proposal: .zero)
+            subviewsByType.collapseButton?.place(at: Self.pointOffscreen, anchor: .leading, proposal: .zero)
         }
     }
     
@@ -108,14 +108,12 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         var rowX: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            let horizontalSpacing = currentRow.isEmpty ? 0 : itemSpacing
-            // If the current view does not fine on this row bump to the next
-            if rowX + size.width > proposal.width ?? 0 {
+            if !currentRow.isEmpty, rowX + itemSpacing + size.width > (proposal.width ?? .infinity) {
                 rows.append(currentRow)
                 currentRow = [LayoutSubview]()
                 rowX = 0
             }
-            rowX += horizontalSpacing + size.width
+            rowX += (currentRow.isEmpty ? 0 : itemSpacing) + size.width
             currentRow.append(subview)
         }
         // If there are items in the current row remember to append it to the returned value
@@ -170,7 +168,7 @@ nonisolated struct CollapsibleReactionLayout: Layout {
             let size = subview.sizeThatFits(.unspecified)
             let horizontalSpacing = i == 0 ? 0 : itemSpacing
             rowX += size.width + horizontalSpacing
-            if rowX > (rowWidth - (buttonsWidth + horizontalSpacing)) {
+            if rowX + itemSpacing + buttonsWidth > rowWidth {
                 let lastRowWithButton = Array(lastRow.prefix(i)) + [collapseButton, addMoreButton]
                 let subviewsToHide = Array(lastRow.suffix(lastRow.count - i))
                 rows[rows.count - 1] = lastRowWithButton
@@ -243,7 +241,7 @@ nonisolated struct CollapsibleReactionLayout: Layout {
                 addMoreButton = subview
             }
         }
-        guard let collapseButton, let addMoreButton, !reactions.isEmpty else {
+        guard let addMoreButton, !reactions.isEmpty else {
             return nil
         }
         return ReactionSubviews(reactions: reactions, collapseButton: collapseButton, addMoreButton: addMoreButton)
@@ -252,7 +250,7 @@ nonisolated struct CollapsibleReactionLayout: Layout {
 
 nonisolated struct ReactionSubviews {
     var reactions: [FlowLayoutSubview]
-    var collapseButton: FlowLayoutSubview
+    var collapseButton: FlowLayoutSubview?
     var addMoreButton: FlowLayoutSubview
 }
 
