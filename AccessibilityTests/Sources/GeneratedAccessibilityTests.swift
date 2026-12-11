@@ -215,6 +215,10 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "HomeScreenNewSoundBanner_Previews")
     }
 
+    func testHomeScreenPinnedChats() async throws {
+        try await performAccessibilityAudit(named: "HomeScreenPinnedChats_Previews")
+    }
+
     func testHomeScreenRecoveryKeyConfirmationBanner() async throws {
         try await performAccessibilityAudit(named: "HomeScreenRecoveryKeyConfirmationBanner_Previews")
     }
@@ -245,6 +249,10 @@ extension AccessibilityTests {
 
     func testImageRoomTimelineView() async throws {
         try await performAccessibilityAudit(named: "ImageRoomTimelineView_Previews")
+    }
+
+    func testInboxPreferencesScreen() async throws {
+        try await performAccessibilityAudit(named: "InboxPreferencesScreen_Previews")
     }
 
     func testInviteUsersConfirmationSheetView() async throws {
@@ -793,6 +801,10 @@ extension AccessibilityTests {
 
     func testThreadDecorator() async throws {
         try await performAccessibilityAudit(named: "ThreadDecorator_Previews")
+    }
+
+    func testTimelineAppearance() async throws {
+        try await performAccessibilityAudit(named: "TimelineAppearance_Previews")
     }
 
     func testTimelineDeliveryStatusView() async throws {

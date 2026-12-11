@@ -376,6 +376,13 @@ extension PreviewTests {
     }
 
     @Test
+    func homeScreenPinnedChats() async throws {
+        for (index, preview) in HomeScreenPinnedChats_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func homeScreenRecoveryKeyConfirmationBanner() async throws {
         for (index, preview) in HomeScreenRecoveryKeyConfirmationBanner_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
@@ -427,6 +434,13 @@ extension PreviewTests {
     @Test
     func imageRoomTimelineView() async throws {
         for (index, preview) in ImageRoomTimelineView_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxPreferencesScreen() async throws {
+        for (index, preview) in InboxPreferencesScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
         }
     }
@@ -1386,6 +1400,13 @@ extension PreviewTests {
     @Test
     func threadDecorator() async throws {
         for (index, preview) in ThreadDecorator_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func timelineAppearance() async throws {
+        for (index, preview) in TimelineAppearance_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
         }
     }
