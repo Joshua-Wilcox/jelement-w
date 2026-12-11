@@ -54,6 +54,9 @@ Pilot task ID: `node:delegated-task:command%3Amcp%3Af20d6f7b-2992-4c84-adff-0069
 | S14 | [Focus modes and Labels](https://help.beeper.com/en_US/ios/beeper-ios-using-focus-modes-with-beeper) | Additional missing feature: label-based Focus Filters on iPhone/iPad. P3 after core messaging. |
 | S15 | [Per-chat notification sounds](https://help.beeper.com/en_US/ios/how-do-i-set-a-notification-sound-for-a-chat-on-beeper-ios) | Silent retains notification/count; differs from mute. Merged chat has one sound. |
 | S16 | [Translate on iOS](https://help.beeper.com/en_US/ios/how-to-translate-a-message-on-beeper-ios) | Additional current feature: Apple translation sheet for selectable message text/captions, from 4.5.5. |
+| S17 | [mautrix account-data types](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/event/accountdata.go) and [event names](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/event/type.go) | Primary confirmation of favourite/low-priority tag names and order, explicit-unread content, and `com.beeper.mute` milliseconds/forever semantics. |
+| S18 | [mautrix mute implementation](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/bridgev2/matrix/intent.go#L810) and [feature flags](https://github.com/mautrix/go/blob/52d76808b8d185a89076fa360a31bd995e2d6580/versions.go) | Prefer account-data mute only when advertised; otherwise room push-rule fallback. Do not equate a tag with a notification policy. |
+| S19 | [Public homeserver capabilities](https://matrix.beeper.com/_matrix/client/versions), unauthenticated HTTP 200 at `2026-12-11T10:14:54Z` | Reports Matrix through v1.17 and only `com.beeper.msc4169`, `com.beeper.msc4446` among Beeper flags. Does **not** advertise `com.beeper.inbox_state` or `com.beeper.account_data_mute`. Absence does not prove a route unavailable; no account write was attempted. Raw public response in reference scratch directory. |
 
 Public reference images were downloaded outside the app at `/private/tmp/beeper-parity-references/`: seven `appstore-iphone-N.jpg` images, `ios-ux-june-2026.png`, `preferences-2026-12.png`, and source metadata `itunes.json`. These are research-only, not assets to ship. Parent visually inspected all seven App Store images and both primary-source UI images.
 
@@ -119,14 +122,14 @@ Each item below must become an evidence-backed row with current code location, g
 | State | Hypothesis awaiting source verification | Existing fork/SDK route |
 | --- | --- | --- |
 | Archive | **S08 confirmed:** room account data `com.beeper.inbox.done`, `updated_ts` and `at_ts` in milliseconds; optional `at_order`. Server inbox endpoint creates `at_ts = serverNow + done.at_delta` (default 0). Effective classification and unarchive rules still require client/source evidence. | Swift FFI exposes only typed fully-read/marked-unread/tag room account data, no arbitrary room account-data getter/writer. Consider extending existing metadata sidecar, without a new SDK rebuild. |
-| Pin | `m.tag` with `m.favourite`; Ruma/mautrix verification and ordering still pending | Pinned Rust `room/mod.rs` confirms `set_is_favourite(true, tag_order)` sets favourite and removes low-priority tag. |
-| Low priority | `m.tag` with `m.lowpriority`; mute policy distinct from tag | Pinned Rust confirms set-low-priority removes favourite. Filter exists; remote implementation branch inspected. |
+| Pin | **S17 confirmed:** `m.tag` content `{"tags":{"m.favourite":{"order":number}}}`; optional order | Pinned Rust `room/mod.rs` confirms `set_is_favourite(true, tag_order)` sets favourite and removes low-priority tag. Client-specific tie-breaking still needs research. |
+| Low priority | **S17 confirmed:** same tags map with `m.lowpriority`; notification policy distinct from tag | Pinned Rust confirms set-low-priority removes favourite. Filter exists; remote implementation branch inspected. |
 | Mark unread | **S08 confirmed:** room account data `m.marked_unread`, `{"unread": bool, "ts": serverNow}` through inbox endpoint. | SDK `set_unread_flag` writes `MarkedUnreadEventContent`; reads stable and unstable types. Confirm compatibility with server timestamp handling. |
-| Mute/timed mute | Push rules plus possible Beeper timer state; unknown | Existing notification mode. |
+| Mute/timed mute | **S17/S18 confirmed:** room `com.beeper.mute` content `{"muted_until": int64}`; negative = forever, 0/empty = unmuted, future Unix milliseconds = timed mute. S18 uses this only with `com.beeper.account_data_mute`; otherwise creates/removes a room push rule with empty actions. | Existing SDK notification mode is push-rule based; inspect low-priority mention policy and avoid overwriting an explicitly muted room. S19 does not advertise the custom mute flag. |
 | Reminders/snooze | Unknown | No implementation authorised from guessed schema. |
 | Drafts | Current Beeper text drafts sync (S03); exact encrypted/plain schema unknown | Audit storage and SDK APIs. |
 | Labels/merged chats | Unknown | Must preserve room/contact identity if added. |
-| Incognito | Unknown global/per-room server state | Audit receipt/typing controls before proposing writes. |
+| Incognito | **S10 confirmed:** per-device preference, not a shared server flag. Explicit read and reply have network effects. | `AccountSettings.sharePresence` currently gates both typing and public receipts; private receipts still update local Matrix read state. Full Beeper-equivalent semantics remain to audit. |
 
 S08 server routes: `PUT /_matrix/client/unstable/com.beeper.inbox/user/{userID}/rooms/{roomID}/inbox_state` accepts `done`, `marked_unread` and `read_markers`. `POST /_matrix/client/unstable/com.beeper.inbox/batch_archive` takes `{"room_ids": [...]}` and writes one server timestamp to each room. The latter's docstring says PUT but the actual handler is **POST**; follow executable code. These are source observations, not assertions that this account's deployed server exposes them.
 
@@ -148,6 +151,16 @@ python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py verify
 ```
 
 The pilot will add the tested link/setup/build/test/fixture recipe, timings, simulator choices and artifact paths. Do not rebuild or mutate the warmed SDK from parallel children. The SDK's ignored/untracked patch files are intentional and must not be cleaned. Generated files must be regenerated after integration, never merged manually.
+
+### Next research delegation (after pilot completion)
+
+Use three independent T3 children with sole ownership of separate reports, then synthesise them into this document before product work:
+
+1. `docs/beeper-research/ios-experience.md`: current iOS visual/feature inventory, deeper screenshot/video evidence, every starting hypothesis, missing features, platform/date conflicts. Reuse inspected scratch images and S01–S16; seek dark/iPad references and distinguish observed timing from inference. A lighter research model is appropriate.
+2. `docs/beeper-research/state-protocols.md`: pinned Beeper/mautrix schemas, endpoints, archive return/order/deletion rules, tags/order, unread, mute/low-priority interactions, drafts/reminders/labels/merged chats, bridge protocol/account identity/capabilities. S08/S17–S19 are starting evidence, not conclusions to rubber-stamp. Use a stronger model for protocol judgement. Do not mistake Desktop loopback API schemas for Matrix storage schemas.
+3. `docs/beeper-research/fork-audit.md`: current source audit for every feature group, preservation map, concrete file ownership/dependency plan, test/fixture opportunities, performance constraints. Beeper providers already load `.max` pages under classic sync; non-Beeper lists use 100-item pages. Preserve full-list filtering/search and do not add per-row network requests. No build needed; pilot owns that resource. Use a strong code-reading model.
+
+Children read repository instructions themselves, make no product edits, commit report-only work, report verified versus inferred separately, and return checkout/branch/SHA. Parent opens fork-only workstream PRs targeting integration, merges without rebasing/squashing, regenerates shared outputs as needed and owns the main parity document.
 
 ### Status
 
