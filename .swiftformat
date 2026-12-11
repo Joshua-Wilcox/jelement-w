@@ -1,6 +1,6 @@
 --swiftversion 5.6
 
---exclude **/Sources/**/Generated,vendor,**/Package.swift,Components/Secrets/**
+--exclude **/Sources/**/Generated,vendor,**/Package.swift,Components/Secrets/**,matrix-rust-components-swift
 
 --disable wrapMultiLineStatementBraces
 --disable hoistPatternLet

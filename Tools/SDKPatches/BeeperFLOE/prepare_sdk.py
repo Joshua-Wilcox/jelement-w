@@ -30,6 +30,8 @@ DEFAULT_SDK_DIR = DEFAULT_BUILD_DIR / "matrix-rust-sdk"
 DEFAULT_CRATE_CACHE_DIR = DEFAULT_BUILD_DIR / "cache"
 SYMLINK_NAME = "matrix-rust-components-swift"
 STAMP_FILENAME = ".beeper-floe-applied.json"
+RUST_TOOLCHAIN = "stable"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 TARGET_ALIASES = {
     "simulator": "aarch64-apple-ios-sim",
@@ -67,6 +69,48 @@ def load_manifest(manifest_path: pathlib.Path = MANIFEST_PATH) -> dict[str, Any]
         raise HelperError(f"Invalid JSON in manifest {manifest_path}: {exc}") from exc
 
 
+def stable_cargo_cmd(*args: str) -> list[str]:
+    return ["rustup", "run", RUST_TOOLCHAIN, "cargo", *args]
+
+
+def make_temp_dir(prefix: str, *, preferred_parent: pathlib.Path | None = None) -> pathlib.Path:
+    parent = preferred_parent or DEFAULT_BUILD_DIR
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+        return pathlib.Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    except OSError:
+        return pathlib.Path(tempfile.mkdtemp(prefix=prefix))
+
+
+def directory_tree_sha256(root: pathlib.Path) -> str:
+    """Compute a deterministic SHA-256 digest of all directories, files, and symlinks under root."""
+    if root.is_symlink() or not root.is_dir():
+        raise HelperError(f"Expected directory does not exist: {root}")
+    digest = hashlib.sha256()
+    entries: list[tuple[str, pathlib.Path]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        current = pathlib.Path(dirpath)
+        for name in dirnames:
+            path = current / name
+            entries.append((path.relative_to(root).as_posix(), path))
+        for name in filenames:
+            path = current / name
+            entries.append((path.relative_to(root).as_posix(), path))
+    entries.sort(key=lambda item: item[0])
+    for rel, path in entries:
+        if path.is_symlink():
+            digest.update(f"L:{rel}\0{os.readlink(path)}\0".encode("utf-8"))
+        elif path.is_dir():
+            digest.update(f"D:{rel}\0".encode("utf-8"))
+        elif path.is_file():
+            digest.update(f"F:{rel}\0{sha256_file(path)}\0".encode("utf-8"))
+        else:
+            raise HelperError(f"Unsupported filesystem entry in tree: {path}")
+    return digest.hexdigest()
+
+
 def run_cmd(
     cmd: list[str],
     *,
@@ -75,6 +119,7 @@ def run_cmd(
     capture: bool = False,
     check: bool = True,
     input_bytes: bytes | None = None,
+    text: bool = True,
 ) -> subprocess.CompletedProcess[Any]:
     kwargs: dict[str, Any] = {
         "cwd": str(cwd) if cwd is not None else None,
@@ -86,7 +131,7 @@ def run_cmd(
     if capture:
         kwargs["stdout"] = subprocess.PIPE
         kwargs["stderr"] = subprocess.PIPE
-        if input_bytes is None:
+        if input_bytes is None and text:
             kwargs["text"] = True
     proc = subprocess.run(cmd, **kwargs)
     if check and proc.returncode != 0:
@@ -126,13 +171,12 @@ def cargo_home() -> pathlib.Path:
     return pathlib.Path(env_home).expanduser() if env_home else pathlib.Path.home() / ".cargo"
 
 
-def find_or_fetch_crate_archive(
+def find_local_verified_crate_archive(
     crate_spec: dict[str, Any],
     *,
     explicit_archive: pathlib.Path | None,
     cache_dir: pathlib.Path,
-    offline: bool,
-) -> pathlib.Path:
+) -> pathlib.Path | None:
     filename = f"{crate_spec['name']}-{crate_spec['version']}.crate"
     expected_sha = crate_spec["crate_sha256"]
 
@@ -156,6 +200,26 @@ def find_or_fetch_crate_archive(
                 f"Checksum mismatch for {candidate}: expected {expected_sha}, got {actual_sha}"
             )
         print(f"warning: ignoring cached {candidate} with unexpected sha256 {actual_sha}", file=sys.stderr)
+    return None
+
+
+def find_or_fetch_crate_archive(
+    crate_spec: dict[str, Any],
+    *,
+    explicit_archive: pathlib.Path | None,
+    cache_dir: pathlib.Path,
+    offline: bool,
+) -> pathlib.Path:
+    filename = f"{crate_spec['name']}-{crate_spec['version']}.crate"
+    expected_sha = crate_spec["crate_sha256"]
+
+    local = find_local_verified_crate_archive(
+        crate_spec,
+        explicit_archive=explicit_archive,
+        cache_dir=cache_dir,
+    )
+    if local is not None:
+        return local
 
     if offline:
         raise HelperError(
@@ -187,8 +251,8 @@ def safe_extract_crate(archive_path: pathlib.Path, expected_prefix: str, target_
     """Safely extract a verified .crate archive into target_parent without path traversal."""
     target_parent.mkdir(parents=True, exist_ok=True)
     dest_dir = target_parent / expected_prefix
-    if dest_dir.exists():
-        shutil.rmtree(dest_dir)
+    if dest_dir.exists() or dest_dir.is_symlink():
+        raise HelperError(f"Refusing to overwrite existing directory during extraction: {dest_dir}")
 
     with tarfile.open(archive_path, "r:gz") as tf:
         members = tf.getmembers()
@@ -212,6 +276,29 @@ def safe_extract_crate(archive_path: pathlib.Path, expected_prefix: str, target_
     if not (dest_dir / "Cargo.toml").is_file():
         raise HelperError(f"Extracted crate is missing Cargo.toml at {dest_dir}")
     return dest_dir
+
+
+def apply_crate_patch(crate_dir: pathlib.Path, patch_path: pathlib.Path) -> None:
+    run_cmd(
+        ["patch", "--batch", "--forward", "-p1", "-d", str(crate_dir)],
+        input_bytes=patch_path.read_bytes(),
+        capture=True,
+    )
+
+
+def compute_expected_vendored_tree_sha256(
+    crate_spec: dict[str, Any],
+    archive_path: pathlib.Path,
+    patch_path: pathlib.Path,
+) -> str:
+    expected_dir_name = f"{crate_spec['name']}-{crate_spec['version']}"
+    tmp_root = make_temp_dir("vendor-verify-")
+    try:
+        extracted = safe_extract_crate(archive_path, expected_dir_name, tmp_root)
+        apply_crate_patch(extracted, patch_path)
+        return directory_tree_sha256(extracted)
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 def clone_sdk_checkout(sdk_dir: pathlib.Path, repo_url: str, commit: str, *, offline: bool) -> None:
@@ -245,9 +332,12 @@ def read_stamp(sdk_dir: pathlib.Path) -> dict[str, Any] | None:
     if not stamp_path.is_file():
         return None
     try:
-        return json.loads(stamp_path.read_text(encoding="utf-8"))
+        data = json.loads(stamp_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise HelperError(f"Corrupted stamp file at {stamp_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise HelperError(f"Corrupted stamp file at {stamp_path}: expected JSON object")
+    return data
 
 
 def write_stamp(sdk_dir: pathlib.Path, data: dict[str, Any]) -> None:
@@ -277,11 +367,18 @@ def is_git_repo(sdk_dir: pathlib.Path) -> bool:
     return (sdk_dir / ".git").exists()
 
 
+def git_apply_env(target_dir: pathlib.Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["GIT_CEILING_DIRECTORIES"] = str(target_dir.resolve().parent)
+    return env
+
+
 def verify_sdk_checkout_state(
     sdk_dir: pathlib.Path,
     manifest: dict[str, Any],
     *,
     allow_updated_cargo_lock: bool,
+    allowed_sdk_patch_paths: set[str] | None = None,
 ) -> dict[str, Any] | None:
     """Verify pinned commit and refuse unexpected dirty targets without destructive resets."""
     if not is_git_repo(sdk_dir):
@@ -298,6 +395,11 @@ def verify_sdk_checkout_state(
         )
 
     existing_stamp = read_stamp(sdk_dir)
+    if existing_stamp is not None and existing_stamp.get("sdk_commit") != expected_commit:
+        raise HelperError(
+            f"Existing stamp in {sdk_dir} records commit {existing_stamp.get('sdk_commit')}, expected {expected_commit}"
+        )
+
     entries = git_status_entries(sdk_dir)
     if not entries:
         return existing_stamp
@@ -326,11 +428,6 @@ def verify_sdk_checkout_state(
             )
         return None
 
-    if existing_stamp.get("sdk_commit") != expected_commit:
-        raise HelperError(
-            f"Existing stamp in {sdk_dir} records commit {existing_stamp.get('sdk_commit')}, expected {expected_commit}"
-        )
-
     allowed_exact_paths: set[str] = {
         "Cargo.toml",
         "Cargo.lock",
@@ -340,9 +437,17 @@ def verify_sdk_checkout_state(
     for crate_spec in manifest["vendored_crates"]:
         rel = crate_spec["vendor_relpath"].rstrip("/")
         allowed_vendor_prefixes.add(rel + "/")
-    for patch_record in existing_stamp.get("sdk_patches", {}).values():
-        for touched in patch_record.get("touched_paths", []):
-            allowed_exact_paths.add(touched)
+    if allowed_sdk_patch_paths is not None:
+        allowed_exact_paths.update(allowed_sdk_patch_paths)
+    else:
+        recorded_patches = existing_stamp.get("sdk_patches", {})
+        if not isinstance(recorded_patches, dict):
+            raise HelperError(f"Corrupted sdk_patches metadata in {sdk_dir / STAMP_FILENAME}")
+        for patch_record in recorded_patches.values():
+            if not isinstance(patch_record, dict):
+                raise HelperError(f"Corrupted patch record in {sdk_dir / STAMP_FILENAME}")
+            for touched in patch_record.get("touched_paths", []):
+                allowed_exact_paths.add(touched)
 
     unexpected = []
     for status, relpath in entries:
@@ -361,10 +466,11 @@ def verify_sdk_checkout_state(
     return existing_stamp
 
 
-def ensure_cargo_toml_patch(sdk_dir: pathlib.Path, crate_spec: dict[str, Any]) -> None:
-    cargo_toml_path = sdk_dir / "Cargo.toml"
-    text = cargo_toml_path.read_text(encoding="utf-8")
-
+def apply_cargo_toml_patch_text(
+    text: str,
+    crate_spec: dict[str, Any],
+    cargo_toml_path: pathlib.Path,
+) -> str:
     vendor_rel = crate_spec["vendor_relpath"]
     crate_name = crate_spec["name"]
 
@@ -404,7 +510,39 @@ def ensure_cargo_toml_patch(sdk_dir: pathlib.Path, crate_spec: dict[str, Any]) -
         insert_prefix = "" if section_body.endswith("\n") or section_body == "" else "\n"
         text = text[:section_end] + f"{insert_prefix}{patch_entry}\n" + text[section_end:]
 
-    cargo_toml_path.write_text(text, encoding="utf-8")
+    return text
+
+
+def ensure_cargo_toml_patch(sdk_dir: pathlib.Path, crate_spec: dict[str, Any]) -> None:
+    cargo_toml_path = sdk_dir / "Cargo.toml"
+    original = cargo_toml_path.read_text(encoding="utf-8")
+    updated = apply_cargo_toml_patch_text(original, crate_spec, cargo_toml_path)
+    if updated != original:
+        cargo_toml_path.write_text(updated, encoding="utf-8")
+
+
+def verify_cargo_toml_patches(sdk_dir: pathlib.Path, manifest: dict[str, Any]) -> None:
+    cargo_toml_path = sdk_dir / "Cargo.toml"
+    if not cargo_toml_path.is_file():
+        raise HelperError(f"Missing Cargo.toml in SDK checkout: {cargo_toml_path}")
+    actual = cargo_toml_path.read_text(encoding="utf-8")
+    if is_git_repo(sdk_dir):
+        expected = run_cmd(["git", "show", "HEAD:Cargo.toml"], cwd=sdk_dir, capture=True).stdout
+        for crate_spec in manifest["vendored_crates"]:
+            expected = apply_cargo_toml_patch_text(expected, crate_spec, cargo_toml_path)
+        if actual != expected:
+            raise HelperError(
+                f"SDK Cargo.toml at {cargo_toml_path} drifted from expected workspace/patch configuration.\n"
+                f"Re-prepare from a clean checkout or restore Cargo.toml before building."
+            )
+    else:
+        expected = actual
+        for crate_spec in manifest["vendored_crates"]:
+            expected = apply_cargo_toml_patch_text(expected, crate_spec, cargo_toml_path)
+        if actual != expected:
+            raise HelperError(
+                f"SDK Cargo.toml at {cargo_toml_path} is missing required workspace exclude or [patch.crates-io] entries."
+            )
 
 
 def prepare_vendored_crate(
@@ -431,17 +569,66 @@ def prepare_vendored_crate(
         )
 
     vendor_dest = sdk_dir / crate_spec["vendor_relpath"]
+    expected_dir_name = f"{crate_spec['name']}-{crate_spec['version']}"
+    if vendor_dest.name != expected_dir_name:
+        raise HelperError(
+            f"vendor_relpath basename must match {expected_dir_name}, got {vendor_dest.name}"
+        )
+
     prev_record = (existing_stamp or {}).get("vendored_crates", {}).get(crate_spec["name"])
-    if (
-        prev_record
-        and prev_record.get("version") == crate_spec["version"]
-        and prev_record.get("crate_sha256") == crate_spec["crate_sha256"]
-        and prev_record.get("patch_sha256") == actual_patch_sha
-        and (vendor_dest / "Cargo.toml").is_file()
-    ):
-        print(f"-- Vendored {crate_spec['name']} {crate_spec['version']} already prepared and verified")
+    if vendor_dest.exists() or vendor_dest.is_symlink():
+        if vendor_dest.is_symlink() or not vendor_dest.is_dir():
+            raise HelperError(
+                f"Refusing non-directory vendored crate path at {vendor_dest}; remove or inspect it manually."
+            )
+        actual_tree_sha = directory_tree_sha256(vendor_dest)
+        if (
+            isinstance(prev_record, dict)
+            and prev_record.get("version") == crate_spec["version"]
+            and prev_record.get("crate_sha256") == crate_spec["crate_sha256"]
+            and prev_record.get("patch_sha256") == actual_patch_sha
+            and isinstance(prev_record.get("tree_sha256"), str)
+            and actual_tree_sha != prev_record["tree_sha256"]
+        ):
+            raise HelperError(
+                f"Vendored crate `{crate_spec['name']}` at {vendor_dest} drifted from stamped tree_sha256.\n"
+                f"  expected tree sha256: {prev_record['tree_sha256']}\n"
+                f"  actual tree sha256:   {actual_tree_sha}\n"
+                f"Existing files were left untouched to preserve local edits; inspect or remove {vendor_dest} manually."
+            )
+
+        archive_path = find_or_fetch_crate_archive(
+            crate_spec,
+            explicit_archive=explicit_archive,
+            cache_dir=cache_dir,
+            offline=offline,
+        )
+        expected_tree_sha = compute_expected_vendored_tree_sha256(crate_spec, archive_path, patch_path)
+        if actual_tree_sha != expected_tree_sha:
+            raise HelperError(
+                f"Vendored crate `{crate_spec['name']}` at {vendor_dest} drifted from verified "
+                f"{archive_path.name} + {patch_path.name}.\n"
+                f"  expected tree sha256: {expected_tree_sha}\n"
+                f"  actual tree sha256:   {actual_tree_sha}\n"
+                f"Existing files were left untouched to preserve local edits; inspect or remove {vendor_dest} manually."
+            )
+        if isinstance(prev_record, dict) and not prev_record.get("tree_sha256"):
+            print(
+                f"-- Verified existing vendored {crate_spec['name']} {crate_spec['version']} against "
+                f"{archive_path.name} + {patch_path.name}; migrating stamp with tree_sha256"
+            )
+        else:
+            print(f"-- Vendored {crate_spec['name']} {crate_spec['version']} already prepared and verified")
         ensure_cargo_toml_patch(sdk_dir, crate_spec)
-        return prev_record
+        return {
+            "name": crate_spec["name"],
+            "version": crate_spec["version"],
+            "crate_sha256": crate_spec["crate_sha256"],
+            "vendor_relpath": crate_spec["vendor_relpath"],
+            "patch": crate_spec["patch"],
+            "patch_sha256": actual_patch_sha,
+            "tree_sha256": expected_tree_sha,
+        }
 
     archive_path = find_or_fetch_crate_archive(
         crate_spec,
@@ -449,21 +636,19 @@ def prepare_vendored_crate(
         cache_dir=cache_dir,
         offline=offline,
     )
-    expected_dir_name = f"{crate_spec['name']}-{crate_spec['version']}"
-    if vendor_dest.name != expected_dir_name:
-        raise HelperError(
-            f"vendor_relpath basename must match {expected_dir_name}, got {vendor_dest.name}"
-        )
 
-    print(f"-- Extracting verified {archive_path.name} into {vendor_dest}")
-    safe_extract_crate(archive_path, expected_dir_name, vendor_dest.parent)
+    vendor_dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_root = make_temp_dir("vendor-stage-", preferred_parent=vendor_dest.parent)
+    try:
+        print(f"-- Extracting verified {archive_path.name} into {vendor_dest}")
+        staged = safe_extract_crate(archive_path, expected_dir_name, tmp_root)
+        print(f"-- Applying {patch_path.name} to {vendor_dest}")
+        apply_crate_patch(staged, patch_path)
+        tree_sha = directory_tree_sha256(staged)
+        shutil.move(str(staged), str(vendor_dest))
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
 
-    print(f"-- Applying {patch_path.name} to {vendor_dest}")
-    run_cmd(
-        ["patch", "--batch", "--forward", "-p1", "-d", str(vendor_dest)],
-        input_bytes=patch_path.read_bytes(),
-        capture=True,
-    )
     ensure_cargo_toml_patch(sdk_dir, crate_spec)
 
     return {
@@ -473,7 +658,127 @@ def prepare_vendored_crate(
         "vendor_relpath": crate_spec["vendor_relpath"],
         "patch": crate_spec["patch"],
         "patch_sha256": actual_patch_sha,
+        "tree_sha256": tree_sha,
     }
+
+
+def verify_sdk_patch_applied(
+    target_dir: pathlib.Path,
+    patch_label: str,
+    patch_path: pathlib.Path,
+    *,
+    kind: str = "SDK patch",
+) -> None:
+    reverse_check = run_cmd(
+        ["git", "apply", "--reverse", "--check", str(patch_path)],
+        cwd=target_dir,
+        env=git_apply_env(target_dir),
+        capture=True,
+        check=False,
+    )
+    if reverse_check.returncode != 0:
+        details = reverse_check.stderr.strip() or reverse_check.stdout.strip()
+        suffix = f":\n{details}" if details else ""
+        raise HelperError(
+            f"{kind} `{patch_label}` is not cleanly applied to {target_dir} "
+            f"(`git apply --reverse --check` failed){suffix}"
+        )
+
+
+def verify_exact_sdk_patch_files(
+    sdk_dir: pathlib.Path,
+    verified_patches: list[tuple[dict[str, Any], pathlib.Path]],
+) -> None:
+    """Verify patched git files match HEAD + applied tracked patches byte-for-byte."""
+    if not verified_patches or not is_git_repo(sdk_dir):
+        return
+
+    touched = sorted(
+        {
+            rel
+            for _, patch_path in verified_patches
+            for rel in parse_patch_touched_paths(patch_path)
+        }
+    )
+    tmp_dir = make_temp_dir("sdk-patch-verify-")
+    try:
+        env = dict(os.environ)
+        env["GIT_CEILING_DIRECTORIES"] = str(tmp_dir.resolve().parent)
+        for rel in touched:
+            exists_at_head = run_cmd(
+                ["git", "cat-file", "-e", f"HEAD:{rel}"],
+                cwd=sdk_dir,
+                capture=True,
+                check=False,
+            )
+            if exists_at_head.returncode == 0:
+                blob = run_cmd(
+                    ["git", "show", f"HEAD:{rel}"],
+                    cwd=sdk_dir,
+                    capture=True,
+                    text=False,
+                ).stdout
+                out = tmp_dir / rel
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(blob)
+
+        for _, patch_path in verified_patches:
+            run_cmd(["git", "apply", str(patch_path)], cwd=tmp_dir, env=env, capture=True)
+
+        mismatches: list[str] = []
+        for rel in touched:
+            expected = tmp_dir / rel
+            actual = sdk_dir / rel
+            if actual.is_symlink() or expected.is_file() != actual.is_file():
+                mismatches.append(rel)
+            elif expected.is_file() and expected.read_bytes() != actual.read_bytes():
+                mismatches.append(rel)
+
+        if mismatches:
+            formatted = "\n  ".join(mismatches)
+            raise HelperError(
+                f"SDK source files under patched paths drifted from HEAD + tracked patches in {sdk_dir}:\n  {formatted}"
+            )
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def validate_preserved_sdk_patch(
+    sdk_dir: pathlib.Path,
+    spec: dict[str, Any],
+    *,
+    patch_dir: pathlib.Path,
+    require_pinned_checksums: bool,
+) -> tuple[dict[str, Any], pathlib.Path]:
+    patch_path = patch_dir / spec["path"]
+    if not patch_path.is_file():
+        raise HelperError(
+            f"Previously recorded SDK patch `{spec['path']}` is missing at {patch_path}; "
+            f"cannot verify preserved patch state."
+        )
+    actual_sha = sha256_file(patch_path)
+    pinned_sha = spec.get("sha256")
+    if pinned_sha is not None and actual_sha != pinned_sha:
+        raise HelperError(
+            f"Patch checksum mismatch for {patch_path}:\n"
+            f"  manifest: {pinned_sha}\n"
+            f"  on disk:  {actual_sha}"
+        )
+    if pinned_sha is None and require_pinned_checksums:
+        raise HelperError(
+            f"Patch {patch_path.name} does not have a pinned sha256 in {MANIFEST_PATH}.\n"
+            f"Run `python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py pin-checksums` after reviewing it."
+        )
+    verify_sdk_patch_applied(sdk_dir, spec["path"], patch_path, kind="Preserved SDK patch")
+    return (
+        {
+            "path": spec["path"],
+            "sha256": actual_sha,
+            "required": bool(spec.get("required")),
+            "touched_paths": sorted(parse_patch_touched_paths(patch_path)),
+        },
+        patch_path,
+    )
 
 
 def apply_sdk_patches(
@@ -487,19 +792,59 @@ def apply_sdk_patches(
     skip_integration_tests_patch: bool,
     require_pinned_checksums: bool,
 ) -> dict[str, Any]:
-    applied: dict[str, Any] = dict((existing_stamp or {}).get("sdk_patches", {}))
+    existing_patches = (existing_stamp or {}).get("sdk_patches", {})
+    if not isinstance(existing_patches, dict):
+        raise HelperError(f"Corrupted sdk_patches metadata in {sdk_dir / STAMP_FILENAME}")
+
+    manifest_specs = {spec["name"]: spec for spec in manifest.get("sdk_patches", [])}
+    unknown = sorted(name for name in existing_patches if name not in manifest_specs)
+    if unknown:
+        raise HelperError(
+            f"Existing stamp in {sdk_dir} records unrecognized SDK patch(es): {', '.join(unknown)}"
+        )
+
+    applied: dict[str, Any] = {}
+    verified_patches: list[tuple[dict[str, Any], pathlib.Path]] = []
+
     if only_ruma:
+        for spec in manifest.get("sdk_patches", []):
+            name = spec["name"]
+            if name in existing_patches:
+                record, patch_path = validate_preserved_sdk_patch(
+                    sdk_dir,
+                    spec,
+                    patch_dir=patch_dir,
+                    require_pinned_checksums=require_pinned_checksums,
+                )
+                applied[name] = record
+                verified_patches.append((spec, patch_path))
+        verify_exact_sdk_patch_files(sdk_dir, verified_patches)
         print("-- Skipping SDK patches (--only ruma-events)")
         return applied
 
     for spec in manifest.get("sdk_patches", []):
         name = spec["name"]
+        prev = existing_patches.get(name)
         if name == "sdk-integration-tests" and skip_integration_tests_patch:
+            if prev is not None:
+                record, patch_path = validate_preserved_sdk_patch(
+                    sdk_dir,
+                    spec,
+                    patch_dir=patch_dir,
+                    require_pinned_checksums=require_pinned_checksums,
+                )
+                applied[name] = record
+                verified_patches.append((spec, patch_path))
             print(f"-- Skipping optional patch {spec['path']} (--skip-integration-tests-patch)")
             continue
 
         patch_path = patch_dir / spec["path"]
         if not patch_path.is_file():
+            if prev is not None:
+                raise HelperError(
+                    f"Previously recorded SDK patch `{spec['path']}` is missing at {patch_path}; "
+                    f"cannot verify preserved patch state."
+                )
             if spec.get("required"):
                 if allow_missing_crypto_patch and name == "matrix-sdk-crypto":
                     print(
@@ -535,6 +880,7 @@ def apply_sdk_patches(
         reverse_check = run_cmd(
             ["git", "apply", "--reverse", "--check", str(patch_path)],
             cwd=sdk_dir,
+            env=git_apply_env(sdk_dir),
             capture=True,
             check=False,
         )
@@ -546,10 +892,10 @@ def apply_sdk_patches(
                 "required": bool(spec.get("required")),
                 "touched_paths": touched_paths,
             }
+            verified_patches.append((spec, patch_path))
             continue
 
-        prev = applied.get(name)
-        if prev and prev.get("sha256") != actual_sha:
+        if isinstance(prev, dict) and prev.get("sha256") != actual_sha:
             raise HelperError(
                 f"Updated patch {spec['path']} is not applied to {sdk_dir}.\n"
                 f"Refusing destructive reset; prepare a clean checkout or explicitly apply the reviewed changes."
@@ -558,6 +904,7 @@ def apply_sdk_patches(
         forward_check = run_cmd(
             ["git", "apply", "--check", str(patch_path)],
             cwd=sdk_dir,
+            env=git_apply_env(sdk_dir),
             capture=True,
             check=False,
         )
@@ -567,15 +914,34 @@ def apply_sdk_patches(
             )
 
         print(f"-- Applying SDK patch {spec['path']}")
-        run_cmd(["git", "apply", str(patch_path)], cwd=sdk_dir, capture=True)
+        run_cmd(["git", "apply", str(patch_path)], cwd=sdk_dir, env=git_apply_env(sdk_dir), capture=True)
         applied[name] = {
             "path": spec["path"],
             "sha256": actual_sha,
             "required": bool(spec.get("required")),
             "touched_paths": touched_paths,
         }
+        verified_patches.append((spec, patch_path))
 
+    verify_exact_sdk_patch_files(sdk_dir, verified_patches)
     return applied
+
+
+def verify_tracked_lockfile(patch_dir: pathlib.Path, manifest: dict[str, Any]) -> tuple[pathlib.Path, str]:
+    lock_spec = manifest.get("lockfile", {})
+    tracked_lock = patch_dir / lock_spec["path"]
+    if not tracked_lock.is_file():
+        raise HelperError(f"Tracked lockfile missing: {tracked_lock}")
+    tracked_sha = sha256_file(tracked_lock)
+    pinned_lock_sha = lock_spec.get("sha256")
+    if pinned_lock_sha and tracked_sha != pinned_lock_sha:
+        raise HelperError(
+            f"Tracked Cargo.lock checksum mismatch:\n"
+            f"  manifest: {pinned_lock_sha}\n"
+            f"  on disk:  {tracked_sha}\n"
+            f"Run `prepare_sdk.py pin-checksums` if you intentionally updated {tracked_lock.name}."
+        )
+    return tracked_lock, tracked_sha
 
 
 def sync_cargo_lock(
@@ -588,18 +954,7 @@ def sync_cargo_lock(
     verify_lock: bool,
     allow_lock_refresh: bool,
 ) -> dict[str, Any]:
-    tracked_lock = patch_dir / manifest["lockfile"]["path"]
-    if not tracked_lock.is_file():
-        raise HelperError(f"Tracked lockfile missing: {tracked_lock}")
-    tracked_sha = sha256_file(tracked_lock)
-    pinned_lock_sha = manifest["lockfile"].get("sha256")
-    if pinned_lock_sha and tracked_sha != pinned_lock_sha:
-        raise HelperError(
-            f"Tracked Cargo.lock checksum mismatch:\n"
-            f"  manifest: {pinned_lock_sha}\n"
-            f"  on disk:  {tracked_sha}\n"
-            f"Run `prepare_sdk.py pin-checksums` if you intentionally updated {tracked_lock.name}."
-        )
+    tracked_lock, tracked_sha = verify_tracked_lockfile(patch_dir, manifest)
 
     target_lock = sdk_dir / "Cargo.lock"
     current_sha = sha256_file(target_lock) if target_lock.is_file() else None
@@ -633,16 +988,16 @@ def sync_cargo_lock(
 
     locked_verified = False
     if verify_lock:
-        cmd = ["cargo", "metadata", "--manifest-path", str(sdk_dir / "Cargo.toml"), "--locked", "--format-version", "1"]
+        cmd = stable_cargo_cmd("metadata", "--manifest-path", str(sdk_dir / "Cargo.toml"), "--locked", "--format-version", "1")
         if offline:
             cmd.append("--offline")
         check = run_cmd(cmd, cwd=sdk_dir, capture=True, check=False)
         if check.returncode == 0:
             locked_verified = True
-            print("-- Verified Cargo.lock with `cargo metadata --locked`")
+            print(f"-- Verified Cargo.lock with `rustup run {RUST_TOOLCHAIN} cargo metadata --locked`")
         elif allow_lock_refresh:
             print("-- Refreshing Cargo.lock inside SDK checkout (--allow-lock-refresh)")
-            refresh_cmd = ["cargo", "metadata", "--manifest-path", str(sdk_dir / "Cargo.toml"), "--format-version", "1"]
+            refresh_cmd = stable_cargo_cmd("metadata", "--manifest-path", str(sdk_dir / "Cargo.toml"), "--format-version", "1")
             if offline:
                 refresh_cmd.append("--offline")
             run_cmd(refresh_cmd, cwd=sdk_dir, capture=True)
@@ -654,7 +1009,7 @@ def sync_cargo_lock(
             )
         else:
             raise HelperError(
-                f"Cargo.lock verification (`cargo metadata --locked`) failed in {sdk_dir}:\n"
+                f"Cargo.lock verification (`rustup run {RUST_TOOLCHAIN} cargo metadata --locked`) failed in {sdk_dir}:\n"
                 f"{check.stderr.strip()}\n\n"
                 f"If a newly added SDK patch (e.g. matrix-sdk-crypto.patch adding `ring`) updated dependencies,\n"
                 f"re-run with `--allow-lock-refresh`, then capture the final lock via `refresh-lock`."
@@ -668,7 +1023,7 @@ def sync_cargo_lock(
 
 
 def check_rust_toolchain(required_rust_version: str, targets: list[str]) -> None:
-    rustc_out = run_cmd(["rustup", "run", "stable", "rustc", "--version"], capture=True).stdout.strip()
+    rustc_out = run_cmd(["rustup", "run", RUST_TOOLCHAIN, "rustc", "--version"], capture=True).stdout.strip()
     actual_ver = parse_version_tuple(rustc_out)
     required_ver = parse_version_tuple(required_rust_version)
     if actual_ver and required_ver and actual_ver[:2] < required_ver[:2]:
@@ -676,13 +1031,16 @@ def check_rust_toolchain(required_rust_version: str, targets: list[str]) -> None
             f"Rust {required_rust_version}+ is required by matrix-rust-sdk, found `{rustc_out}`."
         )
 
-    installed_out = run_cmd(["rustup", "target", "list", "--toolchain", "stable", "--installed"], capture=True).stdout
+    installed_out = run_cmd(
+        ["rustup", "target", "list", "--toolchain", RUST_TOOLCHAIN, "--installed"],
+        capture=True,
+    ).stdout
     installed = {line.strip() for line in installed_out.splitlines() if line.strip()}
     missing = [target for target in targets if target not in installed]
     if missing:
         raise HelperError(
             "Rust stable toolchain is missing required target(s):\n"
-            f"  rustup target add {' '.join(missing)}"
+            f"  rustup target add --toolchain {RUST_TOOLCHAIN} {' '.join(missing)}"
         )
 
 
@@ -833,6 +1191,19 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         require_pinned_checksums=args.require_pinned_checksums,
     )
 
+    if existing_stamp is not None:
+        allowed_patch_paths = {
+            rel
+            for rec in sdk_patch_records.values()
+            for rel in rec.get("touched_paths", [])
+        }
+        verify_sdk_checkout_state(
+            sdk_dir,
+            manifest,
+            allow_updated_cargo_lock=args.allow_updated_cargo_lock,
+            allowed_sdk_patch_paths=allowed_patch_paths,
+        )
+
     lock_record = sync_cargo_lock(
         sdk_dir,
         manifest,
@@ -890,7 +1261,7 @@ def build_artifacts_fingerprint(sdk_dir: pathlib.Path) -> str:
 
 def verify_built_inputs(sdk_dir: pathlib.Path, manifest: dict[str, Any], stamp: dict[str, Any]) -> None:
     built = stamp.get("last_build", {})
-    if not built.get("inputs_sha256") or not built.get("artifacts_sha256"):
+    if not isinstance(built, dict) or not built.get("inputs_sha256") or not built.get("artifacts_sha256"):
         raise HelperError("The SDK patches are prepared but a verified build is missing. Rebuild the patched SDK.")
     if built["inputs_sha256"] != build_inputs_fingerprint(sdk_dir, manifest):
         raise HelperError("The SDK sources or patch inputs changed after the last build. Rebuild the patched SDK.")
@@ -898,9 +1269,284 @@ def verify_built_inputs(sdk_dir: pathlib.Path, manifest: dict[str, Any], stamp: 
         raise HelperError("The SDK build artifacts changed after the last build. Rebuild the patched SDK.")
 
 
+def verify_sdk_preparation(
+    sdk_dir: pathlib.Path,
+    manifest: dict[str, Any],
+    *,
+    patch_dir: pathlib.Path,
+    allow_missing_crypto_patch: bool = False,
+    require_release_lock: bool = True,
+    require_git_repo: bool = False,
+    explicit_archive: pathlib.Path | None = None,
+    cache_dir: pathlib.Path | None = None,
+) -> dict[str, Any]:
+    """Verify stamp, git state, vendored crate trees, applied SDK patches, and pinned Cargo.lock."""
+    if not sdk_dir.is_dir():
+        raise HelperError(f"SDK directory does not exist: {sdk_dir}")
+    if require_git_repo and not is_git_repo(sdk_dir):
+        raise HelperError(f"Target SDK directory is not a git repository: {sdk_dir}")
+
+    stamp = read_stamp(sdk_dir)
+    if stamp is None:
+        raise HelperError(
+            f"SDK checkout at {sdk_dir} is missing {STAMP_FILENAME}.\n"
+            f"Refusing unpatched or externally modified SDK checkout; prepare via prepare_sdk.py."
+        )
+
+    expected_commit = manifest["sdk"]["commit"]
+    if stamp.get("sdk_commit") != expected_commit:
+        raise HelperError(
+            f"SDK stamp commit mismatch: expected {expected_commit}, got {stamp.get('sdk_commit')}"
+        )
+    if is_git_repo(sdk_dir):
+        actual_head = run_cmd(["git", "rev-parse", "HEAD"], cwd=sdk_dir, capture=True).stdout.strip()
+        if actual_head != expected_commit:
+            raise HelperError(
+                f"SDK git HEAD mismatch: expected {expected_commit}, got {actual_head}"
+            )
+
+    verify_cargo_toml_patches(sdk_dir, manifest)
+
+    # Verify vendored patched crates.
+    vendored_crates = stamp.get("vendored_crates")
+    if not isinstance(vendored_crates, dict):
+        raise HelperError(f"SDK stamp at {sdk_dir} is missing vendored_crates metadata; re-prepare the SDK.")
+    effective_cache_dir = cache_dir if cache_dir is not None else DEFAULT_CRATE_CACHE_DIR
+    for crate_spec in manifest["vendored_crates"]:
+        name = crate_spec["name"]
+        patch_path = patch_dir / crate_spec["patch"]
+        if not patch_path.is_file():
+            raise HelperError(f"Missing tracked crate patch: {patch_path}")
+        on_disk_sha = sha256_file(patch_path)
+        if crate_spec.get("patch_sha256") and on_disk_sha != crate_spec["patch_sha256"]:
+            raise HelperError(f"Manifest checksum mismatch for {patch_path.name}")
+
+        rec = vendored_crates.get(name)
+        if not isinstance(rec, dict):
+            raise HelperError(f"SDK stamp does not record patched crate `{name}`.")
+        if (
+            rec.get("version") != crate_spec["version"]
+            or rec.get("crate_sha256") != crate_spec["crate_sha256"]
+            or rec.get("vendor_relpath") != crate_spec["vendor_relpath"]
+            or rec.get("patch") != crate_spec["patch"]
+        ):
+            raise HelperError(f"SDK vendored crate `{name}` version/checksum metadata mismatch.")
+        if rec.get("patch_sha256") != on_disk_sha:
+            raise HelperError(
+                f"SDK is stale: `{crate_spec['patch']}` changed since SDK was prepared.\n"
+                f"Rebuild with `python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py build --simulator`."
+            )
+
+        vendor_dest = sdk_dir / crate_spec["vendor_relpath"]
+        if vendor_dest.is_symlink() or not (vendor_dest / "Cargo.toml").is_file():
+            raise HelperError(f"Missing vendored crate directory: {vendor_dest}")
+
+        recorded_tree_sha = rec.get("tree_sha256")
+        if not isinstance(recorded_tree_sha, str) or not SHA256_RE.fullmatch(recorded_tree_sha):
+            raise HelperError(
+                f"SDK stamp for vendored crate `{name}` is missing a verified `tree_sha256`.\n"
+                f"Run `python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py prepare --sdk-dir {sdk_dir} --offline` "
+                f"to validate the vendored tree against the checksum-verified archive and migrate the stamp without rebuilding."
+            )
+
+        actual_tree_sha = directory_tree_sha256(vendor_dest)
+        if actual_tree_sha != recorded_tree_sha:
+            raise HelperError(
+                f"Vendored crate `{name}` at {vendor_dest} drifted from verified tree_sha256.\n"
+                f"  expected: {recorded_tree_sha}\n"
+                f"  actual:   {actual_tree_sha}"
+            )
+
+        verify_sdk_patch_applied(vendor_dest, crate_spec["patch"], patch_path, kind="Vendored crate patch")
+
+        archive_path = find_local_verified_crate_archive(
+            crate_spec,
+            explicit_archive=explicit_archive,
+            cache_dir=effective_cache_dir,
+        )
+        if archive_path is not None:
+            expected_tree_sha = compute_expected_vendored_tree_sha256(crate_spec, archive_path, patch_path)
+            if actual_tree_sha != expected_tree_sha or recorded_tree_sha != expected_tree_sha:
+                raise HelperError(
+                    f"Vendored crate `{name}` at {vendor_dest} does not match verified "
+                    f"{archive_path.name} + {patch_path.name}.\n"
+                    f"  expected: {expected_tree_sha}\n"
+                    f"  actual:   {actual_tree_sha}\n"
+                    f"  stamped:  {recorded_tree_sha}"
+                )
+
+    # Verify required & recorded SDK patches.
+    recorded_patches = stamp.get("sdk_patches")
+    if not isinstance(recorded_patches, dict):
+        raise HelperError(f"SDK stamp at {sdk_dir} is missing sdk_patches metadata; re-prepare the SDK.")
+    manifest_patch_names = {spec["name"] for spec in manifest.get("sdk_patches", [])}
+    unknown_patches = sorted(name for name in recorded_patches if name not in manifest_patch_names)
+    if unknown_patches:
+        raise HelperError(
+            f"SDK stamp at {sdk_dir} records unrecognized SDK patch(es): {', '.join(unknown_patches)}"
+        )
+
+    verified_patches: list[tuple[dict[str, Any], pathlib.Path]] = []
+    allowed_sdk_patch_paths: set[str] = set()
+    for spec in manifest.get("sdk_patches", []):
+        name = spec["name"]
+        patch_path = patch_dir / spec["path"]
+        rec = recorded_patches.get(name)
+        is_required = bool(spec.get("required"))
+        if rec is not None and not isinstance(rec, dict):
+            raise HelperError(f"Corrupted stamp record for SDK patch `{name}` in {sdk_dir / STAMP_FILENAME}")
+        if not is_required and rec is None:
+            continue
+
+        if not patch_path.is_file():
+            if is_required and allow_missing_crypto_patch and name == "matrix-sdk-crypto" and rec is None:
+                continue
+            if is_required and rec is None:
+                raise HelperError(
+                    f"Missing required SDK patch `{spec['path']}` in {patch_dir}.\n"
+                    f"Full Beeper FLOE support requires both ruma-events.patch and matrix-sdk-crypto.patch."
+                )
+            raise HelperError(
+                f"Recorded SDK patch `{spec['path']}` is missing at {patch_path}; cannot verify SDK state."
+            )
+
+        on_disk_sha = sha256_file(patch_path)
+        if spec.get("sha256") and on_disk_sha != spec["sha256"]:
+            raise HelperError(f"Manifest checksum mismatch for {spec['path']}")
+        if rec is None:
+            if allow_missing_crypto_patch and name == "matrix-sdk-crypto":
+                continue
+            raise HelperError(
+                f"SDK at {sdk_dir} does not have required patch `{spec['path']}` applied.\n"
+                f"Re-prepare and rebuild the SDK."
+            )
+        if rec.get("sha256") != on_disk_sha:
+            raise HelperError(
+                f"SDK is stale: `{spec['path']}` changed since SDK was prepared; re-prepare and rebuild the SDK."
+            )
+        expected_touched = sorted(parse_patch_touched_paths(patch_path))
+        if rec.get("path") != spec["path"] or rec.get("touched_paths") != expected_touched:
+            raise HelperError(
+                f"SDK stamp metadata for `{spec['path']}` does not match tracked patch; re-prepare the SDK."
+            )
+        verify_sdk_patch_applied(
+            sdk_dir,
+            spec["path"],
+            patch_path,
+            kind="Required SDK patch" if is_required else "Recorded SDK patch",
+        )
+        verified_patches.append((spec, patch_path))
+        allowed_sdk_patch_paths.update(expected_touched)
+
+    verify_exact_sdk_patch_files(sdk_dir, verified_patches)
+
+    if is_git_repo(sdk_dir):
+        verify_sdk_checkout_state(
+            sdk_dir,
+            manifest,
+            allow_updated_cargo_lock=not require_release_lock,
+            allowed_sdk_patch_paths=allowed_sdk_patch_paths,
+        )
+
+    # Verify tracked and applied Cargo.lock against manifest checksum and locked_verified.
+    _, tracked_lock_sha = verify_tracked_lockfile(patch_dir, manifest)
+    manifest_lock_sha = manifest.get("lockfile", {}).get("sha256")
+    if not manifest_lock_sha:
+        raise HelperError(
+            f"Manifest lockfile sha256 is not pinned in {MANIFEST_PATH}; run `prepare_sdk.py pin-checksums`."
+        )
+    if tracked_lock_sha != manifest_lock_sha:
+        raise HelperError(
+            f"Tracked Cargo.lock checksum mismatch: manifest {manifest_lock_sha}, on disk {tracked_lock_sha}"
+        )
+
+    sdk_lock = sdk_dir / "Cargo.lock"
+    if not sdk_lock.is_file():
+        raise HelperError(f"Missing Cargo.lock in SDK checkout: {sdk_lock}")
+    applied_lock_sha = sha256_file(sdk_lock)
+
+    lock_rec = stamp.get("lockfile")
+    if not isinstance(lock_rec, dict):
+        raise HelperError(f"SDK stamp at {sdk_dir} is missing lockfile verification metadata; re-prepare the SDK.")
+    if require_release_lock:
+        if lock_rec.get("tracked_sha256") != manifest_lock_sha:
+            raise HelperError(
+                f"SDK stamp tracked Cargo.lock checksum mismatch: "
+                f"expected {manifest_lock_sha}, got {lock_rec.get('tracked_sha256')}. Re-prepare the SDK."
+            )
+        if lock_rec.get("applied_sha256") != manifest_lock_sha or applied_lock_sha != manifest_lock_sha:
+            raise HelperError(
+                f"SDK Cargo.lock does not match pinned manifest lockfile ({manifest_lock_sha}).\n"
+                f"Refusing uncaptured `--allow-lock-refresh` or `--lock-mode preserve` state as release-ready; "
+                f"capture via `refresh-lock` and re-prepare, or re-prepare with `--lock-mode apply`."
+            )
+        if lock_rec.get("locked_verified") is not True:
+            raise HelperError(
+                f"SDK Cargo.lock was not verified with `--locked` (locked_verified={lock_rec.get('locked_verified')!r}).\n"
+                f"Refusing `--no-verify-lock` or uncaptured `--allow-lock-refresh` state as release-ready; "
+                f"re-prepare without `--no-verify-lock`."
+            )
+
+    return stamp
+
+
+def verify_sdk_build(
+    sdk_dir: pathlib.Path,
+    manifest: dict[str, Any],
+    *,
+    patch_dir: pathlib.Path,
+    require_slices: list[str] | None = None,
+    allow_missing_crypto_patch: bool = False,
+    explicit_archive: pathlib.Path | None = None,
+    cache_dir: pathlib.Path | None = None,
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Verify an SDK checkout and its built artifacts without requiring it to be linked first."""
+    package_swift = sdk_dir / "Package.swift"
+    xcframework = sdk_dir / "bindings/apple/generated/MatrixSDKFFI.xcframework"
+    swift_dir = sdk_dir / "bindings/apple/generated/swift"
+
+    if not package_swift.is_file():
+        raise HelperError(f"Missing Package.swift in SDK: {package_swift}")
+    slices = inspect_xcframework_slices(xcframework)
+    if not slices:
+        raise HelperError(f"MatrixSDKFFI.xcframework contains no library slices: {xcframework}")
+    swift_files = list(swift_dir.glob("*.swift")) if swift_dir.is_dir() else []
+    if not swift_files:
+        raise HelperError(f"Missing generated UniFFI Swift bindings in {swift_dir}")
+
+    for required_slice in require_slices or []:
+        if required_slice == "simulator":
+            ok = any(s["platform"] == "ios" and s["variant"] == "simulator" for s in slices)
+        elif required_slice == "device":
+            ok = any(s["platform"] == "ios" and s["variant"] == "" for s in slices)
+        else:
+            ok = any(s["identifier"] == required_slice for s in slices)
+        if not ok:
+            found = ", ".join(s["identifier"] for s in slices)
+            raise HelperError(
+                f"MatrixSDKFFI.xcframework is missing required slice `{required_slice}` (found: {found})."
+            )
+
+    stamp = verify_sdk_preparation(
+        sdk_dir,
+        manifest,
+        patch_dir=patch_dir,
+        allow_missing_crypto_patch=allow_missing_crypto_patch,
+        require_release_lock=True,
+        require_git_repo=False,
+        explicit_archive=explicit_archive,
+        cache_dir=cache_dir,
+    )
+    verify_built_inputs(sdk_dir, manifest, stamp)
+    return stamp, slices
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.manifest)
     sdk_dir = pathlib.Path(args.sdk_dir).expanduser().resolve()
+    patch_dir = args.manifest.resolve().parent
+    cache_dir = pathlib.Path(args.cache_dir).expanduser().resolve()
+    explicit_archive = pathlib.Path(args.crate_archive).expanduser().resolve() if args.crate_archive else None
     targets = resolve_targets(args)
 
     if args.prebuilt:
@@ -913,16 +1559,25 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     if not args.skip_prepare:
         cmd_prepare(args)
-    else:
-        verify_sdk_checkout_state(sdk_dir, manifest, allow_updated_cargo_lock=True)
 
-    cmd = ["rustup", "run", "stable", "cargo", "xtask", "swift", "build-framework", "--profile", args.profile]
+    # Require valid preparation state and actual patch/source verification before every build,
+    # including --skip-prepare.
+    stamp = verify_sdk_preparation(
+        sdk_dir,
+        manifest,
+        patch_dir=patch_dir,
+        allow_missing_crypto_patch=args.allow_missing_crypto_patch,
+        require_release_lock=True,
+        require_git_repo=True,
+        explicit_archive=explicit_archive,
+        cache_dir=cache_dir,
+    )
+
+    cmd = stable_cargo_cmd("xtask", "swift", "build-framework", "--profile", args.profile)
     for triple in targets:
         cmd.extend(["--target", triple])
     if args.ios_deployment_target:
         cmd.extend(["--ios-deployment-target", args.ios_deployment_target])
-    if args.prebuilt:
-        cmd.append("--prebuilt")
 
     env = dict(os.environ)
     # Match Tools/Sources/Commands/BuildSDK.swift: unset SDKROOT so cross-target Swift/Rust builds succeed.
@@ -940,7 +1595,6 @@ def cmd_build(args: argparse.Namespace) -> int:
     xcframework = sdk_dir / "bindings/apple/generated/MatrixSDKFFI.xcframework"
     slices = inspect_xcframework_slices(xcframework)
 
-    stamp = read_stamp(sdk_dir) or {}
     stamp["last_build"] = {
         "profile": args.profile,
         "targets": targets,
@@ -950,6 +1604,15 @@ def cmd_build(args: argparse.Namespace) -> int:
     }
     write_stamp(sdk_dir, stamp)
 
+    verify_sdk_build(
+        sdk_dir,
+        manifest,
+        patch_dir=patch_dir,
+        allow_missing_crypto_patch=args.allow_missing_crypto_patch,
+        explicit_archive=explicit_archive,
+        cache_dir=cache_dir,
+    )
+
     if not args.no_link:
         link_sdk_package(args.repo_root.resolve(), sdk_dir)
 
@@ -958,7 +1621,21 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 
 def cmd_link(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    patch_dir = args.manifest.resolve().parent
     sdk_dir = pathlib.Path(args.sdk_dir).expanduser().resolve()
+    cache_dir = pathlib.Path(args.cache_dir).expanduser().resolve()
+    explicit_archive = pathlib.Path(args.crate_archive).expanduser().resolve() if args.crate_archive else None
+
+    verify_sdk_build(
+        sdk_dir,
+        manifest,
+        patch_dir=patch_dir,
+        require_slices=args.require_slice,
+        allow_missing_crypto_patch=args.allow_missing_crypto_patch,
+        explicit_archive=explicit_archive,
+        cache_dir=cache_dir,
+    )
     link_sdk_package(args.repo_root.resolve(), sdk_dir)
     return 0
 
@@ -967,6 +1644,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.manifest)
     repo_root = args.repo_root.resolve()
     patch_dir = args.manifest.resolve().parent
+    cache_dir = pathlib.Path(args.cache_dir).expanduser().resolve()
+    explicit_archive = pathlib.Path(args.crate_archive).expanduser().resolve() if args.crate_archive else None
 
     verify_project_yml_local_package(repo_root)
 
@@ -980,115 +1659,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
         )
 
     sdk_dir = symlink_path.resolve()
-    package_swift = sdk_dir / "Package.swift"
-    xcframework = sdk_dir / "bindings/apple/generated/MatrixSDKFFI.xcframework"
-    swift_dir = sdk_dir / "bindings/apple/generated/swift"
-
-    if not package_swift.is_file():
-        raise HelperError(f"Missing Package.swift in linked SDK: {package_swift}")
-    slices = inspect_xcframework_slices(xcframework)
-    if not slices:
-        raise HelperError(f"MatrixSDKFFI.xcframework contains no library slices: {xcframework}")
-    swift_files = list(swift_dir.glob("*.swift")) if swift_dir.is_dir() else []
-    if not swift_files:
-        raise HelperError(f"Missing generated UniFFI Swift bindings in {swift_dir}")
-
-    for required_slice in args.require_slice or []:
-        if required_slice == "simulator":
-            ok = any(s["platform"] == "ios" and s["variant"] == "simulator" for s in slices)
-        elif required_slice == "device":
-            ok = any(s["platform"] == "ios" and s["variant"] == "" for s in slices)
-        else:
-            ok = any(s["identifier"] == required_slice for s in slices)
-        if not ok:
-            found = ", ".join(s["identifier"] for s in slices)
-            raise HelperError(
-                f"MatrixSDKFFI.xcframework is missing required slice `{required_slice}` (found: {found})."
-            )
-
-    stamp = read_stamp(sdk_dir)
-    if stamp is None:
-        raise HelperError(
-            f"Linked SDK at {sdk_dir} is missing {STAMP_FILENAME}.\n"
-            f"Refusing unpatched or externally modified SDK checkout; prepare via prepare_sdk.py."
-        )
-
-    expected_commit = manifest["sdk"]["commit"]
-    if stamp.get("sdk_commit") != expected_commit:
-        raise HelperError(
-            f"Linked SDK stamp commit mismatch: expected {expected_commit}, got {stamp.get('sdk_commit')}"
-        )
-    if (sdk_dir / ".git").exists():
-        actual_head = run_cmd(["git", "rev-parse", "HEAD"], cwd=sdk_dir, capture=True).stdout.strip()
-        if actual_head != expected_commit:
-            raise HelperError(
-                f"Linked SDK git HEAD mismatch: expected {expected_commit}, got {actual_head}"
-            )
-
-    # Verify vendored patched crates.
-    cargo_toml = (sdk_dir / "Cargo.toml").read_text(encoding="utf-8")
-    for crate_spec in manifest["vendored_crates"]:
-        name = crate_spec["name"]
-        patch_path = patch_dir / crate_spec["patch"]
-        if not patch_path.is_file():
-            raise HelperError(f"Missing tracked crate patch: {patch_path}")
-        on_disk_sha = sha256_file(patch_path)
-        if crate_spec.get("patch_sha256") and on_disk_sha != crate_spec["patch_sha256"]:
-            raise HelperError(f"Manifest checksum mismatch for {patch_path.name}")
-
-        rec = stamp.get("vendored_crates", {}).get(name)
-        if not rec:
-            raise HelperError(f"Linked SDK stamp does not record patched crate `{name}`.")
-        if rec.get("version") != crate_spec["version"] or rec.get("crate_sha256") != crate_spec["crate_sha256"]:
-            raise HelperError(f"Linked SDK vendored crate `{name}` version/checksum mismatch.")
-        if rec.get("patch_sha256") != on_disk_sha:
-            raise HelperError(
-                f"Linked SDK is stale: `{crate_spec['patch']}` changed since SDK was built.\n"
-                f"Rebuild with `python3 Tools/SDKPatches/BeeperFLOE/prepare_sdk.py build --simulator`."
-            )
-        if not (sdk_dir / crate_spec["vendor_relpath"] / "Cargo.toml").is_file():
-            raise HelperError(f"Missing vendored crate directory: {sdk_dir / crate_spec['vendor_relpath']}")
-        expected_entry = f'{name} = {{ path = "{crate_spec["vendor_relpath"]}" }}'
-        if expected_entry not in cargo_toml:
-            raise HelperError(f"SDK Cargo.toml is missing `[patch.crates-io]` entry: {expected_entry}")
-
-    # Verify required & applied SDK patches.
-    recorded_patches = stamp.get("sdk_patches", {})
-    for spec in manifest.get("sdk_patches", []):
-        name = spec["name"]
-        patch_path = patch_dir / spec["path"]
-        if spec.get("required"):
-            if not patch_path.is_file():
-                if args.allow_missing_crypto_patch and name == "matrix-sdk-crypto":
-                    continue
-                raise HelperError(
-                    f"Missing required SDK patch `{spec['path']}` in {patch_dir}.\n"
-                    f"Full Beeper FLOE support requires both ruma-events.patch and matrix-sdk-crypto.patch."
-                )
-            on_disk_sha = sha256_file(patch_path)
-            if spec.get("sha256") and on_disk_sha != spec["sha256"]:
-                raise HelperError(f"Manifest checksum mismatch for {spec['path']}")
-            rec = recorded_patches.get(name)
-            if not rec:
-                if args.allow_missing_crypto_patch and name == "matrix-sdk-crypto":
-                    continue
-                raise HelperError(
-                    f"Linked SDK at {sdk_dir} does not have required patch `{spec['path']}` applied.\n"
-                    f"Re-prepare and rebuild the SDK."
-                )
-            if rec.get("sha256") != on_disk_sha:
-                raise HelperError(
-                    f"Linked SDK is stale: `{spec['path']}` changed since SDK was built.\n"
-                    f"Re-prepare and rebuild the SDK."
-                )
-        elif name in recorded_patches and patch_path.is_file():
-            on_disk_sha = sha256_file(patch_path)
-            if recorded_patches[name].get("sha256") != on_disk_sha:
-                raise HelperError(
-                    f"Optional patch `{spec['path']}` changed since SDK was prepared; re-prepare the SDK."
-                )
-
-    verify_built_inputs(sdk_dir, manifest, stamp)
+    _, slices = verify_sdk_build(
+        sdk_dir,
+        manifest,
+        patch_dir=patch_dir,
+        require_slices=args.require_slice,
+        allow_missing_crypto_patch=args.allow_missing_crypto_patch,
+        explicit_archive=explicit_archive,
+        cache_dir=cache_dir,
+    )
 
     slice_names = ", ".join(s["identifier"] for s in slices)
     print(f"-- Verified Beeper FLOE MatrixRustSDK at {sdk_dir} (slices: {slice_names})")
@@ -1118,24 +1697,20 @@ def cmd_test_ruma(args: argparse.Namespace) -> int:
         raise HelperError(f"Checksum mismatch for {patch_path.name}")
 
     # Create ephemeral dir under .sdk-build/ so it works cleanly inside workspace-scoped sandboxes.
-    DEFAULT_BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="ruma-test-", dir=DEFAULT_BUILD_DIR))
+    tmp_root = make_temp_dir("ruma-test-")
     try:
         crate_dir = safe_extract_crate(archive_path, f"ruma-events-{crate_spec['version']}", tmp_root)
-        run_cmd(
-            ["patch", "--batch", "--forward", "-p1", "-d", str(crate_dir)],
-            input_bytes=patch_path.read_bytes(),
-            capture=True,
-        )
+        apply_crate_patch(crate_dir, patch_path)
 
-        # In offline mode without trybuild/criterion cached, strip only those unused bench/ui-test deps
-        # in the ephemeral copy and seed Cargo.lock from our tracked lockfile so all FLOE + existing tests run.
+        # In offline mode, always seed Cargo.lock from the pinned tracked lockfile.
+        # If trybuild/criterion are not cached, strip only those unused bench/ui-test deps
+        # in the ephemeral copy so all FLOE + existing tests run offline.
         if args.offline:
+            tracked_lock, _ = verify_tracked_lockfile(patch_dir, manifest)
+            shutil.copy2(tracked_lock, crate_dir / "Cargo.lock")
             has_trybuild = any((cargo_home() / "registry" / "cache").glob("*/trybuild-*.crate"))
             has_criterion = any((cargo_home() / "registry" / "cache").glob("*/criterion-0.8.*.crate"))
             if not (has_trybuild and has_criterion):
-                tracked_lock = patch_dir / manifest["lockfile"]["path"]
-                shutil.copy2(tracked_lock, crate_dir / "Cargo.lock")
                 cargo_toml = (crate_dir / "Cargo.toml").read_text(encoding="utf-8")
                 cargo_toml = re.sub(r'(?m)^__criterion = .*\n', "", cargo_toml)
                 cargo_toml = re.sub(r'(?ms)\[\[bench\]\]\nname = "event_deserialize".*?(?=\n\[|\Z)', "", cargo_toml)
@@ -1147,7 +1722,7 @@ def cmd_test_ruma(args: argparse.Namespace) -> int:
                     main_rs = re.sub(rf"(?m)^mod {mod_name};\n", "", main_rs)
                 (crate_dir / "tests/it/main.rs").write_text(main_rs, encoding="utf-8")
 
-        base_cmd = ["cargo", "test", "--manifest-path", str(crate_dir / "Cargo.toml")]
+        base_cmd = stable_cargo_cmd("test", "--manifest-path", str(crate_dir / "Cargo.toml"))
         if args.offline:
             base_cmd.append("--offline")
 
@@ -1173,7 +1748,7 @@ def cmd_refresh_lock(args: argparse.Namespace) -> int:
 
     verify_sdk_checkout_state(sdk_dir, manifest, allow_updated_cargo_lock=True)
 
-    cmd = ["cargo", "metadata", "--manifest-path", str(sdk_dir / "Cargo.toml"), "--format-version", "1"]
+    cmd = stable_cargo_cmd("metadata", "--manifest-path", str(sdk_dir / "Cargo.toml"), "--format-version", "1")
     if args.offline:
         cmd.append("--offline")
     print(f"-- Resolving Cargo.lock inside {sdk_dir}")
@@ -1262,7 +1837,7 @@ def add_common_prepare_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--no-verify-lock",
         action="store_true",
-        help="Skip running `cargo metadata --locked` at the end of prepare.",
+        help="Skip running `rustup run stable cargo metadata --locked` at the end of prepare.",
     )
 
 
@@ -1281,7 +1856,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_build = sub.add_parser("build", help="Prepare SDK, build MatrixSDKFFI.xcframework, and link local SwiftPM package.")
     add_common_prepare_args(p_build)
-    p_build.add_argument("--skip-prepare", action="store_true", help="Skip prepare step and build existing checkout directly.")
+    p_build.add_argument(
+        "--skip-prepare",
+        action="store_true",
+        help="Skip prepare step and build an already-prepared checkout after verifying its patches, vendored crates, and lockfile.",
+    )
     p_build.add_argument("--simulator", action="store_true", help="Build for iOS Simulator (aarch64-apple-ios-sim).")
     p_build.add_argument("--device", action="store_true", help="Build for iOS Device (aarch64-apple-ios).")
     p_build.add_argument("--all-ios", action="store_true", help="Build both iOS Simulator and iOS Device slices.")
@@ -1291,18 +1870,34 @@ def build_parser() -> argparse.ArgumentParser:
         "--profile",
         default="reldbg",
         choices=sorted(VALID_PROFILES),
-        help="Cargo build profile passed to `cargo xtask swift build-framework` (default: reldbg).",
+        help="Cargo build profile passed to `rustup run stable cargo xtask swift build-framework` (default: reldbg).",
     )
     p_build.add_argument("--ios-deployment-target", default=None, help="Optional IPHONEOS_DEPLOYMENT_TARGET override.")
-    p_build.add_argument("--prebuilt", action="store_true", help="Pass --prebuilt to xtask to package existing staticlibs.")
+    # Retained only to emit an explicit rejection error instead of packaging stale prebuilt staticlibs.
+    p_build.add_argument("--prebuilt", action="store_true", help=argparse.SUPPRESS)
     p_build.add_argument("--no-link", action="store_true", help="Do not update the repo-root matrix-rust-components-swift symlink.")
     p_build.set_defaults(func=cmd_build)
 
-    p_link = sub.add_parser("link", help="Link matrix-rust-components-swift symlink to an already-built SDK checkout.")
+    p_link = sub.add_parser("link", help="Verify an already-built SDK checkout and link matrix-rust-components-swift.")
     p_link.add_argument("--sdk-dir", default=str(DEFAULT_SDK_DIR), help="Path to built matrix-rust-sdk checkout.")
+    p_link.add_argument("--cache-dir", default=str(DEFAULT_CRATE_CACHE_DIR), help="Local crate archive cache path.")
+    p_link.add_argument("--crate-archive", default=None, help="Explicit path to ruma-events-0.36.0.crate.")
+    p_link.add_argument(
+        "--require-slice",
+        action="append",
+        default=[],
+        help="Require XCFramework slice (`simulator`, `device`, or exact LibraryIdentifier).",
+    )
+    p_link.add_argument(
+        "--allow-missing-crypto-patch",
+        action="store_true",
+        help="Allow linking staged Ruma-only builds before matrix-sdk-crypto.patch is integrated.",
+    )
     p_link.set_defaults(func=cmd_link)
 
     p_verify = sub.add_parser("verify", help="Verify local patched MatrixRustSDK artifacts and patch stamps.")
+    p_verify.add_argument("--cache-dir", default=str(DEFAULT_CRATE_CACHE_DIR), help="Local crate archive cache path.")
+    p_verify.add_argument("--crate-archive", default=None, help="Explicit path to ruma-events-0.36.0.crate.")
     p_verify.add_argument(
         "--require-slice",
         action="append",
