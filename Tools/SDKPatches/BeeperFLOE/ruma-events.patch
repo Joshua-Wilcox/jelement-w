@@ -1,0 +1,799 @@
+diff --git a/src/room/encrypted_file_serde.rs b/src/room/encrypted_file_serde.rs
+index e8018829a..ac15be89d 100644
+--- a/src/room/encrypted_file_serde.rs
++++ b/src/room/encrypted_file_serde.rs
+@@ -1,15 +1,77 @@
+ use std::{borrow::Cow, collections::BTreeMap};
+ 
+ use as_variant::as_variant;
+-use ruma_common::serde::{Base64, JsonObject};
++use ruma_common::{
++    OwnedMxcUri,
++    serde::{Base64, JsonObject},
++};
+ use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser::SerializeMap};
+ use serde_json::{Value as JsonValue, from_value as from_json_value};
+ 
+ use super::{
+-    CustomEncryptedFileHash, CustomEncryptedFileInfo, EncryptedFileHash,
++    CustomEncryptedFileHash, CustomEncryptedFileInfo, EncryptedFile, EncryptedFileHash,
+     EncryptedFileHashAlgorithm, EncryptedFileHashes, EncryptedFileInfo, V2EncryptedFileInfo,
+ };
+ 
++const BEEPER_FLOE_V1_VERSION: &str = "com.beeper.floe.v1";
++
++fn deserialize_present_hashes<'de, D>(
++    deserializer: D,
++) -> Result<Option<EncryptedFileHashes>, D::Error>
++where
++    D: Deserializer<'de>,
++{
++    EncryptedFileHashes::deserialize(deserializer).map(Some)
++}
++
++impl<'de> Deserialize<'de> for EncryptedFile {
++    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++    where
++        D: Deserializer<'de>,
++    {
++        #[derive(Deserialize)]
++        struct EncryptedFileDeHelper {
++            url: OwnedMxcUri,
++            #[serde(flatten)]
++            info: EncryptedFileInfo,
++            #[serde(default, deserialize_with = "deserialize_present_hashes")]
++            hashes: Option<EncryptedFileHashes>,
++        }
++
++        let EncryptedFileDeHelper { url, info, hashes } =
++            EncryptedFileDeHelper::deserialize(deserializer)?;
++
++        let hashes = match hashes {
++            Some(hashes) => hashes,
++            None if info.version() == BEEPER_FLOE_V1_VERSION => EncryptedFileHashes::new(),
++            None => return Err(de::Error::missing_field("hashes")),
++        };
++
++        Ok(Self { url, info, hashes })
++    }
++}
++
++impl Serialize for EncryptedFile {
++    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++    where
++        S: Serializer,
++    {
++        #[derive(Serialize)]
++        struct EncryptedFileSerHelper<'a> {
++            url: &'a OwnedMxcUri,
++            #[serde(flatten)]
++            info: &'a EncryptedFileInfo,
++            #[serde(skip_serializing_if = "Option::is_none")]
++            hashes: Option<&'a EncryptedFileHashes>,
++        }
++
++        let hashes = (!(self.info.version() == BEEPER_FLOE_V1_VERSION && self.hashes.is_empty()))
++            .then_some(&self.hashes);
++
++        EncryptedFileSerHelper { url: &self.url, info: &self.info, hashes }.serialize(serializer)
++    }
++}
++
+ impl<'de> Deserialize<'de> for EncryptedFileInfo {
+     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+     where
+diff --git a/src/room.rs b/src/room.rs
+index 94c8c66a8..bad6635a4 100644
+--- a/src/room.rs
++++ b/src/room.rs
+@@ -182,14 +182,13 @@ impl ThumbnailInfo {
+ }
+ 
+ /// A file sent to a room with end-to-end encryption enabled.
+-#[derive(Clone, Debug, Deserialize, Serialize)]
++#[derive(Clone, Debug)]
+ #[cfg_attr(not(ruma_unstable_exhaustive_types), non_exhaustive)]
+ pub struct EncryptedFile {
+     /// The URL to the file.
+     pub url: OwnedMxcUri,
+ 
+     /// Information about the encryption of the file.
+-    #[serde(flatten)]
+     pub info: EncryptedFileInfo,
+ 
+     /// A map from an algorithm name to a hash of the ciphertext.
+@@ -298,7 +297,7 @@ impl Drop for V2EncryptedFileInfo {
+ 
+ /// Information about a file encrypted using a custom version of the attachment encryption protocol.
+ #[doc(hidden)]
+-#[derive(Debug, Clone, Serialize)]
++#[derive(Clone, Serialize)]
+ pub struct CustomEncryptedFileInfo {
+     /// The version of the protocol.
+     v: String,
+@@ -308,6 +307,12 @@ pub struct CustomEncryptedFileInfo {
+     data: JsonObject,
+ }
+ 
++impl fmt::Debug for CustomEncryptedFileInfo {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("CustomEncryptedFileInfo").field("v", &self.v).finish_non_exhaustive()
++    }
++}
++
+ /// A map of [`EncryptedFileHashAlgorithm`] to the associated [`EncryptedFileHash`].
+ ///
+ /// This type is used to ensure that a supported [`EncryptedFileHash`] always matches the
+@@ -458,4 +463,31 @@ mod tests {
+ 
+         assert_matches!(msg.source, MediaSource::Encrypted(_));
+     }
++
++    #[test]
++    fn floe_v1_omitted_hashes_and_redacted_debug() {
++        let synthetic_key = "SYNTHETIC_FLOE_KEY_DO_NOT_LOG_0123456789abc";
++        let synthetic_header = "SYNTHETIC_FLOE_HEADER_DO_NOT_LOG_0123456789abcdef";
++
++        let file: EncryptedFile = from_json_value(json!({
++            "url": "mxc://notareal.hs/floe-unit",
++            "v": "com.beeper.floe.v1",
++            "floe_key": synthetic_key,
++            "floe_header": synthetic_header,
++        }))
++        .unwrap();
++
++        assert_eq!(file.url, "mxc://notareal.hs/floe-unit");
++        assert_eq!(file.info.version(), "com.beeper.floe.v1");
++        assert!(file.hashes.is_empty());
++
++        let debug = format!("{file:?}");
++        assert!(debug.contains("CustomEncryptedFileInfo"));
++        assert!(debug.contains("com.beeper.floe.v1"));
++        assert!(debug.contains(".."));
++        assert!(!debug.contains(synthetic_key));
++        assert!(!debug.contains(synthetic_header));
++        assert!(!debug.contains("floe_key"));
++        assert!(!debug.contains("floe_header"));
++    }
+ }
+diff --git a/tests/it/encrypted.rs b/tests/it/encrypted.rs
+index 7773bd991..cf65dfca4 100644
+--- a/tests/it/encrypted.rs
++++ b/tests/it/encrypted.rs
+@@ -2,12 +2,13 @@ use assert_matches::assert_matches;
+ use ruma_common::{
+     canonical_json::assert_to_canonical_json_eq,
+     owned_device_id, owned_event_id, owned_mxc_uri,
+-    serde::{Base64, Raw},
++    serde::{Base64, Raw, base64::Standard},
+ };
+ use ruma_events::{
+     relation::{Annotation, Reference, Reply, Thread},
+     room::{
+-        EncryptedFile, EncryptedFileHash, EncryptedFileInfo, V2EncryptedFileInfo,
++        EncryptedFile, EncryptedFileHash, EncryptedFileHashAlgorithm, EncryptedFileInfo,
++        MediaSource, V2EncryptedFileInfo,
+         encrypted::{
+             EncryptedEventScheme, MegolmV1AesSha2ContentInit, Relation, Replacement,
+             RoomEncryptedEventContent,
+@@ -649,3 +650,217 @@ fn custom_encrypted_file_serialization_roundtrip() {
+ 
+     assert_to_canonical_json_eq!(file, json);
+ }
++
++const SYNTHETIC_FLOE_KEY: &str = "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0";
++const SYNTHETIC_FLOE_HEADER: &str =
++    "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E";
++const SYNTHETIC_SHA256_HASH: &str = "Yb1ZnFrVyRHQYKz4MIRyJG9vFIrjdCrBGCXR9wBmlLo";
++
++#[test]
++fn floe_encrypted_file_omitted_hashes_roundtrip() {
++    let json = json!({
++        "url": "mxc://notareal.hs/floe-omitted-hashes",
++        "floe_key": SYNTHETIC_FLOE_KEY,
++        "floe_header": SYNTHETIC_FLOE_HEADER,
++        "com.example.extra": "preserved",
++        "v": "com.beeper.floe.v1",
++    });
++
++    let file = from_json_value::<EncryptedFile>(json.clone()).unwrap();
++
++    assert_eq!(file.url, "mxc://notareal.hs/floe-omitted-hashes");
++    assert!(file.hashes.is_empty());
++    assert_eq!(file.info.version(), "com.beeper.floe.v1");
++    let data = &*file.info.data();
++    assert_eq!(data.len(), 3);
++    assert_eq!(data["floe_key"], SYNTHETIC_FLOE_KEY);
++    assert_eq!(data["floe_header"], SYNTHETIC_FLOE_HEADER);
++    assert_eq!(data["com.example.extra"], "preserved");
++    assert!(!data.contains_key("v"));
++    assert!(!data.contains_key("url"));
++    assert!(!data.contains_key("hashes"));
++
++    assert_to_canonical_json_eq!(file, json);
++
++    let serialized = serde_json::to_string(&file).unwrap();
++    assert!(!serialized.contains("\"hashes\""));
++    let reparsed = serde_json::from_str::<EncryptedFile>(&serialized).unwrap();
++    assert_eq!(reparsed.url, file.url);
++    assert_eq!(reparsed.info.version(), "com.beeper.floe.v1");
++    assert!(reparsed.hashes.is_empty());
++    assert_eq!(reparsed.info.data()["floe_key"], SYNTHETIC_FLOE_KEY);
++    assert_eq!(reparsed.info.data()["floe_header"], SYNTHETIC_FLOE_HEADER);
++}
++
++#[test]
++fn floe_encrypted_file_with_sha256_hash_roundtrip() {
++    let json = json!({
++        "url": "mxc://notareal.hs/floe-with-hash",
++        "floe_key": SYNTHETIC_FLOE_KEY,
++        "floe_header": SYNTHETIC_FLOE_HEADER,
++        "hashes": {
++            "sha256": SYNTHETIC_SHA256_HASH,
++        },
++        "v": "com.beeper.floe.v1",
++    });
++
++    let file = from_json_value::<EncryptedFile>(json.clone()).unwrap();
++
++    assert_eq!(file.url, "mxc://notareal.hs/floe-with-hash");
++    assert_eq!(file.info.version(), "com.beeper.floe.v1");
++    assert_eq!(file.hashes.len(), 1);
++    let expected_hash = Base64::<Standard, [u8; 32]>::parse(SYNTHETIC_SHA256_HASH).unwrap();
++    assert_let!(
++        Some(EncryptedFileHash::Sha256(parsed_hash)) =
++            file.hashes.get(&EncryptedFileHashAlgorithm::Sha256)
++    );
++    assert_eq!(parsed_hash.as_bytes(), expected_hash.as_bytes());
++
++    assert_to_canonical_json_eq!(file, json);
++
++    let serialized = serde_json::to_string(&file).unwrap();
++    let reparsed = serde_json::from_str::<EncryptedFile>(&serialized).unwrap();
++    assert_eq!(reparsed.hashes.len(), 1);
++    assert_let!(
++        Some(EncryptedFileHash::Sha256(reparsed_hash)) =
++            reparsed.hashes.get(&EncryptedFileHashAlgorithm::Sha256)
++    );
++    assert_eq!(reparsed_hash.as_bytes(), expected_hash.as_bytes());
++}
++
++#[test]
++fn floe_encrypted_file_hash_variants() {
++    // Empty hashes map is accepted and never fabricates hash entries.
++    let empty_hashes = from_json_value::<EncryptedFile>(json!({
++        "url": "mxc://notareal.hs/floe-empty-hashes",
++        "floe_key": SYNTHETIC_FLOE_KEY,
++        "floe_header": SYNTHETIC_FLOE_HEADER,
++        "hashes": {},
++        "v": "com.beeper.floe.v1",
++    }))
++    .unwrap();
++    assert!(empty_hashes.hashes.is_empty());
++
++    // Custom hash algorithm alongside sha256 roundtrips cleanly.
++    let custom_hash_json = json!({
++        "url": "mxc://notareal.hs/floe-custom-hash",
++        "floe_key": SYNTHETIC_FLOE_KEY,
++        "floe_header": SYNTHETIC_FLOE_HEADER,
++        "hashes": {
++            "sha256": SYNTHETIC_SHA256_HASH,
++            "org.example.custom": "AQIDBA",
++        },
++        "v": "com.beeper.floe.v1",
++    });
++    let custom_hash_file = from_json_value::<EncryptedFile>(custom_hash_json.clone()).unwrap();
++    assert_eq!(custom_hash_file.hashes.len(), 2);
++    assert_to_canonical_json_eq!(custom_hash_file, custom_hash_json);
++
++    // Invalid hashes values must still be rejected for FLOE.
++    for bad_hashes in [
++        JsonValue::Null,
++        json!("not-an-object"),
++        json!({ "sha256": "not valid base64!!!" }),
++        json!({ "sha256": "AAAA" }),
++    ] {
++        let err = from_json_value::<EncryptedFile>(json!({
++            "url": "mxc://notareal.hs/floe-bad-hashes",
++            "floe_key": SYNTHETIC_FLOE_KEY,
++            "floe_header": SYNTHETIC_FLOE_HEADER,
++            "hashes": bad_hashes,
++            "v": "com.beeper.floe.v1",
++        }));
++        assert!(err.is_err(), "invalid hashes should be rejected");
++    }
++}
++
++#[test]
++fn non_floe_encrypted_file_versions_require_hashes() {
++    // V2 without hashes is rejected.
++    let v2_missing_hashes = json!({
++        "url": "mxc://notareal.hs/v2-no-hashes",
++        "key": {
++            "kty": "oct",
++            "key_ops": ["encrypt", "decrypt"],
++            "alg": "A256CTR",
++            "k": "TLlG_OpX807zzQuuwv4QZGJ21_u7weemFGYJFszMn9A",
++            "ext": true
++        },
++        "iv": "S22dq3NAX8wAAAAAAAAAAA",
++        "v": "v2",
++    });
++    assert!(from_json_value::<EncryptedFile>(v2_missing_hashes).is_err());
++
++    // V2 with null hashes is rejected.
++    let v2_null_hashes = json!({
++        "url": "mxc://notareal.hs/v2-null-hashes",
++        "key": {
++            "kty": "oct",
++            "key_ops": ["encrypt", "decrypt"],
++            "alg": "A256CTR",
++            "k": "TLlG_OpX807zzQuuwv4QZGJ21_u7weemFGYJFszMn9A",
++            "ext": true
++        },
++        "iv": "S22dq3NAX8wAAAAAAAAAAA",
++        "hashes": null,
++        "v": "v2",
++    });
++    assert!(from_json_value::<EncryptedFile>(v2_null_hashes).is_err());
++
++    // Speculative v3 and unknown custom versions without hashes are rejected.
++    for version in ["v3", "com.beeper.floe.v2", "local.dev.custom"] {
++        let missing_hashes = json!({
++            "url": "mxc://notareal.hs/unknown-no-hashes",
++            "floe_key": SYNTHETIC_FLOE_KEY,
++            "floe_header": SYNTHETIC_FLOE_HEADER,
++            "v": version,
++        });
++        assert!(
++            from_json_value::<EncryptedFile>(missing_hashes).is_err(),
++            "version `{version}` must require hashes"
++        );
++    }
++
++    // Unknown versions WITH hashes continue to parse as `_Custom`.
++    let v3_with_hashes = from_json_value::<EncryptedFile>(json!({
++        "url": "mxc://notareal.hs/v3-with-hashes",
++        "floe_key": SYNTHETIC_FLOE_KEY,
++        "floe_header": SYNTHETIC_FLOE_HEADER,
++        "hashes": {
++            "sha256": SYNTHETIC_SHA256_HASH,
++        },
++        "v": "v3",
++    }))
++    .unwrap();
++    assert_eq!(v3_with_hashes.info.version(), "v3");
++    assert_eq!(v3_with_hashes.hashes.len(), 1);
++}
++
++#[test]
++fn custom_encrypted_file_info_debug_redacts_secret_data() {
++    let synthetic_key = "SYNTHETIC_SECRET_FLOE_KEY_MARKER_9f8e7d";
++    let synthetic_header = "SYNTHETIC_SECRET_FLOE_HEADER_MARKER_1a2b3c";
++    let file = from_json_value::<EncryptedFile>(json!({
++        "url": "mxc://notareal.hs/floe-redaction",
++        "floe_key": synthetic_key,
++        "floe_header": synthetic_header,
++        "v": "com.beeper.floe.v1",
++    }))
++    .unwrap();
++    let media_source = MediaSource::Encrypted(Box::new(file.clone()));
++
++    for formatted in [
++        format!("{:?}", file.info),
++        format!("{:#?}", file.info),
++        format!("{file:?}"),
++        format!("{media_source:?}"),
++    ] {
++        assert!(formatted.contains("CustomEncryptedFileInfo"));
++        assert!(formatted.contains("com.beeper.floe.v1"));
++        assert!(formatted.contains(".."));
++        assert!(!formatted.contains(synthetic_key));
++        assert!(!formatted.contains(synthetic_header));
++        assert!(!formatted.contains("floe_key"));
++        assert!(!formatted.contains("floe_header"));
++    }
++}
+diff --git a/tests/it/room_message.rs b/tests/it/room_message.rs
+index 13b264099..a4518b051 100644
+--- a/tests/it/room_message.rs
++++ b/tests/it/room_message.rs
+@@ -1321,3 +1321,348 @@ fn test_video_caption() {
+         Some("You missed a <strong>great</strong> evening".to_owned())
+     );
+ }
++
++const FLOE_KEY: &str = "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0";
++const FLOE_HEADER: &str =
++    "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E";
++const FLOE_SHA256: &str = "Yb1ZnFrVyRHQYKz4MIRyJG9vFIrjdCrBGCXR9wBmlLo";
++
++fn floe_file_json(url: &str, with_hash: bool) -> JsonValue {
++    if with_hash {
++        json!({
++            "url": url,
++            "v": "com.beeper.floe.v1",
++            "floe_key": FLOE_KEY,
++            "floe_header": FLOE_HEADER,
++            "hashes": {
++                "sha256": FLOE_SHA256,
++            },
++        })
++    } else {
++        json!({
++            "url": url,
++            "v": "com.beeper.floe.v1",
++            "floe_key": FLOE_KEY,
++            "floe_header": FLOE_HEADER,
++        })
++    }
++}
++
++fn assert_floe_encrypted_file(file: &EncryptedFile, expected_url: &str, expect_hash: bool) {
++    assert_eq!(file.url, expected_url);
++    assert_eq!(file.info.version(), "com.beeper.floe.v1");
++    let data = &*file.info.data();
++    assert_eq!(data.get("floe_key").and_then(JsonValue::as_str), Some(FLOE_KEY));
++    assert_eq!(data.get("floe_header").and_then(JsonValue::as_str), Some(FLOE_HEADER));
++    if expect_hash {
++        assert_eq!(file.hashes.len(), 1);
++    } else {
++        assert!(file.hashes.is_empty());
++    }
++}
++
++#[test]
++fn floe_image_with_encrypted_thumbnail() {
++    let json_data = json!({
++        "msgtype": "m.image",
++        "body": "cat.jpg",
++        "file": floe_file_json("mxc://notareal.hs/floe-image", false),
++        "info": {
++            "w": 479,
++            "h": 640,
++            "mimetype": "image/jpeg",
++            "size": 22104,
++            "thumbnail_file": floe_file_json("mxc://notareal.hs/floe-image-thumb", false),
++            "thumbnail_info": {
++                "w": 120,
++                "h": 160,
++                "mimetype": "image/jpeg",
++                "size": 2048,
++            },
++        },
++    });
++
++    let event_content = from_json_value::<RoomMessageEventContent>(json_data.clone()).unwrap();
++    assert_let!(MessageType::Image(content) = &event_content.msgtype);
++    assert_eq!(content.body, "cat.jpg");
++    assert_let!(MediaSource::Encrypted(file) = &content.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-image", false);
++
++    let info = content.info.as_ref().unwrap();
++    assert_let!(Some(MediaSource::Encrypted(thumb)) = &info.thumbnail_source);
++    assert_floe_encrypted_file(thumb, "mxc://notareal.hs/floe-image-thumb", false);
++
++    assert_to_canonical_json_eq!(event_content, json_data);
++}
++
++#[test]
++fn floe_video_with_encrypted_thumbnail() {
++    let json_data = json!({
++        "msgtype": "m.video",
++        "body": "clip.mp4",
++        "file": floe_file_json("mxc://notareal.hs/floe-video", false),
++        "info": {
++            "duration": 12345,
++            "w": 1920,
++            "h": 1080,
++            "mimetype": "video/mp4",
++            "size": 987_654,
++            "thumbnail_file": floe_file_json("mxc://notareal.hs/floe-video-thumb", true),
++            "thumbnail_info": {
++                "w": 320,
++                "h": 180,
++                "mimetype": "image/jpeg",
++                "size": 4096,
++            },
++        },
++    });
++
++    let event_content = from_json_value::<RoomMessageEventContent>(json_data.clone()).unwrap();
++    assert_let!(MessageType::Video(content) = &event_content.msgtype);
++    assert_eq!(content.body, "clip.mp4");
++    assert_let!(MediaSource::Encrypted(file) = &content.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-video", false);
++
++    let info = content.info.as_ref().unwrap();
++    assert_let!(Some(MediaSource::Encrypted(thumb)) = &info.thumbnail_source);
++    assert_floe_encrypted_file(thumb, "mxc://notareal.hs/floe-video-thumb", true);
++
++    assert_to_canonical_json_eq!(event_content, json_data);
++}
++
++#[test]
++fn floe_audio_and_voice_message() {
++    // Plain audio clip without hashes.
++    let audio_json = json!({
++        "msgtype": "m.audio",
++        "body": "track.m4a",
++        "file": floe_file_json("mxc://notareal.hs/floe-audio", false),
++        "info": {
++            "duration": 5400,
++            "mimetype": "audio/mp4",
++            "size": 44100,
++        },
++    });
++
++    let audio_content = from_json_value::<RoomMessageEventContent>(audio_json.clone()).unwrap();
++    assert_let!(MessageType::Audio(audio) = &audio_content.msgtype);
++    assert_let!(MediaSource::Encrypted(file) = &audio.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-audio", false);
++    assert_to_canonical_json_eq!(audio_content, audio_json);
++
++    // Voice message (MSC3245 v1 compat fields + FLOE file without hashes).
++    let voice_json = json!({
++        "msgtype": "m.audio",
++        "body": "voice-message.ogg",
++        "file": floe_file_json("mxc://notareal.hs/floe-voice", false),
++        "info": {
++            "duration": 3100,
++            "mimetype": "audio/ogg",
++            "size": 12345,
++        },
++        "org.matrix.msc1767.audio": {
++            "duration": 3100,
++            "waveform": [10, 420, 980, 128],
++        },
++        "org.matrix.msc3245.voice": {},
++    });
++
++    let voice_content = from_json_value::<RoomMessageEventContent>(voice_json.clone()).unwrap();
++    assert_let!(MessageType::Audio(voice) = &voice_content.msgtype);
++    assert_let!(MediaSource::Encrypted(file) = &voice.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-voice", false);
++    #[cfg(feature = "unstable-msc3245-v1-compat")]
++    {
++        assert!(voice.voice.is_some());
++        let details = voice.audio.as_ref().unwrap();
++        assert_eq!(details.waveform.len(), 4);
++        assert_to_canonical_json_eq!(voice_content, voice_json);
++    }
++}
++
++#[test]
++fn floe_file_with_encrypted_thumbnail() {
++    let json_data = json!({
++        "msgtype": "m.file",
++        "body": "report.pdf",
++        "file": floe_file_json("mxc://notareal.hs/floe-file", false),
++        "info": {
++            "mimetype": "application/pdf",
++            "size": 81920,
++            "thumbnail_file": floe_file_json("mxc://notareal.hs/floe-file-thumb", false),
++        },
++    });
++
++    let event_content = from_json_value::<RoomMessageEventContent>(json_data.clone()).unwrap();
++    assert_let!(MessageType::File(content) = &event_content.msgtype);
++    assert_let!(MediaSource::Encrypted(file) = &content.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-file", false);
++    let info = content.info.as_ref().unwrap();
++    assert_let!(Some(MediaSource::Encrypted(thumb)) = &info.thumbnail_source);
++    assert_floe_encrypted_file(thumb, "mxc://notareal.hs/floe-file-thumb", false);
++    assert_to_canonical_json_eq!(event_content, json_data);
++}
++
++#[test]
++#[cfg(feature = "unstable-msc4274")]
++fn floe_gallery_mixed_media_items() {
++    let json_data = json!({
++        "msgtype": "dm.filament.gallery",
++        "body": "Weekend photos",
++        "itemtypes": [
++            {
++                "itemtype": "m.image",
++                "body": "photo.jpg",
++                "file": floe_file_json("mxc://notareal.hs/gallery-image", false),
++                "info": {
++                    "w": 800,
++                    "h": 600,
++                    "thumbnail_file": floe_file_json("mxc://notareal.hs/gallery-image-thumb", false),
++                },
++            },
++            {
++                "itemtype": "m.video",
++                "body": "movie.mp4",
++                "file": floe_file_json("mxc://notareal.hs/gallery-video", true),
++            },
++            {
++                "itemtype": "m.audio",
++                "body": "note.ogg",
++                "file": floe_file_json("mxc://notareal.hs/gallery-audio", false),
++            },
++            {
++                "itemtype": "m.file",
++                "body": "legacy-v2.bin",
++                "file": {
++                    "url": "mxc://notareal.hs/gallery-v2-file",
++                    "key": {
++                        "kty": "oct",
++                        "key_ops": ["decrypt", "encrypt"],
++                        "alg": "A256CTR",
++                        "k": "TLlG_OpX807zzQuuwv4QZGJ21_u7weemFGYJFszMn9A",
++                        "ext": true,
++                    },
++                    "iv": "S22dq3NAX8wAAAAAAAAAAA",
++                    "hashes": {
++                        "sha256": "aWOHudBnDkJ9IwaR1Nd8XKoI7DOrqDTwt6xDPfVGN6Q",
++                    },
++                    "v": "v2",
++                },
++            },
++        ],
++    });
++
++    let event_content = from_json_value::<RoomMessageEventContent>(json_data.clone()).unwrap();
++    assert_let!(MessageType::Gallery(gallery) = &event_content.msgtype);
++    assert_eq!(gallery.itemtypes.len(), 4);
++
++    assert_let!(GalleryItemType::Image(img) = &gallery.itemtypes[0]);
++    assert_let!(MediaSource::Encrypted(img_file) = &img.source);
++    assert_floe_encrypted_file(img_file, "mxc://notareal.hs/gallery-image", false);
++    assert_let!(
++        Some(MediaSource::Encrypted(img_thumb)) = &img.info.as_ref().unwrap().thumbnail_source
++    );
++    assert_floe_encrypted_file(img_thumb, "mxc://notareal.hs/gallery-image-thumb", false);
++
++    assert_let!(GalleryItemType::Video(vid) = &gallery.itemtypes[1]);
++    assert_let!(MediaSource::Encrypted(vid_file) = &vid.source);
++    assert_floe_encrypted_file(vid_file, "mxc://notareal.hs/gallery-video", true);
++
++    assert_let!(GalleryItemType::Audio(aud) = &gallery.itemtypes[2]);
++    assert_let!(MediaSource::Encrypted(aud_file) = &aud.source);
++    assert_floe_encrypted_file(aud_file, "mxc://notareal.hs/gallery-audio", false);
++
++    assert_let!(GalleryItemType::File(v2_item) = &gallery.itemtypes[3]);
++    assert_let!(MediaSource::Encrypted(v2_file) = &v2_item.source);
++    assert_matches!(v2_file.info, EncryptedFileInfo::V2(_));
++
++    assert_to_canonical_json_eq!(event_content, json_data);
++}
++
++#[test]
++fn floe_reply_and_thread_preserve_relations() {
++    let reply_json = json!({
++        "msgtype": "m.image",
++        "body": "reply-photo.jpg",
++        "file": floe_file_json("mxc://notareal.hs/floe-reply", false),
++        "m.relates_to": {
++            "m.in_reply_to": {
++                "event_id": "$parent:example.org",
++            },
++        },
++    });
++
++    let reply_content = from_json_value::<RoomMessageEventContent>(reply_json.clone()).unwrap();
++    assert_let!(MessageType::Image(img) = &reply_content.msgtype);
++    assert_let!(MediaSource::Encrypted(file) = &img.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-reply", false);
++    assert_let!(Some(Relation::Reply(reply)) = &reply_content.relates_to);
++    assert_eq!(reply.in_reply_to.event_id, "$parent:example.org");
++    assert_to_canonical_json_eq!(reply_content, reply_json);
++
++    let thread_json = json!({
++        "msgtype": "m.video",
++        "body": "thread-clip.mp4",
++        "file": floe_file_json("mxc://notareal.hs/floe-thread", false),
++        "m.relates_to": {
++            "rel_type": "m.thread",
++            "event_id": "$threadroot:example.org",
++            "is_falling_back": true,
++            "m.in_reply_to": {
++                "event_id": "$latest:example.org",
++            },
++        },
++    });
++
++    let thread_content = from_json_value::<RoomMessageEventContent>(thread_json.clone()).unwrap();
++    assert_let!(MessageType::Video(vid) = &thread_content.msgtype);
++    assert_let!(MediaSource::Encrypted(file) = &vid.source);
++    assert_floe_encrypted_file(file, "mxc://notareal.hs/floe-thread", false);
++    assert_let!(Some(Relation::Thread(thread)) = &thread_content.relates_to);
++    assert_eq!(thread.event_id, "$threadroot:example.org");
++    assert_eq!(thread.in_reply_to.as_ref().unwrap().event_id, "$latest:example.org");
++    assert!(thread.is_falling_back);
++    assert_to_canonical_json_eq!(thread_content, thread_json);
++}
++
++#[test]
++fn floe_edit_replacement_preserves_relation_and_new_content() {
++    let edit_json = json!({
++        "msgtype": "m.image",
++        "body": "* Updated caption",
++        "filename": "cat.jpg",
++        "file": floe_file_json("mxc://notareal.hs/floe-edit-fallback", false),
++        "m.new_content": {
++            "msgtype": "m.image",
++            "body": "Updated caption",
++            "filename": "cat.jpg",
++            "file": floe_file_json("mxc://notareal.hs/floe-edit-new", false),
++            "info": {
++                "mimetype": "image/jpeg",
++                "thumbnail_file": floe_file_json("mxc://notareal.hs/floe-edit-thumb", true),
++            },
++        },
++        "m.relates_to": {
++            "rel_type": "m.replace",
++            "event_id": "$original:example.org",
++        },
++    });
++
++    let edit_content = from_json_value::<RoomMessageEventContent>(edit_json.clone()).unwrap();
++    assert_let!(MessageType::Image(fallback_img) = &edit_content.msgtype);
++    assert_let!(MediaSource::Encrypted(fallback_file) = &fallback_img.source);
++    assert_floe_encrypted_file(fallback_file, "mxc://notareal.hs/floe-edit-fallback", false);
++
++    assert_let!(Some(Relation::Replacement(replacement)) = &edit_content.relates_to);
++    assert_eq!(replacement.event_id, "$original:example.org");
++    assert_let!(MessageType::Image(new_img) = &replacement.new_content.msgtype);
++    assert_eq!(new_img.caption(), Some("Updated caption"));
++    assert_let!(MediaSource::Encrypted(new_file) = &new_img.source);
++    assert_floe_encrypted_file(new_file, "mxc://notareal.hs/floe-edit-new", false);
++    assert_let!(
++        Some(MediaSource::Encrypted(new_thumb)) = &new_img.info.as_ref().unwrap().thumbnail_source
++    );
++    assert_floe_encrypted_file(new_thumb, "mxc://notareal.hs/floe-edit-thumb", true);
++
++    assert_to_canonical_json_eq!(edit_content, edit_json);
++}
+diff --git a/tests/it/sticker.rs b/tests/it/sticker.rs
+index 78ea48fd3..e905ce9db 100644
+--- a/tests/it/sticker.rs
++++ b/tests/it/sticker.rs
+@@ -298,3 +298,45 @@ fn event_deserialization() {
+     assert_eq!(thumbnail_info.mimetype.as_deref(), Some("image/png"));
+     assert_eq!(thumbnail_info.size, Some(uint!(82595)));
+ }
++
++#[test]
++fn floe_encrypted_sticker_deserialization() {
++    let json_data = json!({
++        "body": "cat-sticker.webp",
++        "file": {
++            "url": "mxc://notareal.hs/floe-sticker",
++            "v": "com.beeper.floe.v1",
++            "floe_key": "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0",
++            "floe_header": "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E",
++        },
++        "info": {
++            "w": 256,
++            "h": 256,
++            "mimetype": "image/webp",
++            "thumbnail_file": {
++                "url": "mxc://notareal.hs/floe-sticker-thumb",
++                "v": "com.beeper.floe.v1",
++                "floe_key": "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0",
++                "floe_header": "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E",
++            },
++        },
++    });
++
++    #[cfg(not(feature = "compat-encrypted-stickers"))]
++    {
++        from_json_value::<StickerEventContent>(json_data).unwrap_err();
++    }
++    #[cfg(feature = "compat-encrypted-stickers")]
++    {
++        let content = from_json_value::<StickerEventContent>(json_data).unwrap();
++        assert_let!(StickerMediaSource::Encrypted(file) = content.source);
++        assert_eq!(file.url, "mxc://notareal.hs/floe-sticker");
++        assert_eq!(file.info.version(), "com.beeper.floe.v1");
++        assert!(file.hashes.is_empty());
++
++        assert_let!(Some(MediaSource::Encrypted(thumb)) = content.info.thumbnail_source);
++        assert_eq!(thumb.url, "mxc://notareal.hs/floe-sticker-thumb");
++        assert_eq!(thumb.info.version(), "com.beeper.floe.v1");
++        assert!(thumb.hashes.is_empty());
++    }
++}
