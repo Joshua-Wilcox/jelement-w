@@ -74,7 +74,7 @@ swift run tools setup-project --prepare-sdk
 
 `project.yml` points `MatrixRustSDK` strictly to `path: matrix-rust-components-swift`, and `setup-project` runs `prepare_sdk.py verify` before `xcodegen` so clean checkouts fail clearly instead of silently falling back to the incompatible stock SDK.
 
-Verification checks the applied sources and generated artifacts against fingerprints recorded after a successful build. Preparing patches alone cannot validate an older framework. Rebuild after changing a patch, the SDK sources, or generated bindings; `--prebuilt` is rejected.
+Verification checks the applied SDK patches (`git apply --reverse --check` and exact tracked patch content), deterministic vendored crate `tree_sha256` (recorded from the checksum-verified `.crate` archive plus tracked patch, with non-destructive drift refusal and safe migration of older stamps via `prepare`), pinned and `--locked`-verified `Cargo.lock`, and build input/artifact fingerprints. `build` (including `--skip-prepare`) enforces source/patch verification before compiling, `link` verifies the target SDK before replacing `matrix-rust-components-swift`, and `--prebuilt` is rejected. Preparing patches alone cannot validate an older framework; rebuild after changing a patch, the SDK sources, or generated bindings.
 
 ### 4. Run scoped independent tests
 
