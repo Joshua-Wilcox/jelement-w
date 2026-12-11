@@ -48,6 +48,8 @@ enum FeatureSmokeFixtures {
             makeSmokeMediaFilesVoice(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeVoiceComposer:
             makeSmokeVoiceComposer(analytics: analytics)
+        case .jelementSmokeTimelineAppearance:
+            TimelineAppearanceSmokeFixture.makeFixture(appSettings: appSettings, analytics: analytics)
         default:
             fatalError("Unsupported feature smoke identifier: \(id)")
         }

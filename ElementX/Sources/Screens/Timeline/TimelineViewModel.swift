@@ -1374,11 +1374,12 @@ extension TimelineViewModel {
     static func mock(timelineKind: TimelineKind = .live,
                      timelineController: TimelineControllerMock? = nil,
                      hasPredecessor: Bool = false,
-                     contentScannerService: ContentScannerServiceProtocol? = nil) -> TimelineViewModel {
+                     contentScannerService: ContentScannerServiceProtocol? = nil,
+                     roomProxy: JoinedRoomProxyProtocol? = nil) -> TimelineViewModel {
         let clientProxyMock = ClientProxyMock(.init())
         clientProxyMock.roomSummaryForAliasReturnValue = .mock(id: "!room:matrix.org", name: "Room")
         clientProxyMock.roomSummaryForIdentifierReturnValue = .mock(id: "!room:matrix.org", name: "Room", canonicalAlias: "#room:matrix.org")
-        let roomProxy = JoinedRoomProxyMock(.init(name: "Preview room", predecessor: hasPredecessor ? .init(roomId: UUID().uuidString) : nil))
+        let roomProxy = roomProxy ?? JoinedRoomProxyMock(.init(name: "Preview room", predecessor: hasPredecessor ? .init(roomId: UUID().uuidString) : nil))
         
         return TimelineViewModel(roomProxy: roomProxy,
                                  focussedEventID: nil,

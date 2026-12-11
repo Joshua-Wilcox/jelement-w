@@ -949,7 +949,8 @@ class MockScreen: Identifiable {
              .jelementSmokeVoiceTimeline,
              .jelementSmokeVoiceSummaryTimeline,
              .jelementSmokeMediaFilesVoice,
-             .jelementSmokeVoiceComposer:
+             .jelementSmokeVoiceComposer,
+             .jelementSmokeTimelineAppearance:
             let fixture = FeatureSmokeFixtures.makeFixture(id: id,
                                                            windowManager: windowManager,
                                                            navigationRootCoordinator: navigationRootCoordinator,
