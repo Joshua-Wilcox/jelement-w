@@ -540,7 +540,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         return .init(text: attributedString.string, mentionedUserIDs: userIDs, containsAtRoomMention: containsAtRoom)
     }
     
-    private func sendPlainComposerText(completion: ComposerSendCompletion) {
+    private func sendPlainComposerText(completion: @escaping ComposerSendCompletion) {
         let plainComposerContent = plainComposerContent
         actionsSubject.send(.sendMessage(plain: plainComposerContent.text, html: nil,
                                          mode: state.composerMode,

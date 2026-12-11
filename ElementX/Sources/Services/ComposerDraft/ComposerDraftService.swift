@@ -109,7 +109,7 @@ private extension ComposerDraftPreview {
             text = String(formatted.characters)
         } else {
             text = source
-                .replacing(/\[([^\]\r\n]+)\]\(https:\/\/matrix\.to\/\/#\/[^)\s]+\)/) { match in
+                .replacing(/\[([^\]\r\n]+)\]\(https:\/\/matrix\.to\/#\/[^)\s]+\)/) { match in
                     String(match.output.1)
                 }
         }
