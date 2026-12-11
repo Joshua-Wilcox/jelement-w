@@ -59,17 +59,13 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(points == (1...5).map { "Section \($0), point 1" })
     }
     
-    @Test("Context-limit errors split the input again without losing the final point")
-    func summaryContextLimit() async throws {
-        let text = String(repeating: "🙂", count: 40) + "!"
-        let summarizer = VoiceMessageSummarizer { input, isCombining in
-            if !isCombining, input.count > 20 {
-                throw VoiceMessageSummaryError.contextExceeded
-            }
-            return input.contains("!") || input.contains("Final point") ? ["Final point"] : ["Earlier point"]
+    @Test("An indivisible source passage remains intact when it cannot fit the model context", arguments: ["Do not book flights until the venue is confirmed.", String(repeating: "🙂", count: 40) + "!"])
+    func summaryContextLimit(text: String) async throws {
+        let summarizer = VoiceMessageSummarizer { _, _ in
+            throw VoiceMessageSummaryError.contextExceeded
         }
         
-        #expect(try await summarizer.summarize(text) == ["Final point"])
+        #expect(try await summarizer.summarize(text) == [text])
     }
     
     @Test("A failed summary can be retried without transcribing again")

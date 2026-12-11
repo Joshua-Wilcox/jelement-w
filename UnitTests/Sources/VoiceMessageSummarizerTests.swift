@@ -199,6 +199,32 @@ struct VoiceMessageSummarizerTests {
         }
     }
     
+    @Test("Context windows preserve complete long identifiers instead of appending a truncated token")
+    func longTokenContext() {
+        let identifier = "https://example.test/" + String(repeating: "a", count: 100)
+        let transcript = String(repeating: "background detail ", count: 20) + identifier
+            + String(repeating: " more background detail", count: 25)
+        
+        let passages = VoiceMessageSummarizer.selectionPassages(from: transcript)
+        
+        #expect(passages.contains { $0.contains(identifier) })
+        #expect(passages.allSatisfy { !$0.contains("https://") || $0.contains(identifier) })
+        #expect(passages.allSatisfy { transcript.range(of: $0, options: .literal) != nil })
+    }
+    
+    @Test("Invisible Unicode characters remain present in literal source passages", arguments: ["\u{00AD}", "\u{200B}", "\u{2060}"])
+    func literalUnicodePassages(invisible: String) {
+        let marker = "do\(invisible)not\(invisible)book\(invisible)flights"
+        for padding in 0..<20 {
+            let transcript = String(repeating: "background ", count: padding + 30) + marker
+                + String(repeating: " more background", count: 30)
+            let passages = VoiceMessageSummarizer.selectionPassages(from: transcript)
+            
+            #expect(passages.contains { $0.range(of: marker, options: .literal) != nil })
+            #expect(passages.allSatisfy { transcript.range(of: $0, options: .literal) != nil })
+        }
+    }
+    
     @Test("Selection prompt numbers passages from one and distinguishes single, transcript, and combining modes")
     func selectionPromptFormatting() {
         let passages = [
@@ -442,7 +468,7 @@ struct VoiceMessageSummarizerTests {
         #expect(points.allSatisfy { !$0.hasPrefix("•") })
     }
     
-    @Test("Context-limit retries split chunks and combine newline-separated source passages")
+    @Test("Context-limit retries preserve whole source sentences, including their negations")
     func extractiveSummarizeContextExceededSplit() async throws {
         let transcript = "We agreed to meet on Friday at 3pm. Don't send the invoice yet. Please bring the revised diagram."
         var sawCombiningCall = false
@@ -451,7 +477,7 @@ struct VoiceMessageSummarizerTests {
             if !isCombining, text.count > 50 {
                 throw VoiceMessageSummaryError.contextExceeded
             }
-            let passages = VoiceMessageSummarizer.passages(from: text)
+            let passages = VoiceMessageSummarizer.selectionPassages(from: text)
             if isCombining {
                 sawCombiningCall = true
                 return try VoiceMessageSummarizer.selectPassages(ids: Array(1...passages.count), from: passages)
@@ -462,8 +488,66 @@ struct VoiceMessageSummarizerTests {
         let points = try await summarizer.summarize(transcript)
         
         #expect(sawCombiningCall)
-        #expect(points.contains("Please bring the revised diagram."))
-        #expect(points.count <= 5)
+        #expect(points == [
+            "We agreed to meet on Friday at 3pm.",
+            "Don't send the invoice yet.",
+            "Please bring the revised diagram."
+        ])
+    }
+    
+    @Test("Repeated context-limit errors preserve ranked source points from both halves without duplicates")
+    func recursiveSummaryContextLimit() async throws {
+        let statements = [
+            "Do not book flights until the venue is confirmed.",
+            "The budget has not been approved, so wait before spending money.",
+            "We agreed to meet on Friday at 3pm.",
+            "Please bring the revised diagram."
+        ]
+        let transcript = (statements + [statements[0]]).joined(separator: " ")
+        var rejectedCombinations = 0
+        let summarizer = VoiceMessageSummarizer { text, isCombining in
+            if isCombining {
+                rejectedCombinations += 1
+                throw VoiceMessageSummaryError.contextExceeded
+            }
+            if text.utf8.count > 90 {
+                throw VoiceMessageSummaryError.contextExceeded
+            }
+            return VoiceMessageSummarizer.selectionPassages(from: text)
+        }
+        
+        let points = try await summarizer.summarize(transcript)
+        
+        #expect(rejectedCombinations > 1)
+        #expect(points.count == statements.count)
+        #expect(Set(points) == Set(statements))
+    }
+    
+    @Test("Long-note reductions recover from context limits within bounded combining batches", arguments: [false, true])
+    func longSummaryReductionContextLimit(verbose: Bool) async throws {
+        let sentences = (1...(verbose ? 100 : 600)).map { index in
+            "Source note \(index) has not been approved" + String(repeating: " for this agenda", count: verbose ? 15 : 0) + "."
+        }
+        let transcript = sentences.joined(separator: " ")
+        var receivedChunks: [String] = []
+        var combinationSizes: [Int] = []
+        let summarizer = VoiceMessageSummarizer { text, isCombining in
+            if isCombining {
+                combinationSizes.append(text.utf8.count)
+                throw VoiceMessageSummaryError.contextExceeded
+            }
+            receivedChunks.append(text)
+            return Array(VoiceMessageSummarizer.selectionPassages(from: text).prefix(5))
+        }
+        
+        let points = try await summarizer.summarize(transcript)
+        
+        #expect(!combinationSizes.isEmpty)
+        #expect(combinationSizes.allSatisfy { $0 <= 3600 })
+        #expect(receivedChunks.joined(separator: " ").split(whereSeparator: \.isWhitespace) == transcript.split(whereSeparator: \.isWhitespace))
+        #expect(points.count == 5)
+        #expect(Set(points).count == 5)
+        #expect(points.allSatisfy { sentences.contains($0) })
     }
     
     @Test("All-invalid model selection fails summarization safely with generationFailed")
@@ -475,8 +559,8 @@ struct VoiceMessageSummarizerTests {
         }
     }
     
-    @Test("Cancelled summarization throws CancellationError without running generation")
-    func extractiveSummarizeCancellation() async {
+    @Test("Cancelled summarization throws CancellationError without running generation", arguments: [false, true])
+    func extractiveSummarizeCancellation(longTranscript: Bool) async {
         var generateCalled = false
         let summarizer = VoiceMessageSummarizer { _, _ in
             generateCalled = true
@@ -484,7 +568,7 @@ struct VoiceMessageSummarizerTests {
         }
         
         let task = Task {
-            try await summarizer.summarize("We agreed to meet on Friday.")
+            try await summarizer.summarize(String(repeating: "We agreed to meet on Friday. ", count: longTranscript ? 1000 : 1))
         }
         task.cancel()
         
@@ -492,6 +576,19 @@ struct VoiceMessageSummarizerTests {
             try await task.value
         }
         #expect(!generateCalled)
+    }
+    
+    @Test("Cancellation during generation is preserved when the generator reports another error")
+    func generationCancellation() async {
+        let summarizer = VoiceMessageSummarizer { _, _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw VoiceMessageSummaryError.generationFailed
+        }
+        let task = Task { try await summarizer.summarize("Do not book flights until the venue is confirmed.") }
+        
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
     }
 }
 

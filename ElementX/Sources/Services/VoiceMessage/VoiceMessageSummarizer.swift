@@ -37,6 +37,7 @@ struct VoiceMessageSummarizer {
     }
     
     func summarize(_ text: String) async throws -> [String] {
+        try Task.checkCancellation()
         guard text.utf8.count > Self.chunkUTF8Limit else { return try await summarizeSection(text) }
         
         // Allocate whole passages by their midpoint so section boundaries keep subjects and negations intact.
@@ -62,6 +63,7 @@ struct VoiceMessageSummarizer {
     }
     
     static func generate(_ text: String, isCombining: Bool) async throws -> [String] {
+        try Task.checkCancellation()
         guard #available(iOS 26.0, *) else { throw VoiceMessageSummaryError.unavailable }
         let model = SystemLanguageModel.default
         guard model.isAvailable else { throw VoiceMessageSummaryError.unavailable }
@@ -89,6 +91,7 @@ struct VoiceMessageSummarizer {
                                                   generating: PassageSelection.self,
                                                   options: .init(temperature: 0.2, maximumResponseTokens: 256)).content
         } catch {
+            try Task.checkCancellation()
             #if compiler(>=6.4)
             if #available(iOS 27.0, *), let error = error as? LanguageModelError {
                 switch error {
@@ -140,7 +143,7 @@ struct VoiceMessageSummarizer {
                 }
                 var cursor = cleaned.startIndex
                 for piece in splitOversizedPassage(cleaned) {
-                    guard let range = cleaned.range(of: piece, range: cursor..<cleaned.endIndex) else { continue }
+                    guard let range = cleaned.range(of: piece, options: .literal, range: cursor..<cleaned.endIndex) else { continue }
                     cursor = range.upperBound
                     let lower = contextBoundary(in: cleaned, from: range.lowerBound, backwards: true)
                     let upper = contextBoundary(in: cleaned, from: range.upperBound, backwards: false)
@@ -197,14 +200,22 @@ struct VoiceMessageSummarizer {
         // the transcript and its intermediate summaries exceed a single context.
         while summaries.count > 1 {
             var combined: [[String]] = []
-            for start in stride(from: 0, to: summaries.count, by: 4) {
-                let batch = summaries[start..<min(start + 4, summaries.count)]
-                if batch.count == 1, let only = batch.first {
-                    combined.append(only)
-                    continue
+            var index = 0
+            while index < summaries.count {
+                var batch: [[String]] = []
+                var bytes = 0
+                while index < summaries.count, batch.count < 4 {
+                    let next = summaries[index]
+                    let nextBytes = next.reduce(0) { $0 + $1.utf8.count + 5 }
+                    if batch.count >= 2, bytes + nextBytes > Self.chunkUTF8Limit {
+                        break
+                    }
+                    batch.append(next)
+                    bytes += nextBytes
+                    index += 1
                 }
-                let points = batch.flatMap { $0 }.map { "• \($0)" }.joined(separator: "\n")
-                try await combined.append(generatePoints(points, isCombining: true))
+                // Taking at least two lists makes progress even when a pair exceeds the byte budget.
+                try await combined.append(combine(batch))
             }
             summaries = combined
         }
@@ -218,21 +229,62 @@ struct VoiceMessageSummarizer {
     private func summarizeChunk(_ chunk: String) async throws -> [String] {
         do {
             return try await generatePoints(chunk, isCombining: false)
-        } catch VoiceMessageSummaryError.contextExceeded where chunk.count > 1 {
-            let middle = chunk.index(chunk.startIndex, offsetBy: chunk.count / 2)
-            let left = try await summarizeChunk(String(chunk[..<middle]))
-            let right = try await summarizeChunk(String(chunk[middle...]))
-            return try await generatePoints((left + right).joined(separator: "\n"), isCombining: true)
+        } catch VoiceMessageSummaryError.contextExceeded {
+            try Task.checkCancellation()
+            let passages = Self.selectionPassages(from: chunk)
+            guard !passages.isEmpty else { throw VoiceMessageSummaryError.generationFailed }
+            // An indivisible source passage is safer than a fragment that can lose its negation.
+            guard passages.count > 1 else { return passages }
+            let middle = passages.count / 2
+            let left = try await summarizeChunk(passages[..<middle].joined(separator: "\n"))
+            let right = try await summarizeChunk(passages[middle...].joined(separator: "\n"))
+            return try await combine([left, right])
+        }
+    }
+    
+    private func combine(_ lists: [[String]]) async throws -> [String] {
+        try Task.checkCancellation()
+        let points = Self.uniquePoints(lists.flatMap { $0 })
+        guard !points.isEmpty else { throw VoiceMessageSummaryError.generationFailed }
+        guard lists.count > 1, points.count > 1 else { return Array(points.prefix(Self.maxPoints)) }
+        do {
+            return try await generatePoints(points.map { "• \($0)" }.joined(separator: "\n"), isCombining: true)
+        } catch VoiceMessageSummaryError.contextExceeded {
+            try Task.checkCancellation()
+            guard lists.count > 2 else { return Self.interleavedPoints(from: lists) }
+            let middle = lists.count / 2
+            let left = try await combine(Array(lists[..<middle]))
+            let right = try await combine(Array(lists[middle...]))
+            return try await combine([left, right])
         }
     }
     
     private func generatePoints(_ text: String, isCombining: Bool) async throws -> [String] {
         try Task.checkCancellation()
-        let points = try await generate(text, isCombining)
+        let points: [String]
+        do {
+            points = try await generate(text, isCombining)
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
         try Task.checkCancellation()
         let cleaned = points.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !cleaned.isEmpty else { throw VoiceMessageSummaryError.generationFailed }
         return Array(cleaned.prefix(Self.maxPoints))
+    }
+    
+    private static func uniquePoints(_ points: [String]) -> [String] {
+        var seen: Set<String> = []
+        return points.filter { seen.insert($0).inserted }
+    }
+    
+    private static func interleavedPoints(from lists: [[String]]) -> [String] {
+        let maxRank = lists.map(\.count).max() ?? 0
+        let points = (0..<maxRank).flatMap { rank in
+            lists.compactMap { list in list.indices.contains(rank) ? list[rank] : nil }
+        }
+        return Array(uniquePoints(points).prefix(maxPoints))
     }
     
     private static func chunks(of text: String) -> [String] {
@@ -261,6 +313,7 @@ struct VoiceMessageSummarizer {
     private static func contextBoundary(in text: String, from start: String.Index, backwards: Bool) -> String.Index {
         var index = start
         var boundary = start
+        var sawWhitespace = !backwards && start < text.endIndex && text[start].isWhitespace
         var bytes = 0
         while backwards ? index > text.startIndex : index < text.endIndex {
             let next = backwards ? text.index(before: index) : text.index(after: index)
@@ -269,12 +322,13 @@ struct VoiceMessageSummarizer {
             index = next
             if text[index == text.endIndex ? text.index(before: index) : index].isWhitespace {
                 boundary = index
+                sawWhitespace = true
             }
         }
         if index == text.startIndex || index == text.endIndex {
             return index
         }
-        return boundary == start ? index : boundary
+        return sawWhitespace ? boundary : index
     }
     
     private static func cleanPassage<S: StringProtocol>(_ text: S) -> String {
