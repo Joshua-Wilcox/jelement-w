@@ -6,30 +6,32 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
-import Combine
 @testable import ElementX
 import Foundation
+import Synchronization
 import Testing
 
-@MainActor
 final class VoiceMessageCacheTests {
-    private var voiceMessageCache: VoiceMessageCache
-    private var mediaSource: MediaSourceProxy
-    private let fileManager: FileManager
+    private let voiceMessageCache: VoiceMessageCache
+    private let fileProtectionSpy: FileProtectionSpy
+    private let mediaSource: MediaSourceProxy
+    private let fileManager = FileManager.default
     
-    private let someURL = URL.mockMXCAudio
     private let testFilename = "test-file"
     private let mpeg4aacFileExtension = "m4a"
-    private let testTemporaryDirectory = URL.temporaryDirectory.appendingPathComponent("test-voice-messsage-cache")
+    private let testTemporaryDirectory = URL.temporaryDirectory.appendingPathComponent("test-voice-message-cache")
     
     init() throws {
-        voiceMessageCache = VoiceMessageCache()
+        let spy = FileProtectionSpy()
+        fileProtectionSpy = spy
+        voiceMessageCache = VoiceMessageCache { protection, url in
+            try spy.apply(protection, to: url)
+        }
         voiceMessageCache.clearCache()
         
-        fileManager = FileManager.default
-        mediaSource = try MediaSourceProxy(url: someURL, mimeType: "audio/ogg")
+        mediaSource = try MediaSourceProxy(url: .mockMXCAudio, mimeType: "audio/ogg")
         
-        // Create the temporary directory we will use
+        try? fileManager.removeItem(at: testTemporaryDirectory)
         try fileManager.createDirectory(at: testTemporaryDirectory, withIntermediateDirectories: true)
     }
     
@@ -38,12 +40,11 @@ final class VoiceMessageCacheTests {
         try? fileManager.removeItem(at: testTemporaryDirectory)
     }
     
-    @Test
+    @Test("The cached file URL is returned only after storing the audio file with complete protection")
     func fileURL() throws {
-        // If the file is not already in the cache, no URL is expected
         #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        #expect(fileProtectionSpy.requests.isEmpty)
         
-        // If the file is present in the cache, its URL must be returned
         let temporaryFileURL = try createTemporaryFile(named: testFilename, withExtension: mpeg4aacFileExtension)
         guard case .success(let cachedURL) = voiceMessageCache.cache(mediaSource: mediaSource, using: temporaryFileURL, move: true) else {
             Issue.record("A success is expected")
@@ -51,11 +52,13 @@ final class VoiceMessageCacheTests {
         }
         
         #expect(cachedURL == voiceMessageCache.fileURL(for: mediaSource))
+        try expectCompleteFileProtection(at: cachedURL)
     }
     
-    @Test
+    @Test("Caching fails for files without the preferred extension")
     func cacheInvalidFileExtension() throws {
-        // An error should be raised if the file extension is not "m4a"
+        #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        
         let mpegFileURL = try createTemporaryFile(named: testFilename, withExtension: "mpg")
         guard case .failure(let error) = voiceMessageCache.cache(mediaSource: mediaSource, using: mpegFileURL, move: true) else {
             Issue.record("An error is expected")
@@ -63,38 +66,112 @@ final class VoiceMessageCacheTests {
         }
         
         #expect(error == .invalidFileExtension)
+        #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        #expect(fileProtectionSpy.requests.isEmpty)
     }
     
-    @Test
+    @Test("Copying into the cache keeps the source file and applies complete protection")
     func cacheCopy() throws {
         let fileURL = try createTemporaryFile(named: testFilename, withExtension: mpeg4aacFileExtension)
+        #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        #expect(fileManager.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        
         guard case .success(let cacheURL) = voiceMessageCache.cache(mediaSource: mediaSource, using: fileURL, move: false) else {
             Issue.record("A success is expected")
             return
         }
         
-        // The source file must remain in its original location
-        #expect(fileManager.fileExists(atPath: fileURL.path()))
-        // A copy must be present in the cache
-        #expect(fileManager.fileExists(atPath: cacheURL.path()))
+        #expect(fileManager.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        #expect(fileManager.fileExists(atPath: cacheURL.path(percentEncoded: false)))
+        try expectCompleteFileProtection(at: cacheURL)
     }
     
-    @Test
+    @Test("Moving into the cache removes the source file and applies complete protection")
     func cacheMove() throws {
         let fileURL = try createTemporaryFile(named: testFilename, withExtension: mpeg4aacFileExtension)
+        #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        #expect(fileManager.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        
         guard case .success(let cacheURL) = voiceMessageCache.cache(mediaSource: mediaSource, using: fileURL, move: true) else {
             Issue.record("A success is expected")
             return
         }
         
-        // The file must have been moved
-        #expect(!fileManager.fileExists(atPath: fileURL.path()))
-        #expect(fileManager.fileExists(atPath: cacheURL.path()))
+        #expect(!fileManager.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        #expect(fileManager.fileExists(atPath: cacheURL.path(percentEncoded: false)))
+        try expectCompleteFileProtection(at: cacheURL)
+    }
+    
+    @Test("Caching fails and removes the destination file when applying complete file protection throws")
+    func cacheProtectionFailure() throws {
+        let fileURL = try createTemporaryFile(named: testFilename, withExtension: mpeg4aacFileExtension)
+        #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        #expect(fileProtectionSpy.requests.isEmpty)
+        
+        fileProtectionSpy.failNextProtection()
+        guard case .failure(let error) = voiceMessageCache.cache(mediaSource: mediaSource, using: fileURL, move: false) else {
+            Issue.record("An error is expected")
+            return
+        }
+        
+        #expect(error == .failedStoringFileInCache)
+        #expect(voiceMessageCache.fileURL(for: mediaSource) == nil)
+        #expect(fileProtectionSpy.requests.map(\.protection) == [.complete])
+        let destinationURL = try #require(fileProtectionSpy.requests.first?.url)
+        #expect(!fileManager.fileExists(atPath: destinationURL.path(percentEncoded: false)))
     }
     
     private func createTemporaryFile(named filename: String, withExtension fileExtension: String) throws -> URL {
         let temporaryFileURL = testTemporaryDirectory.appendingPathComponent(filename).appendingPathExtension(fileExtension)
         try Data().write(to: temporaryFileURL)
         return temporaryFileURL
+    }
+    
+    private func expectCompleteFileProtection(at url: URL) throws {
+        #expect(fileProtectionSpy.requests == [.init(protection: .complete, url: url)])
+        // Simulator volumes do not persist or report hardware data-protection classes.
+        #if !targetEnvironment(simulator)
+        let attributes = try fileManager.attributesOfItem(atPath: url.path(percentEncoded: false))
+        #expect(attributes[.protectionKey] as? FileProtectionType == .complete)
+        #endif
+    }
+}
+
+private nonisolated struct FileProtectionRequest: Equatable, Sendable {
+    let protection: FileProtectionType
+    let url: URL
+}
+
+private nonisolated enum FileProtectionSpyError: Error {
+    case failed
+}
+
+private final nonisolated class FileProtectionSpy: Sendable {
+    private struct State {
+        var requests: [FileProtectionRequest] = []
+        var shouldFail = false
+    }
+    
+    private let state = Mutex(State())
+    
+    var requests: [FileProtectionRequest] {
+        state.withLock { $0.requests }
+    }
+    
+    func failNextProtection() {
+        state.withLock { $0.shouldFail = true }
+    }
+    
+    func apply(_ protection: FileProtectionType, to url: URL) throws {
+        let shouldFail = state.withLock { state in
+            state.requests.append(.init(protection: protection, url: url))
+            let shouldFail = state.shouldFail
+            state.shouldFail = false
+            return shouldFail
+        }
+        if shouldFail {
+            throw FileProtectionSpyError.failed
+        }
+        try VoiceMessageCache.applyFileProtection(protection, to: url)
     }
 }

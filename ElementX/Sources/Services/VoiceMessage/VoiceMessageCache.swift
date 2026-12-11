@@ -9,7 +9,10 @@
 import Foundation
 
 final nonisolated class VoiceMessageCache: VoiceMessageCacheProtocol {
+    typealias FileProtectionSetter = @Sendable (FileProtectionType, URL) throws -> Void
+    
     private let preferredFileExtension = "m4a"
+    private let fileProtectionSetter: FileProtectionSetter
     private var temporaryFilesFolderURL: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("media/voice-message")
     }
@@ -18,6 +21,12 @@ final nonisolated class VoiceMessageCache: VoiceMessageCacheProtocol {
         // Make sure the directory exist
         setupTemporaryFilesFolder()
         return temporaryFilesFolderURL.appendingPathComponent("voice-message-recording").appendingPathExtension(preferredFileExtension)
+    }
+    
+    init(fileProtectionSetter: @escaping FileProtectionSetter = { protection, url in
+        try VoiceMessageCache.applyFileProtection(protection, to: url)
+    }) {
+        self.fileProtectionSetter = fileProtectionSetter
     }
     
     func fileURL(for mediaSource: MediaSourceProxy) -> URL? {
@@ -49,6 +58,12 @@ final nonisolated class VoiceMessageCache: VoiceMessageCacheProtocol {
         }
     }
     
+    static func applyFileProtection(_ protection: FileProtectionType, to url: URL) throws {
+        // NSURL's protection setter fails with Cocoa 513 on the iOS 27 simulator.
+        try FileManager.default.setAttributes([.protectionKey: protection],
+                                              ofItemAtPath: url.path(percentEncoded: false))
+    }
+    
     // MARK: - Private
     
     private func setupTemporaryFilesFolder() {
@@ -67,7 +82,13 @@ final nonisolated class VoiceMessageCache: VoiceMessageCacheProtocol {
         } else {
             try FileManager.default.copyItem(at: source, to: destination)
         }
-        try (destination as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+        do {
+            try fileProtectionSetter(.complete, destination)
+        } catch {
+            // Do not leave an unprotected file behind as a readable cache hit.
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
     }
     
     private func cacheURL(for mediaSource: MediaSourceProxy) -> URL {
