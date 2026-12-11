@@ -33,6 +33,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     private var localContactOwnerID = ""
     private weak var searchIndex: RoomSummaryProvider?
     private var searchRoomIDs: [String] = []
+    private var knownKnockRoomIDs: Set<String> = []
     private var beeperPresentations: [String: BeeperRoomPresentation] = [:]
     private let userSettings: UserSettings
     private let baseFilter: [RoomListEntriesDynamicFilterKind]
@@ -196,6 +197,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         store.changes.sink { [weak self] in self?.publishRooms() }.store(in: &cancellables)
         searchIndex?.roomListPublisher.sink { [weak self] summaries in
             self?.refreshLocalSearch(using: summaries)
+            self?.refreshKnockRoomIDs(using: summaries)
         }.store(in: &cancellables)
         publishRooms()
     }
@@ -209,7 +211,23 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         if usesBeeperRoomPresentation {
             publishRooms()
         }
-        
+        applyFilter(filter)
+    }
+    
+    // MARK: - Private
+    
+    private func refreshKnockRoomIDs(using rooms: [RoomSummary]) {
+        guard scope == .inbox else { return }
+        let identifiers = Set(rooms.compactMap { room -> String? in
+            if case .knock? = room.joinRequestType { return room.id }
+            return nil
+        })
+        guard identifiers != knownKnockRoomIDs else { return }
+        knownKnockRoomIDs = identifiers
+        if let currentFilter { applyFilter(currentFilter) }
+    }
+    
+    private func applyFilter(_ filter: RoomSummaryProviderFilter) {
         switch filter {
         case .excludeAll:
             _ = listUpdatesSubscriptionResult?.controller().setFilter(kind: .none)
@@ -221,13 +239,14 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
                 rustFilters.append(.identifiers(identifiers: Array(roomIDs)))
             }
             if scope == .inbox, userSettings.app.lowPriorityFilterEnabled, !filters.contains(.lowPriority) {
-                rustFilters.append(.nonLowPriority)
+                // The FFI has an invite predicate but no knock predicate; the full index supplies those IDs.
+                var visibleMemberships: [RoomListEntriesDynamicFilterKind] = [.nonLowPriority, .invite]
+                if !knownKnockRoomIDs.isEmpty { visibleMemberships.append(.identifiers(identifiers: knownKnockRoomIDs.sorted())) }
+                rustFilters.append(.any(filters: visibleMemberships))
             }
             _ = listUpdatesSubscriptionResult?.controller().setFilter(kind: .all(filters: rustFilters))
         }
     }
-    
-    // MARK: - Private
     
     private func refreshLocalSearch(using summaries: [RoomSummary]) {
         guard case let .search(query) = currentFilter else { return }

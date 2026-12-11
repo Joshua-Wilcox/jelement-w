@@ -106,6 +106,7 @@ struct HomeScreenViewState: BindableState {
     var roomListMode: HomeScreenRoomListMode = .awaitingCachedRooms
     
     var pendingRoomActions: Set<String> = []
+    var pendingTagRoomIDs: Set<String> = []
     var lowPriorityEnabled = false
     
     var hasPendingInvitations = false
