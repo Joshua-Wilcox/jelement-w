@@ -1185,14 +1185,17 @@ class ClientProxy: ClientProxyProtocol {
     
     private func startClassicSync() {
         guard classicSyncTask == nil else { return }
-        startBeeperMetadataSync()
+        let (anchors, observer) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        startBeeperMetadataSync(anchors: anchors)
         if !roomSummaryProvider.statePublisher.value.isLoaded {
             loadingStateSubject.send(.loading)
         }
         
         classicSyncTask = Task { [weak self, client] in
+            defer { observer.finish() }
             while !Task.isCancelled {
-                let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] _ in
+                let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] response in
+                    observer.yield(response.nextBatch)
                     self?.didReceiveClassicSync()
                 }
                 let sync = client.syncV2(settings: .init(), listener: listener)
@@ -1220,49 +1223,54 @@ class ClientProxy: ClientProxyProtocol {
         }
     }
     
-    private func startBeeperMetadataSync() {
+    private func startBeeperMetadataSync(anchors: AsyncStream<String>) {
         beeperMetadataTask = Task { [weak self, client] in
             var metadata = BeeperRoomMetadata()
-            var since: String?
+            var coverage = BeeperSyncCoverage()
             let network = URLSession(configuration: .ephemeral)
             defer { network.invalidateAndCancel() }
             
-            while !Task.isCancelled {
-                do {
-                    let session = try client.session()
-                    var components = URLComponents()
-                    components.scheme = "https"
-                    components.host = "matrix.beeper.com"
-                    components.path = "/_matrix/client/v3/sync"
-                    components.queryItems = [
-                        .init(name: "filter", value: BeeperRoomMetadata.syncFilter),
-                        .init(name: "timeout", value: since == nil ? "0" : "30000"),
-                        .init(name: "set_presence", value: "offline")
-                    ]
-                    if let since {
-                        components.queryItems?.append(.init(name: "since", value: since))
+            for await processedAnchor in anchors {
+                guard !Task.isCancelled else { return }
+                let since = coverage.since
+                repeat {
+                    do {
+                        let session = try client.session()
+                        var components = URLComponents()
+                        components.scheme = "https"
+                        components.host = "matrix.beeper.com"
+                        components.path = "/_matrix/client/v3/sync"
+                        components.queryItems = [
+                            .init(name: "filter", value: BeeperRoomMetadata.syncFilter),
+                            .init(name: "timeout", value: "0"),
+                            .init(name: "set_presence", value: "offline")
+                        ]
+                        if let since {
+                            components.queryItems?.append(.init(name: "since", value: since))
+                        }
+                        guard let url = components.url else { return }
+                        var request = URLRequest(url: url)
+                        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+                        let (data, response) = try await network.data(for: request)
+                        try Task.checkCancellation()
+                        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                            throw URLError(.badServerResponse)
+                        }
+                        let update = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: data)
+                        coverage.didCover(processedAnchor)
+                        let presentations = metadata.apply(update, ownUserID: session.userId)
+                        guard let self else { return }
+                        mainRoomSummaryProvider.setBeeperPresentations(presentations)
+                        secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
+                        allRoomSummaryProvider.setBeeperPresentations(presentations)
+                        searchRoomSummaryProvider.setBeeperPresentations(presentations)
+                        break
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        MXLog.verbose("Beeper room metadata sync failed")
+                        try? await Task.sleep(for: .seconds(10))
                     }
-                    guard let url = components.url else { return }
-                    var request = URLRequest(url: url)
-                    request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-                    let (data, response) = try await network.data(for: request)
-                    try Task.checkCancellation()
-                    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                        throw URLError(.badServerResponse)
-                    }
-                    let update = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: data)
-                    since = update.nextBatch
-                    let presentations = metadata.apply(update, ownUserID: session.userId)
-                    guard let self else { return }
-                    mainRoomSummaryProvider.setBeeperPresentations(presentations)
-                    secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
-                    allRoomSummaryProvider.setBeeperPresentations(presentations)
-                    searchRoomSummaryProvider.setBeeperPresentations(presentations)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    MXLog.verbose("Beeper room metadata sync failed")
-                    try? await Task.sleep(for: .seconds(10))
-                }
+                } while !Task.isCancelled
             }
         }
     }
