@@ -83,6 +83,10 @@ final class JelementFeatureSmokeTests: XCTestCase {
         
         // Unwind back to the chats list.
         tapBackButton(labeled: "People", in: app)
+        let cancelSearch = app.navigationBars.buttons.matching(NSPredicate(format: "label == 'Cancel' OR label == 'Close'")).firstMatch
+        if cancelSearch.exists, cancelSearch.isHittable {
+            cancelSearch.tap(.center)
+        }
         tapBackButton(labeled: "Room info", in: app)
         tapBackButton(labeled: "Chat", in: app)
         if UIDevice.current.userInterfaceIdiom == .phone {
@@ -96,7 +100,8 @@ final class JelementFeatureSmokeTests: XCTestCase {
     func testGlobalSearchBreadcrumbsAndRoomNavigation() {
         let app = Application.launchForSmokeTest(.jelementSmokeSession)
         
-        let searchTab = app.buttons[A11yIdentifiers.homeTabs.search].firstMatch
+        let searchTab = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                         A11yIdentifiers.homeTabs.search, "Search")).firstMatch
         XCTAssertTrue(searchTab.waitForExistence(timeout: Constants.timeout))
         searchTab.tap(.center)
         
@@ -112,12 +117,12 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(matchingRoom.waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(nonMatchingRoom.exists)
         
-        let messagesSegment = app.buttons["Messages"].firstMatch
+        let messagesSegment = app.segmentedControls.buttons["Messages"].firstMatch
         XCTAssertTrue(messagesSegment.waitForExistence(timeout: Constants.timeout))
         messagesSegment.tap(.center)
         XCTAssertTrue(element(containing: "Second Foundation telemetry check.", in: app).waitForExistence(timeout: Constants.timeout))
         
-        let chatsSegment = app.buttons["Chats"].firstMatch
+        let chatsSegment = app.segmentedControls.buttons["Chats"].firstMatch
         XCTAssertTrue(chatsSegment.waitForExistence(timeout: Constants.timeout))
         chatsSegment.tap(.center)
         XCTAssertTrue(matchingRoom.waitForExistence(timeout: Constants.timeout))

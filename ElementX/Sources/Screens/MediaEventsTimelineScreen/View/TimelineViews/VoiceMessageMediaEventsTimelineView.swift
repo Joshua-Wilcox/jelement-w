@@ -23,6 +23,7 @@ struct VoiceMessageMediaEventsTimelineView: View {
         VoiceMessageRoomTimelineContent(timelineItem: timelineItem,
                                         playerState: playerState,
                                         transcriptionState: transcriptionState)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(L10n.commonVoiceMessage)
             .frame(maxWidth: .infinity, alignment: .leading)
             .bubbleBackground(isOutgoing: timelineItem.isOutgoing,
