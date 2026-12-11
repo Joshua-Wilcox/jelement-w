@@ -9,8 +9,8 @@
 import Foundation
 import MatrixRustSDK
 
-struct ComposerDraftProxy: Equatable {
-    enum ComposerDraftType: Equatable {
+nonisolated struct ComposerDraftProxy: Equatable, Sendable {
+    enum ComposerDraftType: Equatable, Sendable {
         case newMessage
         case reply(eventID: String)
         case edit(eventID: String)
@@ -56,19 +56,27 @@ extension ComposerDraftProxy {
 }
 
 enum ComposerDraftServiceError: Error {
+    case cancelledLoad
+    case inactiveSession
     case failedToLoadDraft
     case failedToLoadReply
     case failedToSaveDraft
     case failedToClearDraft
 }
 
+typealias ComposerSendCompletion = @MainActor (_ accepted: Bool) -> Void
+
 // sourcery: AutoMockable
 protocol ComposerDraftServiceProtocol {
-    func saveDraft(_ draft: ComposerDraftProxy) async -> Result<Void, ComposerDraftServiceError>
+    /// Enqueues a save or clear in invocation order for this composer.
+    @discardableResult
+    func persistDraft(_ draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>
+    func beginSend() -> UUID
+    /// Returns whether this send still owns draft persistence for the composer scope.
+    func finishSend(id: UUID) -> Bool
     func saveVolatileDraft(_ draft: ComposerDraftProxy)
     func loadDraft() async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>
     func loadVolatileDraft() -> ComposerDraftProxy?
-    func clearDraft() async -> Result<Void, ComposerDraftServiceError>
     func clearVolatileDraft()
     func getReply(eventID: String) async -> Result<TimelineItemReply, ComposerDraftServiceError>
 }

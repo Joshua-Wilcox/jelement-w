@@ -260,12 +260,13 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     func process(composerAction: ComposerToolbarViewModelAction) {
         switch composerAction {
-        case .sendMessage(let message, let html, let mode, let intentionalMentions):
+        case .sendMessage(let message, let html, let mode, let intentionalMentions, let completion):
             Task {
                 await sendCurrentMessage(message,
                                          html: html,
                                          mode: mode,
-                                         intentionalMentions: intentionalMentions)
+                                         intentionalMentions: intentionalMentions,
+                                         completion: completion)
             }
         case .editLastMessage:
             editLastMessage()
@@ -797,43 +798,53 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         actionsSubject.send(.displayRoom(roomID: resolvedAlias.roomId, via: resolvedAlias.servers))
     }
     
-    private func sendCurrentMessage(_ message: String, html: String?, mode: ComposerMode, intentionalMentions: IntentionalMentions) async {
+    private func sendCurrentMessage(_ message: String,
+                                    html: String?,
+                                    mode: ComposerMode,
+                                    intentionalMentions: IntentionalMentions,
+                                    completion: ComposerSendCompletion) async {
         guard !message.isEmpty else {
             fatalError("This message should never be empty")
         }
         
+        let result: Result<Void, TimelineProxyError>
         switch mode {
         case .reply(let eventID, _, _):
-            await timelineController.sendMessage(message,
-                                                 html: html,
-                                                 inReplyToEventID: eventID,
-                                                 intentionalMentions: intentionalMentions)
+            result = await timelineController.sendMessage(message,
+                                                          html: html,
+                                                          inReplyToEventID: eventID,
+                                                          intentionalMentions: intentionalMentions)
         case .edit(let originalEventOrTransactionID, .default):
-            await timelineController.edit(originalEventOrTransactionID,
-                                          message: message,
-                                          html: html,
-                                          intentionalMentions: intentionalMentions)
+            result = await timelineController.edit(originalEventOrTransactionID,
+                                                   message: message,
+                                                   html: html,
+                                                   intentionalMentions: intentionalMentions)
         case .edit(let originalEventOrTransactionID, .addCaption),
              .edit(let originalEventOrTransactionID, .editCaption):
-            await timelineController.editCaption(originalEventOrTransactionID,
-                                                 message: message,
-                                                 html: html,
-                                                 intentionalMentions: intentionalMentions)
+            result = await timelineController.editCaption(originalEventOrTransactionID,
+                                                          message: message,
+                                                          html: html,
+                                                          intentionalMentions: intentionalMentions)
         case .default:
             switch slashCommand(message: message) {
             case .join:
                 await handleJoinCommand(message: message)
+                completion(false)
+                scrollToBottom()
+                return
             case .none:
-                await timelineController.sendMessage(message,
-                                                     html: html,
-                                                     inReplyToEventID: nil,
-                                                     intentionalMentions: intentionalMentions)
+                result = await timelineController.sendMessage(message,
+                                                              html: html,
+                                                              inReplyToEventID: nil,
+                                                              intentionalMentions: intentionalMentions)
             }
         case .recordVoiceMessage, .previewVoiceMessage:
             MXLog.error("Ignoring sendCurrentMessage with invalid composer mode: \(mode)")
+            completion(false)
             return
         }
         
+        completion((try? result.get()) != nil)
         scrollToBottom()
     }
     

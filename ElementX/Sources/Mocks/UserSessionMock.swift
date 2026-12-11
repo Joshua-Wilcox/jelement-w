@@ -14,6 +14,7 @@ struct UserSessionMockConfiguration {
     var voiceMessageTranscriptionService: VoiceMessageTranscriptionServiceProtocol?
     var userSettings: UserSettings = .mock()
     var userHooks = UserHooks()
+    var composerDraftPreviews = ComposerDraftPreviewStore()
     var contentScannerService: ContentScannerServiceProtocol?
     var liveLocationService: LiveLocationServiceProtocol = LiveLocationServiceMock(.init())
     var notificationService: NotificationServiceProtocol = NotificationServiceMock(.init())
@@ -27,6 +28,7 @@ struct UserSessionMockConfiguration {
         clientProxy = configuration.clientProxy
         userSettings = configuration.userSettings
         userHooks = configuration.userHooks
+        composerDraftPreviews = configuration.composerDraftPreviews
         callbacks = .init()
         
         mediaProvider = MediaProviderMock(.init())
