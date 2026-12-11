@@ -265,3 +265,34 @@ No credential is currently required for independent implementation. Keep unanswe
 - Evaluate thousands of rooms/long histories/offline cache start, background/resume/second-device updates, battery and scrolling. Simulator fixtures are synthetic, not a real Beeper performance benchmark.
 - CI secrets/runner configuration remain outside product implementation; record normal Tests package-resolution failure and unavailable Enterprise/Codecov tokens. No credentials in logs or documents.
 - Unknown shared bookmark/customization/reminder/draft/label/merge semantics and bridged new-chat APIs remain work, not shipped parity. Send Later requires originating device running/online; no silent background-delivery promise.
+
+## Program paused for phone checkpoint — 11 December 2026
+
+The user explicitly paused wider delivery. No new agents or features are authorized until resumed. All delegates stopped; completed archive/draft repair commits are preserved. The final relation-classification research was interrupted cleanly with no uncommitted work.
+
+| Work | Exact preserved head | Status |
+| --- | --- | --- |
+| PR28, t3/conversation-appearance | bc969795f6d6d3eb111414fb3ce634475df51e3c | Open; compact bubbles/reactions and parent review fixes included in phone branch |
+| PR29, t3/beeper-archive-projection | e727ec32f136202748a98a92010e33c6a9d5d6fb | HELD, not merged; fresh review still has placement/retry/encrypted-classification defects |
+| PR30, t3/local-draft-preview-index | dce01b609d909d3630452dbe72b9b174e5d659e8 | HELD, not merged; cross-window identical retyping, repeated restoration invalidation and cancelled voice-reply persistence remain |
+| PR31, t3/inbox-low-priority-actions | 234b4e3c309ef4d3e59403a2c74c7909b4fdb4e3 | Open; original foundation passed58 focused unit tests and2 light UI cases |
+| beeper-ux/inbox-foundation-review-base | 7fdfe087c1a201c0390ed2c21a5ee6c030e29032 | Parent tag-echo/invite/knock repairs preserved on origin; included in phone branch |
+| beeper-ux/inbox-presentation | 11c3557b2f4690d54c586a9988b85ca54251aa79 | Phone checkpoint; includes PR28+PR31+7fd repairs and the test-macro correction; no PR29/30 |
+
+All four PRs have failing hosted Tests/Enterprise checks from the known missing runner SDK and credentials. No green remote CI claim. The first combined simulator app compiled, but its unit-test build stopped on the new key-path #expect diagnostic, now corrected to a closure. The new parent repairs have not received a passing combined unit run. Dark/large Home rendered; dark/AX interactive startup stalled. Golden snapshots require27.2.
+
+Useful scratch and evidence are committed on origin/beeper-ux/inbox-presentation under docs/beeper-research/paused-wip: unintegrated swipe prototypes (.swift.txt, outside app targets), public reference images/metadata,58-test summary and synthetic Home screenshots, plus exact held-review findings. No swipe/grid/draft/archive feature should be inferred from saved prototypes or unreachable preview components. Treat all /private/tmp caches and full build logs as disposable on reboot. The local .sdk-build/matrix-rust-sdk is unchanged and both native slices verified. Signing/team/bundle IDs/entitlements unchanged.
+
+### Resume explicitly next session
+
+1. Fetch origin and read this pause section plus the saved held-review-findings.md from origin/beeper-ux/inbox-presentation. Check actual branch/PR heads before editing.
+2. Keep PR29/30 held. Resolve the six archive and three draft re-check cases with deterministic tests, then build/test before merge. Relation-aware SDK classification research is incomplete; no Rust change has been made.
+3. For inbox work, start from origin/beeper-ux/inbox-presentation; it contains7fd and the #expect closure correction. Run XcodeGen and regenerate Sourcery/SwiftGen after stacking. Finish focused unit and runtime checks before publishing the remaining presentation work.
+4. Restore build caches if absent: follow worktree-pilot.md, link/verify the persistent local FLOE SDK, then regenerate the project. Reuse one build slot. Do not assume /private/tmp products still exist.
+5. Resume the broader goal only on user instruction. Never merge develop or push upstream; integration currently contains research only, and held features remain excluded.
+
+### Phone delivery verified
+
+`ElementX`, Debug, iOS device build succeeded at phone branch commit11c3557b2f4690d54c586a9988b85ca54251aa79 using the verified local FLOE device slice and unchanged signing. Installed successfully on Josh’s iPhone15ProMax, bundle com.joshwilcox.elementx. The retry used the program DerivedData/SourcePackages after the older cache failed stale YbridOgg/YbridOpus module resolution. App launch was requested without console capture. All simulators were shut down. Device build success is not a claim of live cross-client behavior or a passing combined unit run.
+
+Checked-out branch for Xcode Cmd+R is beeper-ux/inbox-presentation. Visible changes: blue/neutral compact tail-free conversation bubbles, wrapping reactions/larger targets, Low Priority filter/context actions and failure-aware inbox read/favourite operations with7fd tag confirmation fixes. The unintegrated pin grid, swipe preferences, archive and draft previews are not reachable delivered features.
