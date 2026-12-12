@@ -171,7 +171,7 @@ final class HomeScreenViewModelTests {
     }
     
     @Test("Home can retry unavailable labels without showing stale chats")
-    func retryLabels() throws {
+    func retryLabels() async throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = InboxLabelStore(file: url)
@@ -182,13 +182,21 @@ final class HomeScreenViewModelTests {
         setupViewModel(staticRoomSummaryProvider: index, labels: store)
         context.send(viewAction: .showInbox(.folder(.label(label.id))))
         try Data("invalid".utf8).write(to: url)
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.isEmpty && $0.bindings.filtersState.isFilterActive(.unanswered) }
+        context.filtersState.activateFilter(.unanswered)
+        try await filtered.fulfill()
         store.reload()
         #expect(context.viewState.labelReadError)
         #expect(context.viewState.rooms.isEmpty)
         #expect(context.viewState.folderNotice == .labelsUnavailable)
+        #expect(context.viewState.showsFolderEmptyState)
         try saved.write(to: url)
         context.send(viewAction: .reloadLabels)
         #expect(!context.viewState.labelReadError)
+        #expect(!context.viewState.showsFolderEmptyState)
+        let restored = deferFulfillment(context.$viewState) { !$0.rooms.isEmpty }
+        context.filtersState.clearFilters()
+        try await restored.fulfill()
         #expect(context.viewState.rooms.map(\.id) == ["a"])
     }
     

@@ -216,12 +216,16 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistEmptyLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_empty_label_ios") }
   /// No pinned chats
   internal static var screenRoomlistEmptyPinsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_empty_pins_ios") }
+  /// No unanswered DMs
+  internal static var screenRoomlistEmptyUnansweredIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_empty_unanswered_ios") }
   /// Couldn’t update this chat. Please try again.
   internal static var screenRoomlistErrorUpdateChat: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_error_update_chat") }
   /// DMs
   internal static var screenRoomlistFilterDirectIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_direct_ios") }
   /// Groups
   internal static var screenRoomlistFilterGroupsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_groups_ios") }
+  /// Unanswered
+  internal static var screenRoomlistFilterUnansweredIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_unanswered_ios") }
   /// Move earlier
   internal static var screenRoomlistMoveEarlierIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_earlier_ios") }
   /// Move later
@@ -234,6 +238,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistPinHintIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_pin_hint_ios") }
   /// Unarchive
   internal static var screenRoomlistRestoreIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_restore_ios") }
+  /// Direct chats appear here when the latest message is from the other person, even after you’ve read it.
+  internal static var screenRoomlistUnansweredHintIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_unanswered_hint_ios") }
   /// Waiting for this chat to sync. You can retry the same change while other actions remain available.
   internal static var screenRoomlistWaitingForSyncIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_waiting_for_sync_ios") }
   /// Search for chats and messages

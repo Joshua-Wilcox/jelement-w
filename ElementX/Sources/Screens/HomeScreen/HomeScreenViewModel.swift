@@ -47,8 +47,10 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private var usingIndex = false
     private var shouldUseIndex: Bool {
         if state.inFolder { return true }
+        guard !state.bindings.isSearchFieldFocused, spaceFilterSubject.value == nil else { return false }
+        if state.bindings.filtersState.isFilterActive(.unanswered) { return true }
         // Classic sync has the complete index. Rust categories do not include bridged DM overrides.
-        guard state.supportsArchive, !state.bindings.isSearchFieldFocused, spaceFilterSubject.value == nil else { return false }
+        guard state.supportsArchive else { return false }
         let filters = state.bindings.filtersState.activeFilters
         return filters.contains(.people) || filters.contains(.rooms) || filters.contains(.unreads)
     }

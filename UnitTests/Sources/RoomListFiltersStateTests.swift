@@ -31,7 +31,7 @@ final class RoomListFiltersStateTests {
         state.activateFilter(.unreads)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.unreads])
-        #expect(state.availableFilters == [.favourites, .people, .rooms, .lowPriority])
+        #expect(state.availableFilters == [.unanswered, .favourites, .people, .rooms, .lowPriority])
         state.deactivateFilter(.unreads)
         #expect(!state.isFiltering)
         #expect(state.activeFilters == [])
@@ -43,7 +43,7 @@ final class RoomListFiltersStateTests {
         state.activateFilter(.people)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.people])
-        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
+        #expect(state.availableFilters == [.unreads, .unanswered, .favourites, .lowPriority])
         
         state.deactivateFilter(.people)
         #expect(!state.isFiltering)
@@ -73,15 +73,15 @@ final class RoomListFiltersStateTests {
     func clearFilters() {
         state.activateFilter(.people)
         #expect(state.activeFilters == [.people])
-        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
+        #expect(state.availableFilters == [.unreads, .unanswered, .favourites, .lowPriority])
         
         state.activateFilter(.unreads)
         #expect(state.activeFilters == [.people, .unreads])
-        #expect(state.availableFilters == [.favourites, .lowPriority])
+        #expect(state.availableFilters == [.unanswered, .favourites, .lowPriority])
         
         state.activateFilter(.favourites)
         #expect(state.activeFilters == [.people, .unreads, .favourites])
-        #expect(state.availableFilters == [])
+        #expect(state.availableFilters == [.unanswered])
         
         state.clearFilters()
         #expect(!state.isFiltering)
@@ -93,7 +93,7 @@ final class RoomListFiltersStateTests {
     func order() {
         state.activateFilter(.favourites)
         #expect(state.activeFilters == [.favourites])
-        #expect(state.availableFilters == [.unreads, .people, .rooms])
+        #expect(state.availableFilters == [.unreads, .unanswered, .people, .rooms])
         
         state.deactivateFilter(.favourites)
         #expect(state.activeFilters == [])
@@ -122,7 +122,7 @@ final class RoomListFiltersStateTests {
         #expect(state.availableFilters == [.invites] + filtersWithoutInvites)
         
         state.activateFilter(.unreads)
-        #expect(state.availableFilters == [.favourites, .people, .rooms, .lowPriority])
+        #expect(state.availableFilters == [.unanswered, .favourites, .people, .rooms, .lowPriority])
         
         state.deactivateFilter(.unreads)
         state.hasInvites = false
@@ -130,6 +130,23 @@ final class RoomListFiltersStateTests {
         
         state.hasInvites = nil
         #expect(state.availableFilters == defaultFilters)
+    }
+    
+    @Test("Unanswered excludes groups and invites and clears when a Space is selected")
+    func unanswered() {
+        #expect(state.availableFilters.prefix(2) == [.unreads, .unanswered])
+        state.activateFilter(.unanswered)
+        #expect(state.activeFilters == [.unanswered])
+        #expect(!state.availableFilters.contains(.rooms))
+        #expect(!state.availableFilters.contains(.invites))
+        state.activateFilter(.unreads)
+        state.isSpaceSelected = true
+        #expect(state.activeFilters == [.unreads])
+        #expect(!state.availableFilters.contains(.unanswered))
+        state.activateFilter(.unanswered)
+        #expect(state.activeFilters == [.unreads])
+        state.isSpaceSelected = false
+        #expect(state.availableFilters.contains(.unanswered))
     }
     
     // MARK: Low Priority feature flag
@@ -143,7 +160,7 @@ final class RoomListFiltersStateTests {
         
         state.activateFilter(.lowPriority)
         #expect(state.activeFilters == [.lowPriority])
-        #expect(state.availableFilters == [.unreads, .people, .rooms])
+        #expect(state.availableFilters == [.unreads, .unanswered, .people, .rooms])
     }
     
     // MARK: Mentions feature flag
@@ -154,12 +171,12 @@ final class RoomListFiltersStateTests {
         enableMentionsFeature()
         #expect(!state.isFiltering)
         #expect(state.activeFilters == [])
-        #expect(state.availableFilters == [.unreads, .mentions, .favourites, .people, .rooms, .invites, .lowPriority])
+        #expect(state.availableFilters == [.unreads, .unanswered, .mentions, .favourites, .people, .rooms, .invites, .lowPriority])
         
         state.activateFilter(.mentions)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.mentions])
-        #expect(state.availableFilters == [.unreads, .favourites, .people, .rooms, .lowPriority])
+        #expect(state.availableFilters == [.unreads, .unanswered, .favourites, .people, .rooms, .lowPriority])
     }
     
     // MARK: - Helpers

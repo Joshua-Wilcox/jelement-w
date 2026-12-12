@@ -591,6 +591,7 @@ private final class SmokeRoomSummaryBridge {
                     case .favourites: room.isFavourite
                     case .people: room.isDirect
                     case .rooms: !room.isDirect
+                    case .unanswered: room.isUnanswered
                     case .unreads: room.hasUnreadNotifications || room.isMarkedUnread
                     case .mentions: room.hasUnreadMentions
                     case .invites: room.joinRequestType?.isInvite == true
