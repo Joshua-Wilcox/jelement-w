@@ -391,6 +391,57 @@ struct RoomSummaryProviderTests {
         #expect(summaries.allSatisfy { $0.bridgedContact == nil && $0.name != contact.displayName })
     }
     
+    @Test("SDK departures and invitations withdraw stale contacts through the same provider that supplies inbox filters")
+    mutating func staleBridgePair() async throws {
+        setupProvider(scope: .fullIndex, roomListPageSize: .max, usesBeeperRoomPresentation: true)
+        let provider = try #require(roomSummaryProvider)
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let contact = UserProfile(userID: "@mira:test", displayName: "Mira Stone")
+        let id = "!trio:test"
+        provider.setBeeperPresentations([id: .direct(contact)])
+        #expect(provider.roomListPublisher.value.isEmpty)
+        
+        for (index, count) in [3, 2, 1, 0, 3, 3].enumerated() {
+            let portal = room(id: id, isDM: true)
+            let pending = index == 4
+            portal.roomInfoReturnValue.activeMembersCount = UInt64(count)
+            portal.roomInfoReturnValue.joinedMembersCount = UInt64(pending ? 2 : count)
+            portal.roomInfoReturnValue.invitedMembersCount = pending ? 1 : 0
+            portal.roomInfoReturnValue.displayName = "Raw \(index)"
+            let changed = deferFulfillment(provider.roomListPublisher) { summaries in
+                summaries.first?.room === portal
+            }
+            listener.onUpdate(roomEntriesUpdate: [.reset(values: [portal])])
+            let summaries = try await changed.fulfill()
+            let row = try #require(summaries.first)
+            let direct = count == 3 && !pending
+            #expect(row.isDM == direct)
+            #expect(row.bridgedContact == (direct ? contact : nil))
+            #expect(row.name == (direct ? "Mira Stone" : "Raw \(index)"))
+            let people = InboxFolder.inbox.rooms(in: summaries, labels: [], archive: .init(), drafts: [:], filters: [.people])
+            #expect(people.isEmpty != direct)
+        }
+    }
+    
+    @Test("A confirmed two-person portal stays direct only while both people are joined")
+    mutating func confirmedPair() async throws {
+        setupProvider(usesBeeperRoomPresentation: true)
+        let contact = UserProfile(userID: "@mira:test", displayName: "Mira Stone")
+        let pair = room(id: "!pair:test")
+        pair.roomInfoReturnValue.activeMembersCount = 2
+        pair.roomInfoReturnValue.joinedMembersCount = 2
+        let trio = room(id: "!trio:test")
+        let presentation = BeeperRoomPresentation.direct(contact, joinedMemberCount: 2)
+        roomSummaryProvider.setBeeperPresentations([pair.id(): presentation, trio.id(): presentation])
+        #expect(roomSummaryProvider.roomListPublisher.value.isEmpty)
+        let populated = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == 2 }
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: [pair, trio])])
+        let summaries = try await populated.fulfill()
+        #expect(summaries.first?.bridgedContact == contact)
+        #expect(summaries.last?.bridgedContact == nil)
+    }
+    
     @Test("Unanswered uses peer and service membership from the SDK rather than preview text")
     mutating func incomingPeers() async throws {
         setupProvider(usesBeeperRoomPresentation: true)

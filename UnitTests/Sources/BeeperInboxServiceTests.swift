@@ -141,7 +141,7 @@ struct BeeperInboxServiceTests {
         #expect(server.requests.isEmpty)
         for token in ["A", "B", "C", "D"] {
             await sync(service, token) { presentations = $0 }
-            #expect((presentations["!a"] == contact) == ["B", "D"].contains(token))
+            #expect((presentations["!a"]?.kind == contact.kind) == ["B", "D"].contains(token))
         }
     }
     

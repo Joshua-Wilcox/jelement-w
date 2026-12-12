@@ -19,11 +19,12 @@ nonisolated struct BeeperRoomPresentation: Equatable {
     
     let kind: Kind?
     var network: ChatNetwork?
+    var joinedMemberCount: UInt?
     
     static var group: Self { Self(kind: .group) }
     
-    static func direct(_ contact: UserProfile) -> Self {
-        Self(kind: .direct(contact))
+    static func direct(_ contact: UserProfile, joinedMemberCount: UInt = 3) -> Self {
+        Self(kind: .direct(contact), joinedMemberCount: joinedMemberCount)
     }
 }
 
@@ -142,7 +143,9 @@ nonisolated struct BeeperRoomMetadata {
             let kind = roomKind(ownUserID: ownUserID, directTargets: directTargets)
             let network = agreedNetwork
             guard kind != nil || network != nil else { return nil }
-            return BeeperRoomPresentation(kind: kind, network: network)
+            var presentation = BeeperRoomPresentation(kind: kind, network: network)
+            if case .direct = kind { presentation.joinedMemberCount = UInt(members.count) }
+            return presentation
         }
         
         private var agreedNetwork: ChatNetwork? {
@@ -170,9 +173,13 @@ nonisolated struct BeeperRoomMetadata {
                   directTargets.isEmpty || directTargets == [contact.id] else { return nil }
             
             // Older portals can omit both the v2 type and m.direct. The creator may be the peer.
+            let isExplicit = metadata.contains { $0.roomType == "dm" } || directTargets == [contact.id]
             if members[bridge.bot] != nil {
                 guard members.count == 3, serviceMembers.isSubset(of: [bridge.bot]) else { return nil }
-            } else if !metadata.contains(where: { $0.roomType == "dm" }), directTargets.isEmpty {
+                let corroborated = metadata.contains { $0.creator == contact.id } || serviceMembers.contains(bridge.bot) ||
+                    BeeperRoomMetadata.matchesBeeperNamespace(botID: bridge.bot, peerID: contact.id)
+                guard isExplicit || corroborated else { return nil }
+            } else if !isExplicit {
                 return nil
             }
             return .direct(contact)
@@ -198,6 +205,7 @@ nonisolated struct BeeperRoomMetadata {
         
         fileprivate enum CodingKeys: String, CodingKey {
             case bot = "bridgebot"
+            case creator
             case bridgeProtocol = "protocol"
             case legacyRoomType = "com.beeper.room_type"
             case roomType = "com.beeper.room_type.v2"
@@ -223,6 +231,7 @@ nonisolated struct BeeperRoomMetadata {
     
     fileprivate struct Bridge {
         let bot: String
+        let creator: String?
         let roomType: String?
         let isGroup: Bool
         let protocolID: String?
@@ -235,6 +244,7 @@ nonisolated struct BeeperRoomMetadata {
             guard BeeperRoomMetadata.isUserID(bot) else { return nil }
             self.bot = bot
             do {
+                creator = try content.decodeIfPresent(String.self, forKey: .creator)
                 roomType = content.contains(.roomType) ? try content.decode(String.self, forKey: .roomType) : nil
                 let legacy = content.contains(.legacyRoomType) ? try content.decode(String.self, forKey: .legacyRoomType) : nil
                 isGroup = [roomType, legacy].compactMap { $0 }.contains { $0 != "dm" }
@@ -352,7 +362,9 @@ nonisolated struct BeeperRoomMetadata {
             if type == "m.bridge" || type == "uk.half-shot.bridge" {
                 content = Content(bridge: BridgeInfo(event: container))
             } else if type == "m.direct" {
-                content = (try? container.decode(Content.self, forKey: .content)) ?? Content(bridge: nil)
+                // An unrelated malformed entry cannot erase valid targets or hide a conflicting room reference.
+                let mapping = try? container.decode([String: LossyRecord<[LossyRecord<String>]>].self, forKey: .content)
+                content = Content(bridge: nil, direct: mapping?.compactMapValues { $0.value?.compactMap(\.value) })
             } else {
                 content = try container.decode(Content.self, forKey: .content)
             }
@@ -381,13 +393,13 @@ nonisolated struct BeeperRoomMetadata {
             case serviceMembers = "service_members"
         }
         
-        fileprivate init(bridge: BridgeInfo?) {
+        fileprivate init(bridge: BridgeInfo?, direct: [String: [String]]? = nil) {
             self.bridge = bridge
             membership = nil
             displayName = nil
             avatarURL = nil
             serviceMembers = nil
-            direct = nil
+            self.direct = direct
         }
         
         init(from decoder: any Decoder) throws {
@@ -397,7 +409,7 @@ nonisolated struct BeeperRoomMetadata {
             displayName = try? content.decode(String.self, forKey: .displayName)
             avatarURL = (try? content.decode(URL.self, forKey: .avatarURL)).flatMap { $0.scheme == "mxc" ? $0 : nil }
             serviceMembers = content.contains(.serviceMembers) ? try? content.decode(Set<String>.self, forKey: .serviceMembers) : []
-            direct = try? decoder.singleValueContainer().decode([String: [String]].self)
+            direct = nil
         }
     }
 }

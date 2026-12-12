@@ -25,7 +25,7 @@ struct BeeperDirectChatTests {
     
     @Test("A legacy DM needs the joined bot when there is no other direct evidence")
     mutating func legacyType() throws {
-        let legacy = bridge(content: #"{"bridgebot":"@bot:test","com.beeper.room_type":"dm"}"#)
+        let legacy = bridge(content: #"{"bridgebot":"@bot:test","creator":"@peer:test","com.beeper.room_type":"dm"}"#)
         let initial = try apply(state: [legacy, member("@me:test"), member("@peer:test", name: "Peer")])
         #expect(initial == nil)
         let joined = try apply(timeline: [member("@bot:test")])
@@ -41,7 +41,7 @@ struct BeeperDirectChatTests {
         let initial = try apply(state: roster + [legacy, modern])
         #expect(initial == direct)
         let left = try apply(timeline: [member("@bot:test", membership: "leave")])
-        #expect(left == direct)
+        #expect(left == .direct(.init(userID: "@peer:test", displayName: "Peer"), joinedMemberCount: 2))
         let cleared = try apply(timeline: [bridge(content: "{}")])
         #expect(cleared == nil)
     }
@@ -74,7 +74,7 @@ struct BeeperDirectChatTests {
     
     @Test("Distinct protocol IDs conflict even when the bot matches and the labels are absent")
     mutating func conflictingProtocols() throws {
-        let first = bridge(content: #"{"bridgebot":"@bot:test","protocol":{"id":"one"}}"#)
+        let first = bridge(content: #"{"bridgebot":"@bot:test","creator":"@peer:test","protocol":{"id":"one"}}"#)
         let second = bridge(alias: "uk.half-shot.bridge", content: #"{"bridgebot":"@bot:test","protocol":{"id":"two"}}"#)
         let initial = try apply(state: roster + [first])
         #expect(initial == direct)
@@ -170,6 +170,43 @@ struct BeeperDirectChatTests {
         #expect(blocked["!chat:test"] == nil)
         let restored = try apply(targets: [])
         #expect(restored == direct)
+    }
+    
+    @Test("A bot field alone cannot hide a human or relabel a shrinking group", arguments: [
+        #"{"bridgebot":"@bot:test"}"#, #"{"bridgebot":"@bot:test","com.beeper.room_type":"dm"}"#
+    ])
+    mutating func unconfirmedBot(content: String) throws {
+        let ordinary = try apply(state: roster)
+        #expect(ordinary == nil)
+        let declared = try apply(timeline: [bridge(content: content)])
+        #expect(declared == nil)
+        let group = try apply(timeline: [member("@other:test")])
+        #expect(group == nil)
+        let smaller = try apply(timeline: [member("@other:test", membership: "leave")])
+        #expect(smaller == nil)
+        let corroborated = try apply(timeline: [functional("@bot:test")])
+        #expect(corroborated == direct)
+    }
+    
+    @Test("A broken mapping elsewhere preserves healthy DMs and keeps conflicts scoped to the affected room")
+    mutating func unrelatedMapping() throws {
+        let modern = bridge(content: #"{"bridgebot":"@bot:test","com.beeper.room_type.v2":"dm"}"#)
+        let initial = try apply(state: roster + [modern])
+        #expect(initial == direct)
+        let state = (roster + [bridge()]).joined(separator: ",")
+        let json = """
+        {"next_batch":"more","account_data":{"events":[{"type":"m.direct","content":{
+          "@invalid:test":false,"@peer:test":["!good:test",null],"@different:test":[false,"!conflict:test"]
+        }}]},"rooms":{"join":{
+          "!good:test":{"state":{"events":[\(state)]}},
+          "!conflict:test":{"state":{"events":[\(state)]}}
+        }}}
+        """
+        let response = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(json.utf8))
+        let result = metadata.apply(response, ownUserID: "@me:test")
+        #expect(result["!chat:test"] == direct)
+        #expect(result["!good:test"] == direct)
+        #expect(result["!conflict:test"] == nil)
     }
     
     @Test("Additional helpers cannot turn a larger conversation into a pair")

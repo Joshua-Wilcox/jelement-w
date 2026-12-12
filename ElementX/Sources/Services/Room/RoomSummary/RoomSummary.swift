@@ -68,6 +68,7 @@ nonisolated struct RoomSummary {
     
     var heroes: [UserProfile]
     let activeMembersCount: UInt
+    var joinedMembersCount: UInt?
     
     let lastMessage: AttributedString?
     let lastMessageDate: Date?
@@ -227,7 +228,13 @@ nonisolated extension RoomSummary {
             result.isDirect = false
         case .direct(let contact):
             // The SDK can observe a fourth participant or a departure before the bridge state reader.
-            guard isJoined, joinRequestType == nil, !isSpace, !isTombstoned, activeMembersCount <= 3 else { return result }
+            guard isJoined, joinRequestType == nil, !isSpace, !isTombstoned,
+                  activeMembersCount == (presentation?.joinedMemberCount ?? 3),
+                  joinedMembersCount == nil || joinedMembersCount == activeMembersCount else {
+                result.isDM = false
+                result.isDirect = false
+                return result
+            }
             result.bridgedContact = contact
             result.isDM = true
             result.isDirect = true

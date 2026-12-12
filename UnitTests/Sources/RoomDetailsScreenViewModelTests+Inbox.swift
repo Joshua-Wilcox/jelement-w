@@ -239,7 +239,7 @@ extension RoomDetailsScreenViewModelTests {
             let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: rawDM, members: members))
             initial.isDM = rawDM
             info.send(initial)
-            let chat = RoomSummary.mock(id: "chat", name: "Relay")
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3)
             setupViewModel(summaries: [chat.applying(.direct(.init(userID: peer.userID, displayName: "Contact")))], members: members)
             #expect(context.viewState.contactName == "Contact")
             #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
@@ -286,7 +286,7 @@ extension RoomDetailsScreenViewModelTests {
             let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
             initial.isDM = true
             info.send(initial)
-            let chat = RoomSummary.mock(id: "chat", name: "Relay")
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3)
             setupViewModel(summaries: [chat.applying(.direct(.init(member: RoomMemberProxyMock.mockDan)))], members: members)
             #expect(context.viewState.dmRecipientInfo == nil)
             #expect(context.viewState.contactName == "Dan")

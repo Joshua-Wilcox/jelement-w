@@ -33,7 +33,7 @@ struct RoomScreenViewModelTests {
         #expect(viewModel.context.viewState.roomAvatar == roomProxy.infoPublisher.value.avatar)
         
         let contact = UserProfile(userID: "@contact:test", displayName: "Contact", avatarURL: URL(string: "mxc://test/avatar"))
-        let summary = RoomSummary.mock(id: roomProxy.id, name: "Contact and bridge bot")
+        let summary = RoomSummary.mock(id: roomProxy.id, name: "Contact and bridge bot", activeMembersCount: 3)
         summaries.send([summary.applying(.direct(contact))])
         #expect(viewModel.context.viewState.roomTitle == "Contact")
         #expect(viewModel.context.viewState.roomAvatar == .heroes([contact]))

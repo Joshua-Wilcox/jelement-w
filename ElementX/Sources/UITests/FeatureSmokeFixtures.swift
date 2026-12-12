@@ -172,7 +172,7 @@ enum FeatureSmokeFixtures {
     
     private static func makeSmokeRooms() -> [RoomSummary] {
         let bridgedContact = UserProfile(userID: Constants.bridgedContactID, displayName: Constants.bridgedContactName)
-        let bridgedRoom = RoomSummary.mock(id: Constants.bridgedRoomID, name: "Raw Bridge Room")
+        let bridgedRoom = RoomSummary.mock(id: Constants.bridgedRoomID, name: "Raw Bridge Room", activeMembersCount: 3)
             .applying(.direct(bridgedContact))
         
         return [
