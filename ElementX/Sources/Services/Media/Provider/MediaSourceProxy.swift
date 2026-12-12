@@ -6,6 +6,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import CryptoKit
 import Foundation
 @preconcurrency import MatrixRustSDK
 
@@ -18,25 +19,43 @@ nonisolated struct MediaSourceProxy: Hashable {
     
     let url: URL!
     
+    /// Identifies a complete descriptor without retaining the serialized encryption material as a cache key.
+    let cacheIdentity: String
+    let isPlain: Bool
+    
+    private struct PlainSource: Decodable {
+        let url: String
+    }
+    
     init(source: MediaSource, mimeType: String?) {
         underlyingSource = source
         url = URL(string: underlyingSource.url())
+        let data = Data(source.toJson().utf8)
+        if let plain = try? JSONDecoder().decode(PlainSource.self, from: data), let url, plain.url == url.absoluteString {
+            isPlain = true
+            cacheIdentity = url.absoluteString
+        } else {
+            isPlain = false
+            cacheIdentity = "encrypted:" + Data(SHA256.hash(data: data)).base64EncodedString()
+        }
         self.mimeType = mimeType
     }
     
     init(url: URL, mimeType: String?) throws {
         underlyingSource = try MediaSource.fromUrl(url: url.absoluteString)
-        self.url = URL(string: underlyingSource.url())
+        self.url = url
+        isPlain = true
+        cacheIdentity = url.absoluteString
         self.mimeType = mimeType
     }
     
     // MARK: - Hashable
     
     static func == (lhs: MediaSourceProxy, rhs: MediaSourceProxy) -> Bool {
-        lhs.url == rhs.url
+        lhs.cacheIdentity == rhs.cacheIdentity
     }
     
     func hash(into hasher: inout Hasher) {
-        hasher.combine(url)
+        hasher.combine(cacheIdentity)
     }
 }

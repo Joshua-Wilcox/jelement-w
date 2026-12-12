@@ -121,7 +121,6 @@ nonisolated struct MediaUploadingPreprocessor {
         static let maximumThumbnailSize = CGSize(width: 800, height: 600)
         static let optimizedMaxPixelSize = 2048.0
         static let jpegCompressionQuality = 0.78
-        static let videoThumbnailTime = 5.0 // seconds
         static let maximumConcurrentProcessingCount = 2
         /// The XMP namespaces of Apple's and ISO gain map HDR metadata.
         static let hdrMetadataNamespaces: Set = ["http://ns.apple.com/HDRGainMap/1.0/", "http://ns.apple.com/HDRToneMap/1.0/"]
@@ -560,22 +559,30 @@ nonisolated struct MediaUploadingPreprocessor {
     
     // MARK: Video Helpers
     
+    static func firstFrame(of asset: AVURLAsset, maximumSize: CGSize) async throws -> CGImage {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = maximumSize
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        do {
+            return try await generator.image(at: .zero).image
+        } catch {
+            // An edit list can leave a gap before the first sample.
+            try Task.checkCancellation()
+            generator.requestedTimeToleranceAfter = .positiveInfinity
+            return try await generator.image(at: .zero).image
+        }
+    }
+    
     /// Generates a thumbnail for the video at the given URL
     /// - Parameter url: the video URL
     /// - Returns: the URL for the resulting thumbnail and its sizing info as an `ImageProcessingResult`
     @concurrent
     private func generateThumbnailForVideo(at url: URL) async throws(MediaUploadingPreprocessorError) -> ImageProcessingInfo {
-        let assetImageGenerator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        assetImageGenerator.appliesPreferredTrackTransform = true
-        assetImageGenerator.maximumSize = Constants.maximumThumbnailSize
-        
-        // Avoid the first frames as on a lot of videos they're black.
-        // If the specified seconds are longer than the actual video a frame close to the end of the video will be used, at AVFoundation's discretion
-        let location = CMTime(seconds: Constants.videoThumbnailTime, preferredTimescale: 1)
-        
         let cgImage: CGImage
         do {
-            cgImage = try await assetImageGenerator.image(at: location).image
+            cgImage = try await Self.firstFrame(of: AVURLAsset(url: url), maximumSize: Constants.maximumThumbnailSize)
         } catch {
             throw .failedGeneratingVideoThumbnail(error)
         }

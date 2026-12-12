@@ -24,6 +24,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var a11yLabelRedIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_red_ios") }
   /// Tag
   internal static var a11yLabelTagIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_tag_ios") }
+  /// Show video
+  internal static var a11yShowVideoIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_show_video_ios") }
   /// Pause recording
   internal static var a11yVoiceMessagePauseRecordingIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_voice_message_pause_recording_ios") }
   /// Resume recording

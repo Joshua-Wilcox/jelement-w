@@ -5287,6 +5287,7 @@ nonisolated class ContentScannerProxyMock: ContentScannerProxyProtocol, @uncheck
     }
 }
 nonisolated class ContentScannerServiceMock: ContentScannerServiceProtocol, @unchecked Sendable {
+    nonisolated(unsafe) var homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
 
     //MARK: - scanResultFromSource
 

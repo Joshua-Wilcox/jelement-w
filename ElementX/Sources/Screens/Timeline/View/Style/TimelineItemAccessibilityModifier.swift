@@ -50,6 +50,11 @@ private struct TimelineItemAccessibilityModifier: ViewModifier {
                     }
                     Text(timelineItem.localizedSendInfo)
                 })
+        case let video as VideoRoomTimelineItem:
+            // A second layout for the sender label shifts the reveal and playback targets at larger text sizes.
+            interactions(for: content
+                .accessibilityElement(children: isSelecting ? .combine : .contain)
+                .accessibilityLabel(video.sender.displayName ?? video.sender.id))
         case let timelineItem as VoiceMessageRoomTimelineItem:
             interactions(for: content
                 .accessibilityElement(children: isSelecting ? .combine : .contain)

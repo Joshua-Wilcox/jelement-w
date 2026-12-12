@@ -774,6 +774,21 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Record voice message."].waitForExistence(timeout: Constants.timeout))
     }
     
+    func testVideoPosterVisibility() {
+        let app = Application.launchForSmokeTest(.jelementSmokeHiddenVideoPoster)
+        let reveal = app.buttons["Show video"]
+        let preview = app.buttons["Video"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(preview.exists)
+        XCTAssertGreaterThanOrEqual(reveal.frame.height, 44)
+        attachScreen("Hidden video")
+        reveal.tap(.center)
+        XCTAssertTrue(preview.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(reveal.exists)
+        XCTAssertTrue(app.buttons["Record voice message."].exists)
+        attachScreen("Revealed video")
+    }
+    
     func testVoiceSummaryTranscriptDisclosure() {
         let app = Application.launchForSmokeTest(.jelementSmokeVoiceSummaryDetail, disableTimelineAccessibility: false)
         let toggle = app.buttons["voiceMessageTranscriptToggle"]

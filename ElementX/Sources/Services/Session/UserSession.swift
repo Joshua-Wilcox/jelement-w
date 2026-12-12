@@ -64,7 +64,9 @@ class UserSession: UserSessionProtocol {
         self.liveLocationService = liveLocationService
         self.notificationService = notificationService
         self.elementCallService = elementCallService
-        contentScannerService = clientProxy.contentScanner.map(ContentScannerService.init)
+        contentScannerService = clientProxy.contentScanner.map {
+            ContentScannerService(contentScannerProxy: $0, homeserverReachabilityPublisher: clientProxy.homeserverReachabilityPublisher)
+        }
         
         authErrorCancellable = clientProxy.actionsPublisher
             .receive(on: DispatchQueue.main)

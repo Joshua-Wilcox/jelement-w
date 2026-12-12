@@ -628,10 +628,10 @@ class PrepareSDKTests(unittest.TestCase):
         sdk = make_fake_sdk(self.tmp / "sdk")
         patch_dir = self.tmp / "patches"
         patch_dir.mkdir()
-        (patch_dir / "matrix-sdk-crypto.patch").write_text("--- a/a.rs\n+++ b/a.rs\n", encoding="utf-8")
-        (patch_dir / "sdk-integration-tests.patch").write_text("--- a/t.rs\n+++ b/t.rs\n", encoding="utf-8")
         test_manifest = json.loads(json.dumps(self.manifest))
         for spec in test_manifest["sdk_patches"]:
+            path = f"{spec['name']}.rs"
+            (patch_dir / spec["path"]).write_text(f"--- a/{path}\n+++ b/{path}\n", encoding="utf-8")
             spec["sha256"] = prepare_sdk.sha256_file(patch_dir / spec["path"])
 
         def fake_run(cmd: list[str], **kwargs: object) -> mock.Mock:
@@ -651,9 +651,10 @@ class PrepareSDKTests(unittest.TestCase):
                 require_pinned_checksums=False,
             )
 
-        self.assertIn("matrix-sdk-crypto", records)
         self.assertIn("sdk-integration-tests", records)
-        self.assertEqual(records["sdk-integration-tests"]["touched_paths"], ["t.rs"])
+        for spec in test_manifest["sdk_patches"]:
+            name = spec["name"]
+            self.assertEqual(records[name]["touched_paths"], [f"{name}.rs"])
 
     def test_verify_rejects_remote_stock_sdk_fallback_in_project_yml(self) -> None:
         repo = self.tmp / "stock-repo"
