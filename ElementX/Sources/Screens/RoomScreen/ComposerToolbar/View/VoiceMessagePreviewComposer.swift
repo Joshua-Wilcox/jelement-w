@@ -13,6 +13,7 @@ import Foundation
 import SwiftUI
 
 struct VoiceMessagePreviewComposer: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var playerState: AudioPlayerState
     let waveform: WaveformSource
     @ScaledMetric private var waveformLineWidth = 2.0
@@ -32,23 +33,36 @@ struct VoiceMessagePreviewComposer: View {
         return DateFormatter.elapsedTimeFormatter.string(from: elapsed)
     }
     
+    private var playbackLayout: AnyLayout {
+        if dynamicTypeSize.isAccessibilitySize {
+            AnyLayout(VStackLayout(spacing: 4))
+        } else {
+            AnyLayout(HStackLayout(spacing: 8))
+        }
+    }
+    
     var body: some View {
-        HStack(spacing: 8) {
-            VoiceMessageButton(state: .init(playerState.playerButtonPlaybackState),
-                               size: .small,
-                               action: onPlayPause)
-            Text(timeLabelContent)
-                .lineLimit(1)
-                .font(.compound.bodySMSemibold)
-                .foregroundColor(.compound.textSecondary)
-                .monospacedDigit()
-                .fixedSize(horizontal: true, vertical: true)
+        playbackLayout {
+            HStack(spacing: 8) {
+                VoiceMessageButton(state: .init(playerState.playerButtonPlaybackState),
+                                   size: .small,
+                                   action: onPlayPause)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                Text(timeLabelContent)
+                    .lineLimit(1)
+                    .font(.compound.bodySMSemibold)
+                    .foregroundColor(.compound.textSecondary)
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.8)
+                    .layoutPriority(1)
+            }
             
             waveformView
                 .waveformInteraction(isDragging: $isDragging,
                                      progress: playerState.progress,
                                      showCursor: playerState.showProgressIndicator,
                                      onSeek: onSeek)
+                .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? JelementStyle.minimumHitSize : nil)
         }
         .onChange(of: isDragging) { _, newValue in
             onScrubbing(newValue)
