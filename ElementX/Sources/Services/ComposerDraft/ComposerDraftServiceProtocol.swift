@@ -62,6 +62,7 @@ enum ComposerDraftServiceError: Error {
     case conflictingRevision
     case attachmentDraft
     case cancelledLoad
+    case supersededLoad
     case inactiveSession
     case failedToLoadDraft
     case failedToLoadReply
@@ -71,11 +72,18 @@ enum ComposerDraftServiceError: Error {
 
 typealias ComposerSendCompletion = @MainActor (_ accepted: Bool) -> Void
 
+nonisolated struct ComposerDraftConflict: Identifiable, Sendable {
+    let id: UUID
+    let text: String
+}
+
 // sourcery: AutoMockable
 protocol ComposerDraftServiceProtocol {
     /// Enqueues a save or clear in invocation order for this composer.
     @discardableResult
     func persistDraft(_ draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>
+    func pendingConflict() -> ComposerDraftConflict?
+    func dismissConflict(id: UUID)
     func beginSend() -> UUID
     /// Enqueues cleanup only for the submitted revision after SDK acceptance.
     @discardableResult

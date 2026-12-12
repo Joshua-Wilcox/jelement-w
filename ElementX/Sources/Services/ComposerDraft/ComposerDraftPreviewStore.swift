@@ -43,9 +43,17 @@ final class ComposerDraftPreviewStore {
     }
     
     private final class ScopeWrites {
+        var conflict: ComposerDraftConflict?
         var confirmedRevision: UUID?
         var lastWriteID: UUID?
         var pending: Task<Result<Void, ComposerDraftServiceError>, Never>?
+        
+        func recordConflict(id: UUID, draft: ComposerDraftProxy?) {
+            MXLog.info("Skipped a conflicting local composer draft write")
+            // Navigation can release the losing toolbar before its write completes.
+            guard let draft, !draft.hasAttachments, draft.draftType == .newMessage, !draft.plainText.isEmpty else { return }
+            conflict = ComposerDraftConflict(id: id, text: draft.plainText)
+        }
     }
     
     private let fileURL: URL?
@@ -73,9 +81,19 @@ final class ComposerDraftPreviewStore {
         snapshotsSubject = CurrentValueSubject(previews)
     }
     
+    func pendingConflict(for scope: Scope) -> ComposerDraftConflict? {
+        writes[scope]?.conflict
+    }
+    
+    func dismissConflict(for scope: Scope, id: UUID) {
+        guard writes[scope]?.conflict?.id == id else { return }
+        writes[scope]?.conflict = nil
+    }
+    
     func enqueueWrite(for scope: Scope,
                       cursor: Cursor,
                       intent: WriteIntent,
+                      draft: ComposerDraftProxy?,
                       write: @escaping (_ mayHaveAttachments: Bool) async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
         cursor.loadID = nil
         let queue = writes[scope] ?? ScopeWrites()
@@ -97,8 +115,11 @@ final class ComposerDraftPreviewStore {
                     }
                 }
             }
+            if case .acceptedSend(let revision) = intent, let revision {
+                dismissConflict(for: scope, id: revision)
+            }
             guard queue.confirmedRevision == cursor.revision else {
-                if intent == .userEdit { MXLog.info("Skipped a conflicting local composer draft write") }
+                if intent == .userEdit { queue.recordConflict(id: id, draft: draft) }
                 return .failure(.conflictingRevision)
             }
             if case .acceptedSend(let submittedRevision) = intent, !cursor.isConfirmed || submittedRevision != cursor.revision {
@@ -137,10 +158,12 @@ final class ComposerDraftPreviewStore {
         let writeID = writes[scope]?.lastWriteID
         _ = await writes[scope]?.pending?.value
         guard isActive else { return .failure(.inactiveSession) }
-        guard !Task.isCancelled, cursor.loadID == id, writes[scope]?.lastWriteID == writeID else { return .failure(.cancelledLoad) }
+        guard !Task.isCancelled, cursor.loadID == id else { return .failure(.cancelledLoad) }
+        guard writes[scope]?.lastWriteID == writeID else { return .failure(.supersededLoad) }
         let result = await read()
         guard isActive else { return .failure(.inactiveSession) }
-        guard !Task.isCancelled, cursor.loadID == id, writes[scope]?.lastWriteID == writeID else { return .failure(.cancelledLoad) }
+        guard !Task.isCancelled, cursor.loadID == id else { return .failure(.cancelledLoad) }
+        guard writes[scope]?.lastWriteID == writeID else { return .failure(.supersededLoad) }
         
         if case .success(let draft) = result {
             let revision = writes[scope]?.confirmedRevision

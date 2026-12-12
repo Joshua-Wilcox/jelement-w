@@ -4962,6 +4962,65 @@ nonisolated class ComposerDraftServiceMock: ComposerDraftServiceProtocol, @unche
             return persistDraftReturnValue
         }
     }
+    //MARK: - pendingConflict
+
+    private let pendingConflictCallsCountLock = NSLock()
+    private nonisolated(unsafe) var pendingConflictUnderlyingCallsCount = 0
+    var pendingConflictCallsCount: Int {
+        get { pendingConflictCallsCountLock.withLock { pendingConflictUnderlyingCallsCount } }
+        set { pendingConflictCallsCountLock.withLock { pendingConflictUnderlyingCallsCount = newValue } }
+    }
+    var pendingConflictCalled: Bool {
+        return pendingConflictCallsCount > 0
+    }
+
+    private let pendingConflictReturnValueLock = NSLock()
+    private nonisolated(unsafe) var pendingConflictUnderlyingReturnValue: ComposerDraftConflict?
+    var pendingConflictReturnValue: ComposerDraftConflict? {
+        get { pendingConflictReturnValueLock.withLock { pendingConflictUnderlyingReturnValue } }
+        set { pendingConflictReturnValueLock.withLock { pendingConflictUnderlyingReturnValue = newValue } }
+    }
+    nonisolated(unsafe) var pendingConflictClosure: (() -> ComposerDraftConflict?)?
+
+    func pendingConflict() -> ComposerDraftConflict? {
+        pendingConflictCallsCountLock.withLock { pendingConflictUnderlyingCallsCount += 1 }
+        if let pendingConflictClosure = pendingConflictClosure {
+            return pendingConflictClosure()
+        } else {
+            return pendingConflictReturnValue
+        }
+    }
+    //MARK: - dismissConflict
+
+    private let dismissConflictIdCallsCountLock = NSLock()
+    private nonisolated(unsafe) var dismissConflictIdUnderlyingCallsCount = 0
+    var dismissConflictIdCallsCount: Int {
+        get { dismissConflictIdCallsCountLock.withLock { dismissConflictIdUnderlyingCallsCount } }
+        set { dismissConflictIdCallsCountLock.withLock { dismissConflictIdUnderlyingCallsCount = newValue } }
+    }
+    var dismissConflictIdCalled: Bool {
+        return dismissConflictIdCallsCount > 0
+    }
+    private let dismissConflictIdReceivedIdLock = NSLock()
+    private nonisolated(unsafe) var dismissConflictIdUnderlyingReceivedId: UUID?
+    var dismissConflictIdReceivedId: UUID? {
+        get { dismissConflictIdReceivedIdLock.withLock { dismissConflictIdUnderlyingReceivedId } }
+        set { dismissConflictIdReceivedIdLock.withLock { dismissConflictIdUnderlyingReceivedId = newValue } }
+    }
+    private let dismissConflictIdReceivedInvocationsLock = NSLock()
+    private nonisolated(unsafe) var dismissConflictIdUnderlyingReceivedInvocations: [UUID] = []
+    var dismissConflictIdReceivedInvocations: [UUID] {
+        get { dismissConflictIdReceivedInvocationsLock.withLock { dismissConflictIdUnderlyingReceivedInvocations } }
+        set { dismissConflictIdReceivedInvocationsLock.withLock { dismissConflictIdUnderlyingReceivedInvocations = newValue } }
+    }
+    nonisolated(unsafe) var dismissConflictIdClosure: ((UUID) -> Void)?
+
+    func dismissConflict(id: UUID) {
+        dismissConflictIdCallsCountLock.withLock { dismissConflictIdUnderlyingCallsCount += 1 }
+        dismissConflictIdReceivedId = id
+        dismissConflictIdReceivedInvocationsLock.withLock { dismissConflictIdUnderlyingReceivedInvocations.append(id) }
+        dismissConflictIdClosure?(id)
+    }
     //MARK: - beginSend
 
     private let beginSendCallsCountLock = NSLock()

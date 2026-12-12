@@ -7,7 +7,6 @@
 //
 
 import Combine
-import Foundation
 import GameKit
 import MatrixRustSDK
 import SwiftUI
@@ -60,7 +59,13 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     private var replyLoadingTask: Task<Void, Never>?
     private var draftLoadingTask: Task<Void, Never>?
     private var draftLoadID: UUID?
-    private var editRevision = 0
+    private var editRevision = 0 {
+        didSet {
+            if draftLoadID != nil { cancelDraftLoad() }
+        }
+    }
+    
+    private var textChanged = false
     private var savedRevision: Int? = 0
     private var savedDraft: ComposerDraftProxy?
     private var restoredFormatting: Bool?
@@ -235,11 +240,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         case .editLastMessage:
             actionsSubject.send(.editLastMessage)
         case .cancelReply:
-            if state.isVoiceMessageModeActivated {
-                state.voiceMessageReply = nil
-            } else {
-                set(mode: .default)
-            }
+            cancelReply()
         case .cancelEdit:
             cancelEdit()
         case .attach(let attachment):
@@ -325,16 +326,22 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         let loadID = UUID()
         draftLoadID = loadID
         let originalRevision = editRevision
-        var result = await draftService.loadDraft()
-        if case .failure(.cancelledLoad) = result, !Task.isCancelled, draftLoadID == loadID, editRevision == originalRevision {
-            result = await draftService.loadDraft()
+        let draft: ComposerDraftProxy?
+        while true {
+            let result = await draftService.loadDraft()
+            guard !Task.isCancelled, draftLoadID == loadID, editRevision == originalRevision else { return }
+            // Only a distinct queued write can supersede a read. The next load awaits its completion.
+            if case .failure(.supersededLoad) = result { continue }
+            draftLoadID = nil
+            guard case .success(let loaded) = result else { return }
+            draft = loaded
+            break
         }
-        guard !Task.isCancelled, draftLoadID == loadID else { return }
-        draftLoadID = nil
-        guard case .success(let draft) = result, editRevision == originalRevision else { return }
         if let draft { handleLoadDraft(draft) }
+        textChanged = false
         savedDraft = makeDraft()
         savedRevision = editRevision
+        presentPendingConflict()
     }
     
     func saveDraft() {
@@ -351,6 +358,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self, context.composerFormattingEnabled else { return }
+                textChanged = true
                 editRevision += 1
             }
             .store(in: &cancellables)
@@ -367,11 +375,15 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             .removeDuplicates()
             .sink { [weak self] plainComposerText in
                 guard let self else { return }
-                if !context.composerFormattingEnabled { editRevision += 1 }
+                if !context.composerFormattingEnabled {
+                    textChanged = true
+                    editRevision += 1
+                }
                 actionsSubject.send(.contentChanged(isEmpty: plainComposerText.string.isEmpty))
             }
             .store(in: &cancellables)
         savedRevision = editRevision
+        textChanged = false
     }
     
     private func cancelDraftLoad() {
@@ -479,10 +491,10 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         }
     }
     
-    private func saveDraft(_ draft: ComposerDraftProxy?) {
+    private func saveDraft(_ draft: ComposerDraftProxy?, cancellingVoiceReply: Bool = false) {
         guard savedRevision != editRevision,
-              draft != nil || state.composerMode == .default,
-              draft != savedDraft || savedRevision == nil || activeSendID != nil else { return }
+              draft != nil || state.composerMode == .default || cancellingVoiceReply,
+              draft != savedDraft || savedRevision == nil || activeSendID != nil || (textChanged && draft != nil) else { return }
         cancelDraftLoad()
         let write = draftService.persistDraft(draft)
         observeWrite(write, draft: draft, afterSend: false)
@@ -492,6 +504,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         let revision = editRevision
         savedRevision = revision
         savedDraft = draft
+        textChanged = false
         Task { [weak self] in
             let result = await write.value
             guard let self, savedRevision == revision else { return }
@@ -507,6 +520,21 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         }
     }
     
+    private func presentPendingConflict() {
+        if let conflict = draftService.pendingConflict() {
+            state.bindings.alertInfo = .init(id: conflict.id,
+                                             title: UntranslatedL10n.errorComposerDraftConflictIos,
+                                             message: conflict.text,
+                                             primaryButton: .init(title: L10n.actionCopyText) { [draftService] in
+                                                 UIPasteboard.general.string = conflict.text
+                                                 draftService.dismissConflict(id: conflict.id)
+                                             },
+                                             secondaryButton: .init(title: L10n.actionDiscard, role: .destructive) { [draftService] in
+                                                 draftService.dismissConflict(id: conflict.id)
+                                             })
+        }
+    }
+    
     private func presentDraftError(_ error: ComposerDraftServiceError) {
         let message = switch error {
         case .conflictingRevision: UntranslatedL10n.errorComposerDraftConflictIos
@@ -517,12 +545,12 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         state.bindings.alertInfo = .init(id: UUID(), title: L10n.commonError, message: message)
     }
     
-    private func makeDraft() -> ComposerDraftProxy? {
+    private func makeDraft(mode: ComposerMode? = nil) -> ComposerDraftProxy? {
         let plainText: String
         let htmlText: String?
         let type: ComposerDraftProxy.ComposerDraftType
         // Keep the reply of a voice message being recorded.
-        let composerMode = state.voiceMessageReply?.composerMode ?? state.composerMode
+        let composerMode = mode ?? state.voiceMessageReply?.composerMode ?? state.composerMode
         
         if context.composerFormattingEnabled {
             if wysiwygViewModel.isContentEmpty, composerMode == .default, attachmentDraftType != .newMessage {
@@ -609,6 +637,20 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
                                          mode: state.composerMode,
                                          intentionalMentions: .init(userIDs: plainComposerContent.mentionedUserIDs, atRoom: plainComposerContent.containsAtRoomMention),
                                          completion: completion))
+    }
+    
+    private func cancelReply() {
+        guard state.isVoiceMessageModeActivated else {
+            set(mode: .default)
+            return
+        }
+        guard state.voiceMessageReply != nil else { return }
+        state.voiceMessageReply = nil
+        editRevision += 1
+        guard case .reply = savedDraft?.draftType else { return }
+        // Keep recording and any caption. Only explicit cancellation can remove the saved reply here.
+        if case .reply = attachmentDraftType { attachmentDraftType = .newMessage }
+        saveDraft(makeDraft(mode: .default), cancellingVoiceReply: true)
     }
     
     private func cancelEdit() {

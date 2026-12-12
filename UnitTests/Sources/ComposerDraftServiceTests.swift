@@ -249,16 +249,72 @@ struct ComposerDraftServiceTests {
         gate.open()
         if interleaving == .unchanged {
             #expect(try await a.value.get() == original)
+        } else if interleaving == .write {
+            await #expect(throws: ComposerDraftServiceError.supersededLoad) { try await a.value.get() }
         } else {
             await #expect(throws: ComposerDraftServiceError.cancelledLoad) { try await a.value.get() }
         }
         if interleaving == .write {
-            await #expect(throws: ComposerDraftServiceError.cancelledLoad) { try await b.value.get() }
+            await #expect(throws: ComposerDraftServiceError.supersededLoad) { try await b.value.get() }
             #expect(store.snapshotsPublisher.value[roomID]?.plainText == replacement.plainText)
         } else {
             #expect(try await b.value.get() == original)
             #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
         }
+    }
+    
+    enum RestorationAction: CaseIterable { case untouched, type, leave }
+    
+    @Test("Restoration follows two intervening writes only while the composer stays open and untouched", arguments: RestorationAction.allCases)
+    func repeatedInvalidation(action: RestorationAction) async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let writer = makeService(store: store, room: room)
+        #expect(try await writer.loadDraft().get() == original)
+        let toolbar = makeToolbar(store: store, room: room)
+        let read = try #require(room.loadDraftThreadRootEventIDClosure)
+        let first = DraftTestGate()
+        let second = DraftTestGate()
+        defer {
+            first.open()
+            second.open()
+        }
+        let started = PassthroughSubject<String, Never>()
+        let firstRead = deferFulfillment(started, timeout: .seconds(5)) { $0 == original.plainText }
+        let secondRead = deferFulfillment(started, timeout: .seconds(5)) { $0 == replacement.plainText }
+        let initial = original.plainText
+        let intermediate = replacement.plainText
+        room.loadDraftThreadRootEventIDClosure = { root in
+            let snapshot = await read(root)
+            if case .success(let draft?) = snapshot {
+                started.send(draft.plainText)
+                if draft.plainText == initial { try? await first.wait() }
+                if draft.plainText == intermediate { try? await second.wait() }
+            }
+            return snapshot
+        }
+        let load = Task { await toolbar.loadDraft() }
+        try await firstRead.fulfill()
+        try await writer.persistDraft(replacement).value.get()
+        first.open()
+        try await secondRead.fulfill()
+        #expect(toolbar.context.plainComposerText.string.isEmpty)
+        try await writer.persistDraft(.init(plainText: "Latest", htmlText: nil, draftType: .newMessage)).value.get()
+        switch action {
+        case .untouched: break
+        case .type: toolbar.context.plainComposerText = .init(string: "Typing")
+        case .leave: toolbar.stop()
+        }
+        second.open()
+        await load.value
+        let expected = switch action {
+        case .untouched: "Latest"
+        case .type: "Typing"
+        case .leave: ""
+        }
+        #expect(toolbar.context.plainComposerText.string == expected)
+        #expect(room.loadDraftThreadRootEventIDCallsCount == (action == .untouched ? 4 : 3))
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == "Latest")
     }
     
     @Test("A send clears only its submitted room revision even when the other window saved before submission", arguments: [true, false])
@@ -360,6 +416,116 @@ struct ComposerDraftServiceTests {
         #expect(a.context.plainComposerText.string == "Conflicting edit")
         #expect(try await makeService(store: store, room: room).loadDraft().get() == replacement)
         #expect(room.saveDraftThreadRootEventIDCallsCount == 1)
+    }
+    
+    @Test("Immediate Back preserves conflicting text for recovery without replacing the saved draft")
+    func conflictOnBack() async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let a = makeToolbar(store: store, room: room)
+        var b: ComposerToolbarViewModel? = makeToolbar(store: store, room: room)
+        await a.loadDraft()
+        await b?.loadDraft()
+        #expect(b?.context.plainComposerText.string == original.plainText)
+        a.context.plainComposerText = .init(string: replacement.plainText)
+        a.stop()
+        b?.context.plainComposerText = .init(string: "Unsaved text")
+        b?.stop()
+        b = nil
+        
+        let reopened = makeToolbar(store: store, room: room)
+        await reopened.loadDraft()
+        #expect(reopened.context.plainComposerText.string == replacement.plainText)
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == replacement.plainText)
+        let alert = try #require(reopened.context.viewState.bindings.alertInfo)
+        #expect(alert.message == "Unsaved text")
+        #expect(alert.primaryButton.title == L10n.actionCopyText)
+        let service = makeService(store: store, room: room)
+        #expect(service.pendingConflict()?.id == alert.id)
+        #expect(makeService(store: store, room: room, threadRootEventID: "thread").pendingConflict() == nil)
+        alert.secondaryButton?.action?()
+        #expect(service.pendingConflict() == nil)
+        #expect(try await service.loadDraft().get() == replacement)
+    }
+    
+    @Test("A second window retyping identical text retains its draft after the first send succeeds")
+    func retypeInSecondWindow() async throws {
+        let store = ComposerDraftPreviewStore()
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: original.rustDraft(keeping: []))
+        let a = makeToolbar(store: store, room: room)
+        let b = makeToolbar(store: store, room: room)
+        await a.loadDraft()
+        await b.loadDraft()
+        #expect(a.context.plainComposerText.string == original.plainText)
+        #expect(b.context.plainComposerText.string == original.plainText)
+        var completion: ComposerSendCompletion?
+        let subscription = a.actions.sink {
+            if case .sendMessage(_, _, _, _, let callback) = $0 { completion = callback }
+        }
+        defer { subscription.cancel() }
+        a.context.send(viewAction: .sendMessage)
+        let accepted = try #require(completion)
+        b.context.plainComposerText = .init(string: "")
+        b.context.plainComposerText = .init(string: original.plainText)
+        b.stop()
+        accepted(true)
+        #expect(try await makeService(store: store, room: room).loadDraft().get() == original)
+        #expect(room.saveDraftThreadRootEventIDCallsCount == 1)
+        #expect(!room.clearDraftThreadRootEventIDCalled)
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == original.plainText)
+    }
+    
+    enum VoiceReplyScenario: CaseIterable { case empty, edited, newerDraft, attachment }
+    
+    @Test("Cancelling a recording reply clears only the owned text reply and preserves other content", arguments: VoiceReplyScenario.allCases)
+    func cancelRecordingReply(scenario: VoiceReplyScenario) async throws {
+        let store = ComposerDraftPreviewStore()
+        let attachment = DraftAttachment.audio(audioInfo: .init(duration: nil, size: 1, mimetype: "audio/ogg"),
+                                               source: .data(bytes: Data([1]), filename: "clip.ogg"))
+        let reply = ComposerDraft(plainText: "", htmlText: nil, draftType: .reply(eventId: "target"), attachments: scenario == .attachment ? [attachment] : [])
+        let room = JoinedRoomProxyMock.withDraftStorage(id: roomID, draft: reply)
+        let timeline = try #require(room.timeline as? TimelineProxyMock)
+        timeline.getLoadedReplyDetailsEventIDReturnValue = .failure(.sdkError(RoomProxyMockError.generic))
+        let toolbar = makeToolbar(store: store, room: room)
+        await toolbar.loadDraft()
+        #expect(toolbar.state.composerMode.replyEventID == "target")
+        if scenario == .edited { toolbar.context.plainComposerText = .init(string: "Keep this") }
+        let recording = ComposerMode.recordVoiceMessage(state: AudioRecorderState())
+        toolbar.process(timelineAction: .setMode(mode: recording))
+        #expect(toolbar.state.voiceMessageReply?.eventID == "target")
+        if scenario == .newerDraft {
+            let writer = makeService(store: store, room: room)
+            _ = try await writer.loadDraft().get()
+            try await writer.persistDraft(replacement).value.get()
+        }
+        toolbar.context.send(viewAction: .cancelReply)
+        #expect(toolbar.state.voiceMessageReply == nil)
+        #expect(toolbar.state.composerMode == recording)
+        toolbar.stop()
+        let reopened = makeToolbar(store: store, room: room)
+        await reopened.loadDraft()
+        let raw = try await room.loadDraft(threadRootEventID: nil).get()
+        #expect(reopened.state.composerMode == .default)
+        if scenario == .attachment {
+            guard case .audio(_, .data(let bytes, let filename)) = raw?.attachments.first else {
+                Issue.record("Missing voice attachment")
+                return
+            }
+            #expect(bytes == Data([1]))
+            #expect(filename == "clip.ogg")
+            #expect(!room.clearDraftThreadRootEventIDCalled)
+            #expect(store.snapshotsPublisher.value.isEmpty)
+            return
+        }
+        let expected: String? = switch scenario {
+        case .newerDraft: replacement.plainText
+        case .edited: "Keep this"
+        case .empty, .attachment: nil
+        }
+        #expect(raw?.plainText == expected)
+        #expect(reopened.context.plainComposerText.string == (expected ?? ""))
+        #expect(store.snapshotsPublisher.value[roomID]?.plainText == expected)
+        #expect(room.clearDraftThreadRootEventIDCalled == (scenario == .empty))
     }
     
     @Test("A RoomScreen send that finishes after navigation preserves the second window’s draft", arguments: [true, false])

@@ -17,6 +17,7 @@ extension ComposerDraftServiceMock {
         self.init()
         loadDraftReturnValue = .success(config.draft)
         persistDraftClosure = { _ in Task { .success(()) } }
+        pendingConflictClosure = { nil }
         beginSendClosure = { UUID() }
         finishSendIdRestoringClosure = { _, _ in Task { .success(()) } }
     }

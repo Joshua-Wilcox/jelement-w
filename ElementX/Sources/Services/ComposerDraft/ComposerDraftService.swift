@@ -34,6 +34,14 @@ final class ComposerDraftService: ComposerDraftServiceProtocol {
         return enqueueWrite(draft, intent: .userEdit)
     }
     
+    func pendingConflict() -> ComposerDraftConflict? {
+        previewStore.pendingConflict(for: scope)
+    }
+    
+    func dismissConflict(id: UUID) {
+        previewStore.dismissConflict(for: scope, id: id)
+    }
+    
     func beginSend() -> UUID {
         let id = UUID()
         submission = (id, cursor.submittedRevision)
@@ -79,13 +87,13 @@ final class ComposerDraftService: ComposerDraftServiceProtocol {
     }
     
     private func enqueueWrite(_ draft: ComposerDraftProxy?, intent: ComposerDraftPreviewStore.WriteIntent) -> Task<Result<Void, ComposerDraftServiceError>, Never> {
-        previewStore.enqueueWrite(for: scope, cursor: cursor, intent: intent) { [roomProxy, scope, previewStore] mayHaveAttachments in
+        previewStore.enqueueWrite(for: scope, cursor: cursor, intent: intent, draft: draft) { [roomProxy, scope, previewStore] mayHaveAttachments in
             var attachments = [DraftAttachment]()
             if mayHaveAttachments {
                 switch await roomProxy.loadDraft(threadRootEventID: scope.threadRootEventID) {
                 case .success(let stored):
                     if let stored, !stored.attachments.isEmpty {
-                        guard intent == .userEdit, let draft, draft.hasAttachments, draft.draftType == .init(from: stored.draftType) else {
+                        guard intent == .userEdit, let draft, draft.canPreserveAttachments(from: stored) else {
                             return .failure(.attachmentDraft)
                         }
                         attachments = stored.attachments
@@ -104,6 +112,14 @@ final class ComposerDraftService: ComposerDraftServiceProtocol {
             return await roomProxy.clearDraft(threadRootEventID: scope.threadRootEventID)
                 .map { nil }.mapError { _ in .failedToClearDraft }
         }
+    }
+}
+
+private extension ComposerDraftProxy {
+    func canPreserveAttachments(from stored: ComposerDraft) -> Bool {
+        guard hasAttachments else { return false }
+        if case .reply = stored.draftType, draftType == .newMessage { return true }
+        return draftType == .init(from: stored.draftType)
     }
 }
 
