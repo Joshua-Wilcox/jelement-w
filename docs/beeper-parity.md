@@ -127,7 +127,7 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | Typing preview | O/H S34 **pins only**; regular rows L | JoinedRoomProxy typing only for open chat | Efficient all-room feed, expiry/privacy; no task/subscription per row. L/P0 |
 | Sent/read/failure preview | O/M recent release fixes don't prove exact row glyphs | Home row has sending/failed; Matrix timeline receipts | Add only SDK-backed state, don't call server acceptance network delivery. M/P0 |
 | Mute/pin/count/dot/time | O/H S04 | Mute/call/mention/count/dot/relative time; no pin glyph | Compact consistent hierarchy and Dynamic Type. S/P0 |
-| Row long-press preview | O/H S33 | Home menu actions, no preview closure | Privacy-aware cached preview; current menu action customization unknown. M/P1 |
+| Row long-press preview | O/H S33 | Existing actions on pins and chats. RoomSummary contains only one message. A normal timeline can compute implicit receipts. | Implement only from an already-populated cache. Prefer a small cache-only FFI over opening a room or adding sync. L/P1 |
 | Global search | O/H S01/S04 | SearchScreen room/message index/backfill, local-name union, breadcrumbs | People/media categories/network scope, preserve complete index access. L/P2 |
 | Requests | O/H S03/S21 | Bridge request booleans unprojected; ordinary invites distinct | Verified request detection/accept/delete/network rules; don't mislabel invites. L/P2 |
 | Labels/Spaces | O/H S04/S20 | The Menu tab offers local per-account labels, picker, editor and Spaces. Labels are independent of Matrix Spaces. | Cross-client labels still need a verified write and encryption contract. L/P1 |
@@ -152,7 +152,7 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | Inline video | O/H media capability; current exact autoplay L | Thumbnail/play -> preview, not timeline inline playback | Audio/data/lifecycle policies before inline player. L/P1 |
 | GIF/sticker/link/file display | O/H docs/releases | GIF image renderer, stickers, optional link cards, files | Preserve loads/scanning/FLOE/captions; tune original styling. S/P1 |
 | Voice waveform/speed/transcript | O/H S27; historical speed S39 M | VoiceMessageRoomTimelineView, scrub/playback speed, transcription | Fit new bubbles, preserve retry/cancel/cache/device model constraints. M/P1 |
-| Voice summaries | Beeper parity L; required fork feature | VoiceMessageSummarizer + whole-source section/negation logic | Preserve as fork capability; no Beeper claim. S/P1 |
+| Voice summaries | Beeper parity L; required fork feature | Local Apple Intelligence paraphrases and checks proposals against the source. Chronological reductions handle long notes. [Synthetic evaluation](beeper-research/voice-synthesis.md). | Model quality varies by language, device and input. Verify live recognition separately. M/P1 |
 | Edit/delete/copy/forward | O/H current menu/releases | Menu provider + TimelineInteractionHandler | Retain permissions/caption/full source/error feedback; no remove-for-all confusion. S/P1 |
 | Select multiple/messages pins | O/M requested, precise Beeper scope varies | Ordered forwarding selection, pins banner/timeline | Preserve; bulk copy/delete need independent semantics, room favourite != message pin. M/P1 |
 | Bookmarks/remove from Beeper | O/H S35, iOS4.4.4 | No private bookmark index or Beeper-only hide contract | Add to plan; discover sync/private deletion scope, don't replace redaction. L/P2 |
@@ -250,9 +250,11 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Folders and Menu | [#33](https://github.com/Joshua-Wilcox/jelement-w/pull/33) merged `57485571d`, head `a9bdb629d` | [Acceptance, fixtures and screenshots](beeper-research/folders-review.md). 276 tests, four iPhone UI flows, then two repeated flows and a dedicated iPad sidebar test after independent review. One iPhone cold-launch timeout before increasing the initial wait. |
 | Labels | Included in Folders and Menu | Picker and editor with protected storage recovery, stale edit reload and explicit membership checks. The simulator created and opened a label, including a separate fixture with a Low Priority member. |
 | Inbox controls | [#35](https://github.com/Joshua-Wilcox/jelement-w/pull/35) merged `3ec5b222e`, head `5e578302e` | [Swipe tests and screenshots](beeper-research/swipe-review.md) cover 371 tests in 27 suites and four iPhone flows including tap-to-confirm, full swipe, mute and folder restore. Hardware and older OS checks remain. |
-| Voice and video | In integration queue | Synthesis candidate `4822ed7a8` passed 29 isolated tests. For video `6214d4eb8`, verify encrypted thumbnail limits, descriptor identity and transient scan retry. The old native upload path requested the 5 s frame. |
+| Voice synthesis | Integration verification | [On-device evaluation](beeper-research/voice-synthesis.md). 564 cases in 39 suites. Supported iPhones still need a real recording check. |
+| Voice summary presentation | Next | Put the main point above an expandable timed transcript and retest at large text sizes. |
+| Video posters | SDK verified separately | Native uploads previously sampled at 5 seconds. Bounded Rust candidate passed 39 tests and binary verification with both slices. Adopt its pinned manifest, regenerate mocks and integrate the Swift views. |
 | Networks | [#34](https://github.com/Joshua-Wilcox/jelement-w/pull/34) merged `49518a050`, head `16156221c` | [Bridge identity and limitations](beeper-research/bridge-network.md). 291 unit tests across 23 suites, plus network intersection, menu and pin-order UI flows. The screenshots cover light, dark and large text. No inferred accounts. |
-| Reply history | Integration verification | [Conversation and composer screenshots](beeper-research/reply-history.md). Explicit ancestry with bounded lookup, retained draft, redaction and edit guards. |
+| Reply history | [#41](https://github.com/Joshua-Wilcox/jelement-w/pull/41) merged `c19516766`, head `969fb7468` | [Screenshots and checks](beeper-research/reply-history.md). 526 cases in 38 suites and four UI runs. Edits and known redactions survive focus jumps while replying. Raw off-window events show sender and time. Main-room traversal stops at threaded messages. |
 | Composer polish | [#36](https://github.com/Joshua-Wilcox/jelement-w/pull/36) merged `131a51086`, head `f8a71fddb` | [Composer and iPad acceptance](beeper-research/appearance-review.md). 475 tests three times. Direct initial scrubbing and explicit send isolation passed in all three iPhone variants. |
 | Unanswered | [#37](https://github.com/Joshua-Wilcox/jelement-w/pull/37) merged `eef5aabfc`, head `aa20c1f19` | [Evidence](beeper-research/unanswered.md). 483 cases in 34 suites, four light UI flows and Unanswered in dark and accessibility text. Real bridge peers still need device confirmation. |
 | Chat header | [#40](https://github.com/Joshua-Wilcox/jelement-w/pull/40) merged `e252a3692`, head `6c04137d6` | [Room title, pin navigation and focus](beeper-research/room-header.md). 514 unit cases in 37 suites, three pin runs plus profile and contact checks. |
@@ -298,6 +300,9 @@ Use actual SDK-provider mocks for independent search/paging/static-index cases; 
 | 11 Dec | Public capability absence is uncertainty, not proof of unavailable routes. Archive feasibility review challenges unnecessary account-verification gates |
 | 11 Dec | Claude Bedrock403 replaced with explicitly chosen Codex reviewer; record provider failure instead of claiming its review occurred |
 | 11 Dec | Reuse program build caches serially because disk is nearly full. Invalid fast-launch screenshots rejected |
+
+- The new voice path uses on-device Foundation Models only. Evaluation and failure limits are in [voice synthesis](beeper-research/voice-synthesis.md). No change to signing or entitlements.
+- A repeat audit of the [public Desktop API](https://github.com/beeper/desktop-api-go/blob/0caa2fc01fb1208d3ec234398b0e8d9e72d3fb67/chat.go) and [CLI](https://github.com/beeper/cli/tree/c38b214aaf7fa79f52fcf7ea7570e961bd2490fc) still did not establish a shared pin-order or writable label contract. Favourite membership syncs. Reordering and label edits remain local.
 
 ## On-device checks, user-only inputs and remaining risks
 
