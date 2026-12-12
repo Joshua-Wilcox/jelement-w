@@ -12,6 +12,19 @@ import SwiftUI
 typealias RoomDetailsScreenViewModelType = StateStoreViewModelV2<RoomDetailsScreenViewState, RoomDetailsScreenViewAction>
 
 class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScreenViewModelProtocol {
+    private enum TagChange {
+        case favourite(Bool)
+        case lowPriority(Bool)
+        
+        func matches(_ info: RoomInfoProxyProtocol) -> Bool {
+            switch self {
+            case .favourite(let value): info.isFavourite == value && (!value || !info.isLowPriority)
+            case .lowPriority(let value): info.isLowPriority == value && (!value || !info.isFavourite)
+            }
+        }
+    }
+    
+    private var pendingTag: (id: UUID, change: TagChange)?
     private let roomProxy: JoinedRoomProxyProtocol
     private let userSession: UserSessionProtocol
     private let analyticsService: AnalyticsServiceProtocol
@@ -97,6 +110,7 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         updateRoomInfo(roomProxy.infoPublisher.value)
         
         setupRoomSubscription()
+        if !roomProxy.infoPublisher.value.isSpace { observeInbox() }
         Task { await fetchMembersIfNeeded() }
         
         setupNotificationSettingsSubscription()
@@ -149,7 +163,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         case .processTapImagePacks:
             actionsSubject.send(.requestImagePacksPresentation)
         case .toggleFavourite(let isFavourite):
-            Task { await toggleFavourite(isFavourite) }
+            changeTag(.favourite(isFavourite))
+        case .setLowPriority(let value):
+            guard state.lowPriorityEnabled else { return }
+            changeTag(.lowPriority(value))
+        case .archive(let restore):
+            changeArchive(restore: restore)
         case .processTapRolesAndPermissions:
             actionsSubject.send(.requestRolesAndPermissionsPresentation)
         case .processTapCall(let isVoiceCall):
@@ -277,6 +296,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         state.isEncrypted = roomInfo.isEncrypted
         state.isDirect = roomInfo.isDirect
         state.bindings.isFavourite = roomInfo.isFavourite
+        state.isLowPriority = roomInfo.isLowPriority
+        if pendingTag?.change.matches(roomInfo) == true {
+            pendingTag = nil
+            state.awaitingTagSync = false
+            if state.bindings.alertInfo?.id == .tagSync { state.bindings.alertInfo = nil }
+        }
         
         state.joinedMembersCount = roomInfo.joinedMembersCount
         
@@ -393,7 +418,7 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     }
     
     private func toggleMuteNotifications() async {
-        guard case .loaded(let notificationMode) = state.notificationSettingsState else { return }
+        guard !state.isProcessingMuteToggleAction, case .loaded(let notificationMode) = state.notificationSettingsState else { return }
         state.isProcessingMuteToggleAction = true
         switch notificationMode.mode {
         case .mute:
@@ -418,12 +443,94 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         state.isProcessingMuteToggleAction = false
     }
     
-    private func toggleFavourite(_ isFavourite: Bool) async {
-        if case let .failure(error) = await roomProxy.flagAsFavourite(isFavourite) {
-            MXLog.error("Failed flagging room as favourite with error: \(error)")
-            state.bindings.isFavourite = !isFavourite
-        } else {
-            analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
+    private func observeInbox() {
+        let id = roomProxy.id
+        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .map { rooms in rooms.first { $0.id == id } }
+            .sink { [weak self] summary in
+                guard let self else { return }
+                state.network = summary?.network
+                if let summary, summary.localContact != nil || summary.bridgedContact != nil {
+                    state.contactName = summary.name
+                    state.contactAvatar = summary.avatar
+                } else {
+                    state.contactName = nil
+                    state.contactAvatar = nil
+                }
+            }
+            .store(in: &cancellables)
+        
+        state.lowPriorityEnabled = userSession.userSettings.app.lowPriorityFilterEnabled
+        userSession.userSettings.app.lowPriorityFilterEnabledPublisher
+            .removeDuplicates()
+            .weakAssign(to: \.state.lowPriorityEnabled, on: self)
+            .store(in: &cancellables)
+        
+        userSession.clientProxy.beeperInbox?.snapshotPublisher
+            .sink { [weak self] snapshot in
+                self?.state.isArchived = snapshot.archivedRoomIDs.contains(id)
+                self?.state.archiveBusy = snapshot.busyRoomIDs.contains(id)
+            }
+            .store(in: &cancellables)
+    }
+    
+    private func changeArchive(restore: Bool) {
+        guard !state.inboxBusy, state.isArchived == restore, let service = userSession.clientProxy.beeperInbox else { return }
+        state.writingInbox = true
+        Task {
+            defer { state.writingInbox = false }
+            guard case .failure(let error) = await service.perform(restore ? .restore : .archive, roomID: roomProxy.id) else { return }
+            let message: String
+            switch error {
+            case .cancelled: return
+            case .permissionDenied: message = UntranslatedL10n.screenRoomlistArchivePermissionIos
+            case .rateLimited: message = UntranslatedL10n.screenRoomlistArchiveRateLimitIos
+            case .incomplete, .busy: message = UntranslatedL10n.screenRoomlistArchiveIncompleteIos
+            default: message = UntranslatedL10n.screenRoomlistArchiveErrorIos
+            }
+            state.bindings.alertInfo = .init(id: .alert, title: L10n.commonError, message: message)
+        }
+    }
+    
+    private func changeTag(_ change: TagChange, retryID: UUID? = nil) {
+        guard !state.archiveBusy, !state.writingInbox, pendingTag?.id == retryID,
+              !change.matches(roomProxy.infoPublisher.value) else { return }
+        state.writingInbox = true
+        Task {
+            defer { state.writingInbox = false }
+            do {
+                try Task.checkCancellation()
+                switch change {
+                case .favourite(let value):
+                    try await roomProxy.flagAsFavourite(value).get()
+                    analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
+                case .lowPriority(let value):
+                    try await roomProxy.setLowPriority(value).get()
+                }
+                guard !change.matches(roomProxy.infoPublisher.value) else { return }
+                awaitTagEcho(change)
+            } catch is CancellationError {
+                return
+            } catch RoomProxyError.sdkError(let error) where error is CancellationError {
+                return
+            } catch {
+                state.bindings.alertInfo = .init(id: .alert, title: L10n.commonError, message: UntranslatedL10n.screenRoomlistErrorUpdateChat)
+            }
+        }
+    }
+    
+    private func awaitTagEcho(_ change: TagChange) {
+        let id = UUID()
+        pendingTag = (id, change)
+        state.awaitingTagSync = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, pendingTag?.id == id else { return }
+            state.bindings.alertInfo = .init(id: .tagSync, title: L10n.errorUnknown,
+                                             message: UntranslatedL10n.screenRoomlistWaitingForSyncIos,
+                                             primaryButton: .init(title: L10n.actionRetry) { [weak self] in
+                                                 self?.changeTag(change, retryID: id)
+                                             },
+                                             secondaryButton: .init(title: L10n.actionCancel, role: .cancel, action: nil))
         }
     }
     

@@ -7,6 +7,7 @@
 //
 
 import Compound
+import Flow
 import MatrixRustSDK
 import SwiftUI
 
@@ -18,6 +19,7 @@ struct RoomDetailsScreen: View {
     @State private var showsChatBackground = false
     var localContactClient: ClientProxyProtocol?
     var localContactRoomID: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isTopicExpanded = false
     
     var body: some View {
@@ -86,7 +88,7 @@ struct RoomDetailsScreen: View {
                 }
             }
         }
-        .navigationTitle(L10n.screenRoomDetailsTitle)
+        .navigationTitle(UntranslatedL10n.screenRoomDetailsChatInfoIos)
         .navigationBarTitleDisplayMode(.inline)
         .track(screen: .RoomDetails)
         .interactiveQuickLook(item: $context.mediaPreviewItem, allowEditing: false)
@@ -95,54 +97,169 @@ struct RoomDetailsScreen: View {
     // MARK: - Private
     
     private var roomHeaderSection: some View {
-        AvatarHeaderView(room: context.viewState.details,
-                         avatarSize: .room(on: .details),
-                         mediaProvider: context.mediaProvider) { url in
-            context.send(viewAction: .displayAvatar(url))
-        } footer: {
-            if !context.viewState.shortcuts.isEmpty {
-                headerSectionShortcuts
-                    .padding(.top, 8)
+        let state = context.viewState
+        let details = state.details
+        let avatar = state.contactAvatar ?? details.avatar
+        return VStack(spacing: 8) {
+            RoomAvatarImage(avatar: avatar, avatarSize: .custom(84), mediaProvider: context.mediaProvider) { url in
+                context.send(viewAction: .displayAvatar(url))
+            }
+            .accessibilityLabel(avatar.hasURL ? L10n.a11yViewAvatar : L10n.a11yAvatar)
+            .accessibilityIdentifier(A11yIdentifiers.roomDetailsScreen.avatar)
+            
+            Text(state.contactName ?? details.name ?? details.id)
+                .font(.compound.headingMDBold)
+                .foregroundStyle(.compound.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .textSelection(.enabled)
+            
+            VStack(spacing: 3) {
+                Text([state.network?.name, L10n.commonMemberCount(state.joinedMembersCount)].compactMap { $0 }.joined(separator: " · "))
+                    .accessibilityIdentifier("roomDetails.summary")
+                if let alias = details.canonicalAlias {
+                    Text(alias).textSelection(.enabled)
+                } else if details.isDirect, case .heroes(let heroes) = details.avatar, heroes.count == 1, let hero = heroes.first {
+                    if let status = hero.status.displayed {
+                        Text(verbatim: "\(status.emoji) \(status.text)")
+                    }
+                    Text(hero.id).textSelection(.enabled)
+                }
+            }
+            .font(.compound.bodySM)
+            .foregroundStyle(JelementStyle.Conversation.secondaryText)
+            
+            roomBadges
+            headerSectionShortcuts.padding(.top, 8)
+            if state.inboxBusy {
+                ProgressView().accessibilityLabel(L10n.commonLoading)
             }
         }
-        .accessibilityIdentifier(A11yIdentifiers.roomDetailsScreen.avatar)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
+        .listRowBackground(Color.clear)
+    }
+    
+    private var roomBadges: some View {
+        let details = context.viewState.details
+        return HFlow(horizontalAlignment: .center, verticalAlignment: .top, horizontalSpacing: 6, verticalSpacing: 6) {
+            if details.isEncrypted {
+                BadgeLabel(title: L10n.screenRoomDetailsBadgeEncrypted, icon: \.lockSolid, style: .accent)
+            } else {
+                BadgeLabel(title: L10n.screenRoomDetailsBadgeNotEncrypted, icon: \.lockOff, style: .info)
+            }
+            if details.isPublic {
+                BadgeLabel(title: L10n.screenRoomDetailsBadgePublic, icon: \.public, style: .info)
+            }
+            switch details.historySharingState {
+            case .hidden:
+                BadgeLabel(title: L10n.cryptoHistorySharingRoomInfoHiddenBadgeContent, icon: \.visibilityOff, style: .info)
+            case .shared:
+                BadgeLabel(title: L10n.cryptoHistorySharingRoomInfoSharedBadgeContent, icon: \.history, style: .info)
+            case .worldReadable:
+                BadgeLabel(title: L10n.cryptoHistorySharingRoomInfoWorldReadableBadgeContent, icon: \.userProfileSolid, style: .info)
+            case nil:
+                EmptyView()
+            }
+        }
     }
     
     private var headerSectionShortcuts: some View {
-        HStack(spacing: 8) {
-            ForEach(context.viewState.shortcuts, id: \.self) { shortcut in
-                switch shortcut {
-                case .mute:
-                    toggleMuteButton
-                case .share(let permalink):
-                    ShareLink(item: permalink) {
-                        CompoundIcon(\.shareIos)
-                    }
-                    .buttonStyle(FormActionButtonStyle(title: L10n.actionShare))
-                case .voiceCall:
-                    Button {
-                        context.send(viewAction: .processTapCall(isVoiceCall: true))
-                    } label: {
-                        CompoundIcon(\.voiceCall)
-                    }
-                    .accessibilityLabel(L10n.a11yStartVoiceCall)
-                    .buttonStyle(FormActionButtonStyle(title: L10n.actionCall))
-                case .videoCall:
-                    Button {
-                        context.send(viewAction: .processTapCall(isVoiceCall: false))
-                    } label: {
-                        CompoundIcon(\.videoCall)
-                    }
-                    .accessibilityLabel(L10n.a11yStartVideoCall)
-                    .buttonStyle(FormActionButtonStyle(title: L10n.commonVideo))
-                case .invite:
-                    Button {
-                        context.send(viewAction: .processTapInvite)
-                    } label: {
-                        CompoundIcon(\.userAdd)
-                    }
-                    .buttonStyle(FormActionButtonStyle(title: L10n.actionInvite))
+        let state = context.viewState
+        let count = dynamicTypeSize.isAccessibilitySize ? 2 : state.actionCount
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: count), spacing: 8) {
+            Button {
+                context.send(viewAction: .processTapMediaEvents)
+            } label: {
+                tile(L10n.screenMediaBrowserListModeMedia, symbol: "photo.on.rectangle")
+            }
+            .accessibilityIdentifier("roomDetails.media")
+            
+            if let archived = state.isArchived {
+                Button {
+                    context.send(viewAction: .archive(restore: archived))
+                } label: {
+                    tile(archived ? UntranslatedL10n.screenRoomlistRestoreIos : UntranslatedL10n.screenRoomlistArchiveIos,
+                         symbol: archived ? "tray.and.arrow.up" : "archivebox")
                 }
+                .disabled(state.inboxBusy)
+                .accessibilityIdentifier("roomDetails.archive")
+            }
+            
+            if state.lowPriorityEnabled {
+                Button {
+                    context.send(viewAction: .setLowPriority(!state.isLowPriority))
+                } label: {
+                    tile(state.isLowPriority ? UntranslatedL10n.screenRoomDetailsNormalPriorityIos : L10n.screenRoomlistFilterLowPriority,
+                         symbol: state.isLowPriority ? "chevron.up.2" : "chevron.down.2")
+                }
+                .disabled(state.inboxBusy)
+                .accessibilityIdentifier("roomDetails.lowPriority")
+            }
+            
+            Menu {
+                moreActions
+            } label: {
+                tile(UntranslatedL10n.screenRoomDetailsMoreIos, symbol: "ellipsis")
+            }
+            .accessibilityIdentifier("roomDetails.more")
+        }
+        .buttonStyle(.plain)
+    }
+    
+    private func tile(_ title: String, symbol: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.body)
+                .frame(minHeight: 22)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2, reservesSpace: true)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.compound.textPrimary)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: JelementStyle.minimumHitSize)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+    }
+    
+    private var moreActions: some View {
+        ForEach(context.viewState.shortcuts, id: \.self) { shortcut in
+            switch shortcut {
+            case .mute:
+                Button {
+                    context.send(viewAction: .processToggleMuteNotifications)
+                } label: {
+                    Label(context.viewState.notificationShortcutButtonTitle, icon: context.viewState.notificationShortcutButtonIcon)
+                }
+                .disabled(context.viewState.isProcessingMuteToggleAction || !context.viewState.notificationSettingsState.isLoaded)
+                .accessibilityIdentifier("roomDetails.mute")
+            case .share(let permalink):
+                ShareLink(item: permalink) {
+                    Label(L10n.actionShare, icon: \.shareIos)
+                }
+                .accessibilityIdentifier("roomDetails.share")
+            case .voiceCall:
+                Button { context.send(viewAction: .processTapCall(isVoiceCall: true)) } label: {
+                    Label(L10n.a11yStartVoiceCall, icon: \.voiceCall)
+                }
+                .accessibilityIdentifier("roomDetails.voiceCall")
+            case .videoCall:
+                Button { context.send(viewAction: .processTapCall(isVoiceCall: false)) } label: {
+                    Label(L10n.a11yStartVideoCall, icon: \.videoCall)
+                }
+                .accessibilityIdentifier("roomDetails.videoCall")
+            case .invite:
+                Button { context.send(viewAction: .processTapInvite) } label: {
+                    Label(L10n.actionInvite, icon: \.userAdd)
+                }
+                .accessibilityIdentifier("roomDetails.invite")
             }
         }
     }
@@ -248,11 +365,11 @@ struct RoomDetailsScreen: View {
                     .accessibilityIdentifier(A11yIdentifiers.roomDetailsScreen.notifications)
             
             ListRow(label: .default(title: L10n.commonFavourite, icon: \.favourite),
-                    kind: .toggle($context.isFavourite))
-                .accessibilityIdentifier(A11yIdentifiers.roomDetailsScreen.favourite)
-                .onChange(of: context.isFavourite) { _, newValue in
-                    context.send(viewAction: .toggleFavourite(isFavourite: newValue))
-                }
+                    kind: .toggle(Binding(get: { context.isFavourite }, set: { value in
+                        context.send(viewAction: .toggleFavourite(isFavourite: value))
+                    })))
+                    .disabled(context.viewState.inboxBusy)
+                    .accessibilityIdentifier(A11yIdentifiers.roomDetailsScreen.favourite)
             
             if context.viewState.canSeeSecurityAndPrivacy {
                 ListRow(label: .default(title: L10n.screenRoomDetailsSecurityAndPrivacyTitle, icon: \.lock),
@@ -297,20 +414,6 @@ struct RoomDetailsScreen: View {
                         })
             }
         }
-    }
-    
-    private var toggleMuteButton: some View {
-        Button {
-            context.send(viewAction: .processToggleMuteNotifications)
-        } label: {
-            if context.viewState.isProcessingMuteToggleAction {
-                ProgressView()
-            } else {
-                CompoundIcon(context.viewState.notificationShortcutButtonIcon)
-            }
-        }
-        .buttonStyle(FormActionButtonStyle(title: context.viewState.notificationShortcutButtonTitle))
-        .disabled(context.viewState.isProcessingMuteToggleAction)
     }
     
     @ViewBuilder
@@ -394,6 +497,7 @@ struct RoomDetailsScreen: View {
 struct RoomDetailsScreen_Previews: PreviewProvider, TestablePreview {
     static let genericWorldReadableRoomViewModel = makeGenericRoomViewModel(historyVisibility: .worldReadable)
     static let genericJoinedRoomViewModel = makeGenericRoomViewModel(historyVisibility: .joined)
+    static let archivedViewModel = makeSimpleRoomViewModel(archived: true)
     static let simpleRoomViewModel = makeSimpleRoomViewModel()
     static let dmRoomViewModel = makeDMViewModel(verificationState: .notVerified)
     static let dmRoomVerifiedViewModel = makeDMViewModel(verificationState: .verified)
@@ -411,6 +515,12 @@ struct RoomDetailsScreen_Previews: PreviewProvider, TestablePreview {
             .previewDisplayName("Generic Room - World Readable History Visibility")
             .previewLayout(.sizeThatFits)
             .frame(height: 1400)
+        
+        RoomDetailsScreen(context: archivedViewModel.context)
+            .dynamicTypeSize(.accessibility1)
+            .previewDisplayName("Archived chat - large text")
+            .previewLayout(.sizeThatFits)
+            .frame(height: 1700)
         
         RoomDetailsScreen(context: simpleRoomViewModel.context)
             .snapshotPreferences(expect: simpleRoomViewModel.context.observe(\.viewState.permalink).map { $0 != nil })
@@ -478,7 +588,7 @@ struct RoomDetailsScreen_Previews: PreviewProvider, TestablePreview {
                      attributedStringBuilder: AttributedStringBuilder(mentionBuilder: MentionBuilder()))
     }
     
-    private static func makeSimpleRoomViewModel() -> RoomDetailsScreenViewModel {
+    private static func makeSimpleRoomViewModel(archived: Bool = false) -> RoomDetailsScreenViewModel {
         let knockRequests: [KnockRequestProxyMock] = [.init()]
         
         let members: [RoomMemberProxyMock] = [
@@ -497,8 +607,11 @@ struct RoomDetailsScreen_Previews: PreviewProvider, TestablePreview {
         
         let notificationSettingsProxy = NotificationSettingsProxyMock(with: .init())
         
+        let inbox = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: archived ? [roomProxy.id] : [])))
+        let session = UserSessionMock(.init(clientProxy: ClientProxyMock(.init(beeperInbox: inbox))))
+        session.userSettings.app.lowPriorityFilterEnabled = true
         return .init(roomProxy: roomProxy,
-                     userSession: UserSessionMock(.init()),
+                     userSession: session,
                      analyticsService: AnalyticsServiceMock(.init()),
                      userIndicatorController: UserIndicatorControllerMock(),
                      notificationSettingsProxy: notificationSettingsProxy,

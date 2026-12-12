@@ -41,6 +41,18 @@ struct DMRecipientInfo {
 
 struct RoomDetailsScreenViewState: BindableState {
     var details: RoomDetails
+    var network: ChatNetwork?
+    var contactName: String?
+    var contactAvatar: RoomAvatar?
+    var isArchived: Bool?
+    var archiveBusy = false
+    var lowPriorityEnabled = false
+    var isLowPriority = false
+    var writingInbox = false
+    var awaitingTagSync = false
+    
+    var inboxBusy: Bool { archiveBusy || writingInbox || awaitingTagSync }
+    var actionCount: Int { 2 + (isArchived == nil ? 0 : 1) + (lowPriorityEnabled ? 1 : 0) }
     
     var isEncrypted: Bool
     var isDirect: Bool
@@ -229,6 +241,8 @@ enum RoomDetailsScreenViewAction {
     case processTapPolls
     case processTapImagePacks
     case toggleFavourite(isFavourite: Bool)
+    case setLowPriority(Bool)
+    case archive(restore: Bool)
     case processTapRolesAndPermissions
     case processTapSecurityAndPrivacy
     case processTapCall(isVoiceCall: Bool)
@@ -305,6 +319,7 @@ enum RoomDetailsScreenErrorType: Hashable {
     case unknown
     /// Last owner
     case lastOwner
+    case tagSync
 }
 
 enum RoomDetailsScreenPinnedEventsActionState {

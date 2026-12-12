@@ -149,3 +149,7 @@
 
 "action_show_transcript_ios" = "Show transcript";
 "action_hide_transcript_ios" = "Hide transcript";
+
+"screen_room_details_chat_info_ios" = "Chat Info";
+"screen_room_details_more_ios" = "More";
+"screen_room_details_normal_priority_ios" = "Normal Priority";
