@@ -54,6 +54,7 @@ nonisolated struct RoomSummary {
     var isDM: Bool?
     var network: ChatNetwork?
     private(set) var bridgedContact: UserProfile?
+    private(set) var bridgeRoster: BeeperRoomPresentation.Roster?
     private(set) var localContact: UserProfile?
     
     let id: String
@@ -220,22 +221,22 @@ nonisolated extension RoomSummary {
     func applying(_ presentation: BeeperRoomPresentation?) -> RoomSummary {
         var result = self
         result.network = presentation?.network
-        switch presentation?.kind {
-        case nil:
-            break
-        case .group:
+        guard let presentation else { return result }
+        switch presentation.kind {
+        case nil, .group:
             result.isDM = false
             result.isDirect = false
         case .direct(let contact):
             // The SDK can observe a fourth participant or a departure before the bridge state reader.
             guard isJoined, joinRequestType == nil, !isSpace, !isTombstoned,
-                  activeMembersCount == (presentation?.joinedMemberCount ?? 3),
+                  activeMembersCount == UInt(presentation.roster?.joinedIDs.count ?? 3),
                   joinedMembersCount == nil || joinedMembersCount == activeMembersCount else {
                 result.isDM = false
                 result.isDirect = false
                 return result
             }
             result.bridgedContact = contact
+            result.bridgeRoster = presentation.roster
             result.isDM = true
             result.isDirect = true
             result.name = contact.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? contact.id

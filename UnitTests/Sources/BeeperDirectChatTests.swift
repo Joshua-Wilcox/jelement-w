@@ -10,7 +10,7 @@ import Testing
 
 struct BeeperDirectChatTests {
     private var metadata = BeeperRoomMetadata()
-    private let direct = BeeperRoomPresentation.direct(.init(userID: "@peer:test", displayName: "Peer"))
+    private let direct = BeeperRoomPresentation.Kind.direct(.init(userID: "@peer:test", displayName: "Peer"))
     
     @Test("A joined bridge bot leaves the ghost creator as the only peer", arguments: ["m.bridge", "uk.half-shot.bridge"])
     mutating func legacyPortal(alias: String) throws {
@@ -41,7 +41,7 @@ struct BeeperDirectChatTests {
         let initial = try apply(state: roster + [legacy, modern])
         #expect(initial == direct)
         let left = try apply(timeline: [member("@bot:test", membership: "leave")])
-        #expect(left == .direct(.init(userID: "@peer:test", displayName: "Peer"), joinedMemberCount: 2))
+        #expect(left == direct)
         let cleared = try apply(timeline: [bridge(content: "{}")])
         #expect(cleared == nil)
     }
@@ -121,6 +121,20 @@ struct BeeperDirectChatTests {
         #expect(conflict == nil)
     }
     
+    @Test("Both aliases for service members can confirm the bot but neither can hide a conflicting human")
+    mutating func memberHints() throws {
+        let modern = functional("@bot:test").replacingOccurrences(of: "io.element.functional_members", with: "m.member_hints")
+        let plain = bridge(content: #"{"bridgebot":"@bot:test"}"#)
+        let initial = try apply(state: roster + [plain])
+        #expect(initial == nil)
+        let confirmed = try apply(timeline: [modern])
+        #expect(confirmed == direct)
+        let conflict = try apply(timeline: [functional("@peer:test")])
+        #expect(conflict == nil)
+        let restored = try apply(timeline: [functional("@bot:test")])
+        #expect(restored == direct)
+    }
+    
     @Test("Malformed functional membership blocks the trio until a valid replacement")
     mutating func malformedFunctionalMembers() throws {
         let invalid = #"{"type":"io.element.functional_members","state_key":"","content":{"service_members":false}}"#
@@ -130,7 +144,7 @@ struct BeeperDirectChatTests {
         #expect(restored == direct)
     }
     
-    @Test("A matching Beeper bot and ghost can identify a portal without bridge state", arguments: ["demo", "sh-demo"])
+    @Test("A matching Beeper bot and ghost can identify a portal without bridge state", arguments: ["demo", "sh-demo", "sh-demo-2", "sh-signal3"])
     mutating func matchingNamespace(prefix: String) throws {
         let bot = "@\(prefix)bot:beeper.local"
         let peer = "@\(prefix)_42:beeper.local"
@@ -167,7 +181,7 @@ struct BeeperDirectChatTests {
         let update = #"{"next_batch":"delta","account_data":{"events":[{"type":"m.direct","content":\#(content)}]}}"#
         let response = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(update.utf8))
         let blocked = metadata.apply(response, ownUserID: "@me:test")
-        #expect(blocked["!chat:test"] == nil)
+        #expect(blocked["!chat:test"]?.kind == nil)
         let restored = try apply(targets: [])
         #expect(restored == direct)
     }
@@ -180,6 +194,8 @@ struct BeeperDirectChatTests {
         #expect(ordinary == nil)
         let declared = try apply(timeline: [bridge(content: content)])
         #expect(declared == nil)
+        let staleTarget = try apply(targets: ["@peer:test"])
+        #expect(staleTarget == nil)
         let group = try apply(timeline: [member("@other:test")])
         #expect(group == nil)
         let smaller = try apply(timeline: [member("@other:test", membership: "leave")])
@@ -204,9 +220,9 @@ struct BeeperDirectChatTests {
         """
         let response = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(json.utf8))
         let result = metadata.apply(response, ownUserID: "@me:test")
-        #expect(result["!chat:test"] == direct)
-        #expect(result["!good:test"] == direct)
-        #expect(result["!conflict:test"] == nil)
+        #expect(result["!chat:test"]?.kind == direct)
+        #expect(result["!good:test"]?.kind == direct)
+        #expect(result["!conflict:test"]?.kind == nil)
     }
     
     @Test("Additional helpers cannot turn a larger conversation into a pair")
@@ -237,7 +253,7 @@ struct BeeperDirectChatTests {
         #"{"type":"io.element.functional_members","state_key":"","content":{"service_members":["\#(id)"]}}"#
     }
     
-    private mutating func apply(state: [String] = [], timeline: [String] = [], targets: [String]? = nil) throws -> BeeperRoomPresentation? {
+    private mutating func apply(state: [String] = [], timeline: [String] = [], targets: [String]? = nil) throws -> BeeperRoomPresentation.Kind? {
         let account = targets.map { ids in
             let mapping = ids.map { #""\#($0)":["!chat:test"]"# }.joined(separator: ",")
             return #"{"type":"m.direct","content":{\#(mapping)}}"#
@@ -248,6 +264,6 @@ struct BeeperDirectChatTests {
         }}}}
         """
         let response = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(json.utf8))
-        return metadata.apply(response, ownUserID: "@me:test")["!chat:test"]
+        return metadata.apply(response, ownUserID: "@me:test")["!chat:test"]?.kind
     }
 }

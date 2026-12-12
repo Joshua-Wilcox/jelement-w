@@ -346,8 +346,16 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
             state.accountOwner = members.first { $0.userID == ownID }.map { RoomMemberDetails(withProxy: $0) }
         }
         
-        let peer = recipient(in: members, ownID: ownID)
         let room = roomProxy.infoPublisher.value
+        let isCurrent = summary?.bridgeRoster?.matches(room, members: members) != false
+        if isCurrent, let summary, summary.isDM == true, summary.localContact != nil || summary.bridgedContact != nil {
+            state.contactName = summary.name
+            state.contactAvatar = summary.avatar
+        } else {
+            state.contactName = nil
+            state.contactAvatar = nil
+        }
+        let peer = isCurrent ? recipient(in: members, ownID: ownID) : nil
         let showMembers = peer == nil || summary?.bridgedContact != nil || !room.isDM || room.activeMembersCount > 2
         let changed = peer?.userID != state.dmRecipientInfo?.member.id
         guard changed || refreshMembers || showMembers != state.showsPeople else { return }
@@ -373,17 +381,19 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
               summary.isDM ?? roomProxy.infoPublisher.value.isDM else { return nil }
         if let id = summary.bridgedContact?.id {
             guard id != ownID else { return nil }
-            return members.first { $0.userID == id && $0.membership == .join }
+            return members.first { $0.userID == id && $0.membership == .join && !$0.isServiceMember }
         }
         guard summary.network == nil, let peer = singlePeer(in: members, ownID: ownID) else { return nil }
-        let heroes = summary.heroes.filter { $0.id != ownID }
-        guard heroes.isEmpty || (heroes.count == 1 && heroes.first?.id == peer.userID) else { return nil }
+        let services = Set(members.filter { $0.isActive && $0.isServiceMember }.map(\.userID))
+        guard summary.heroes.allSatisfy({ $0.id == ownID || $0.id == peer.userID || services.contains($0.id) }) else { return nil }
         return peer
     }
     
     private func singlePeer(in members: [RoomMemberProxyProtocol], ownID: String) -> RoomMemberProxyProtocol? {
         let peers = members.filter { $0.userID != ownID && ($0.membership == .join || $0.membership == .invite) }
-        return peers.count == 1 ? peers.first : nil
+        let people = peers.filter { !$0.isServiceMember }
+        guard roomProxy.infoPublisher.value.activeMembersCount <= peers.count + 1, people.count == 1 else { return nil }
+        return people.first
     }
     
     private func updateMemberIdentityVerificationStates() async {
@@ -484,13 +494,6 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
                 self.summary = summary
                 resolveRecipient()
                 state.network = summary?.network
-                if let summary, summary.isDM == true, summary.localContact != nil || summary.bridgedContact != nil {
-                    state.contactName = summary.name
-                    state.contactAvatar = summary.avatar
-                } else {
-                    state.contactName = nil
-                    state.contactAvatar = nil
-                }
             }
             .store(in: &cancellables)
         

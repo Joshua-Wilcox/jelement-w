@@ -124,6 +124,83 @@ struct RoomScreenViewModelTests {
             #expect(client.userIdentityForFallBackToServerReceivedInvocations.map { $0.userID } == [peer.userID])
         }
         
+        @Test("A new person or an extra member removes the old bridge title and badge before the next summary", arguments: [false, true])
+        mutating func changedRoster(additional: Bool) async throws {
+            let own = RoomMemberProxyMock.mockMe
+            let replacement = RoomMemberProxyMock.mockDan
+            let ids: Set<String> = [own.userID, bot.userID, peer.userID]
+            summaries.send([chat.applying(.direct(.init(member: peer), joinedIDs: ids))])
+            members.send([own, bot, peer])
+            setupViewModel()
+            #expect(context.viewState.roomTitle == peer.displayName)
+            try await deferFulfillment(context.$viewState) { $0.dmRecipientDetails.verification == .verified }.fulfill()
+            members.send(additional ? [own, bot, peer, replacement] : [own, replacement, peer])
+            #expect(context.viewState.roomTitle == chat.name)
+            #expect(context.viewState.dmRecipientDetails.verification == .notVerified)
+            members.send([own, peer, peer])
+            #expect(context.viewState.roomTitle == chat.name)
+            #expect(context.viewState.dmRecipientDetails.verification == .notVerified)
+            #expect(client.userIdentityForFallBackToServerReceivedInvocations.map { $0.userID } == [peer.userID])
+        }
+        
+        @Test("An unresolved legacy portal cannot promote the remaining bot even if the SDK still treats it as a DM")
+        mutating func remainingBot() async throws {
+            let own = RoomMemberProxyMock.mockMe
+            let ids: Set<String> = [own.userID, bot.userID, peer.userID]
+            let json = """
+            {"next_batch":"A","rooms":{"join":{"\(chat.id)":{"state":{"events":[
+              {"type":"m.bridge","state_key":"","content":{"bridgebot":"\(bot.userID)","creator":"\(peer.userID)"}},
+              {"type":"m.room.member","state_key":"\(own.userID)","content":{"membership":"join"}},
+              {"type":"m.room.member","state_key":"\(bot.userID)","content":{"membership":"join"}},
+              {"type":"m.room.member","state_key":"\(peer.userID)","content":{"membership":"join","displayname":"Alice"}}
+            ]}}}}}
+            """
+            var metadata = BeeperRoomMetadata()
+            let first = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(json.utf8))
+            let direct = try #require(metadata.apply(first, ownUserID: own.userID)[chat.id])
+            #expect(direct.roster?.joinedIDs == ids)
+            summaries.send([chat.applying(direct)])
+            members.send([own, bot, peer])
+            setupViewModel()
+            try await deferFulfillment(context.$viewState) { $0.dmRecipientDetails.verification == .verified }.fulfill()
+            
+            let leave = """
+            {"next_batch":"B","rooms":{"join":{"\(chat.id)":{"timeline":{"events":[
+              {"type":"m.room.member","state_key":"\(peer.userID)","content":{"membership":"leave"}}
+            ]}}}}}
+            """
+            let second = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(leave.utf8))
+            let unresolved = try #require(metadata.apply(second, ownUserID: own.userID)[chat.id])
+            #expect(unresolved.kind == nil)
+            var stale = RoomSummary.mock(id: chat.id, name: chat.name, activeMembersCount: 2)
+            stale.isDirect = true
+            stale.isDM = true
+            stale.heroes = [.init(member: bot)]
+            let updated = stale.applying(unresolved)
+            #expect(!updated.isDirect && updated.isDM == false)
+            members.send([own, bot])
+            summaries.send([updated])
+            #expect(context.viewState.roomTitle == chat.name)
+            #expect(context.viewState.dmRecipientDetails.verification == .notVerified)
+            #expect(client.userIdentityForFallBackToServerReceivedInvocations.map { $0.userID } == [peer.userID])
+        }
+        
+        @Test("Ordinary Matrix DMs use the sole human peer when a functional member is present", arguments: [false, true])
+        mutating func functionalMember(botFirst: Bool) async throws {
+            let own = RoomMemberProxyMock.mockMe
+            bot.isServiceMember = true
+            var direct = chat
+            direct.isDM = true
+            direct.isDirect = true
+            direct.heroes = [.init(member: peer)]
+            summaries.send([direct])
+            members.send(botFirst ? [own, bot, peer] : [own, peer, bot])
+            setupViewModel()
+            #expect(context.viewState.dmRecipientDetails.verification == .notVerified)
+            try await deferFulfillment(context.$viewState) { $0.dmRecipientDetails.verification == .verified }.fulfill()
+            #expect(client.userIdentityForFallBackToServerReceivedInvocations.map { $0.userID } == [peer.userID])
+        }
+        
         @Test("A verified bot loses its badge before the bridge contact's name is published")
         mutating func delayedBridgeSummary() async throws {
             members.send([RoomMemberProxyMock.mockMe, bot])

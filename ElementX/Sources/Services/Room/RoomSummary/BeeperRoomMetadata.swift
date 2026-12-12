@@ -19,26 +19,37 @@ nonisolated struct BeeperRoomPresentation: Equatable {
     
     let kind: Kind?
     var network: ChatNetwork?
-    var joinedMemberCount: UInt?
+    var roster: Roster?
     
     static var group: Self { Self(kind: .group) }
     
-    static func direct(_ contact: UserProfile, joinedMemberCount: UInt = 3) -> Self {
-        Self(kind: .direct(contact), joinedMemberCount: joinedMemberCount)
+    static func direct(_ contact: UserProfile, joinedIDs: Set<String>? = nil) -> Self {
+        Self(kind: .direct(contact), roster: joinedIDs.map { Roster(joinedIDs: $0) })
+    }
+    
+    struct Roster: Equatable {
+        let joinedIDs: Set<String>
+        
+        func matches(_ info: RoomInfoProxyProtocol, members: [RoomMemberProxyProtocol]) -> Bool {
+            guard info.membership == .joined, !info.isSpace, info.successor == nil,
+                  info.activeMembersCount == joinedIDs.count, info.joinedMembersCount == joinedIDs.count else { return false }
+            // A room opens before the SDK has delivered its first member snapshot.
+            guard !members.isEmpty else { return true }
+            let active = members.filter(\.isActive)
+            return active.count == joinedIDs.count && active.allSatisfy { $0.membership == .join } && Set(active.map(\.userID)) == joinedIDs
+        }
     }
 }
 
 nonisolated struct BeeperRoomMetadata {
-    private static let functionalMembersType = "io.element.functional_members"
-    
     // The SDK callback omits custom room state, account data and raw timeline order.
     static let syncFilter = """
     {
       "presence":{"types":[]},"account_data":{"types":["m.direct"]},
       "room": {
         "ephemeral":{"types":[]},"account_data":{"types":["com.beeper.inbox.done","m.marked_unread","com.famedly.marked_unread"]},
-        "timeline":{"limit":50,"types":["m.room.message","m.sticker","m.reaction","m.room.encrypted","m.bridge","uk.half-shot.bridge","io.element.functional_members","m.room.member"]},
-        "state":{"types":["m.bridge","uk.half-shot.bridge","io.element.functional_members","m.room.member"]}
+        "timeline":{"limit":50,"types":["m.room.message","m.sticker","m.reaction","m.room.encrypted","m.bridge","uk.half-shot.bridge","io.element.functional_members","m.member_hints","m.room.member"]},
+        "state":{"types":["m.bridge","uk.half-shot.bridge","io.element.functional_members","m.member_hints","m.room.member"]}
       }
     }
     """
@@ -53,8 +64,8 @@ nonisolated struct BeeperRoomMetadata {
     
     /// Checks the naming convention only. Membership and bridge state must be checked separately.
     static func matchesBeeperNamespace(botID: String, peerID: String) -> Bool {
-        guard let bot = botID.wholeMatch(of: #/@((?:sh-)?[a-z]+)bot:beeper\.local/#),
-              let peer = peerID.wholeMatch(of: #/@((?:sh-)?[a-z]+)_[a-zA-Z0-9._=+/-]+:beeper\.local/#) else { return false }
+        guard let bot = botID.wholeMatch(of: #/@(sh-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z]+)bot:beeper\.local/#),
+              let peer = peerID.wholeMatch(of: #/@(sh-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z]+)_[a-zA-Z0-9._=+/-]+:beeper\.local/#) else { return false }
         return bot.1 == peer.1
     }
     
@@ -88,8 +99,9 @@ nonisolated struct BeeperRoomMetadata {
                 case "m.bridge", "uk.half-shot.bridge":
                     let bridgeKey = BridgeKey(type: event.type, key: key)
                     rooms[roomID, default: RoomState()].updateBridge(bridgeKey, info: event.content.bridge)
-                case Self.functionalMembersType where key.isEmpty:
-                    rooms[roomID, default: RoomState()].serviceMembers = event.content.serviceMembers
+                case "io.element.functional_members", "m.member_hints":
+                    guard key.isEmpty else { continue }
+                    rooms[roomID, default: RoomState()].updateHints(type: event.type, members: event.content.serviceMembers)
                 case "m.room.member":
                     rooms[roomID, default: RoomState()].updateMember(key, content: event.content)
                 default:
@@ -111,10 +123,19 @@ nonisolated struct BeeperRoomMetadata {
     
     private struct RoomState {
         var bridges: [BridgeKey: BridgeInfo] = [:]
-        var serviceMembers: Set<String>? = []
+        private var hints: [String: Set<String>] = [:]
+        private var invalidHints = Set<String>()
+        
+        private var serviceMembers: Set<String>? {
+            guard invalidHints.isEmpty else { return nil }
+            guard let first = hints.values.first else { return [] }
+            return hints.values.allSatisfy { $0 == first } ? first : nil
+        }
+        
         var members: [String: UserProfile] = [:]
         var pendingMembers: Set<String> = []
         private var hasKnownGroup = false
+        private var hasBeeperBot = false
         
         mutating func updateBridge(_ key: BridgeKey, info: BridgeInfo?) {
             bridges[key] = info
@@ -126,12 +147,26 @@ nonisolated struct BeeperRoomMetadata {
             }
         }
         
+        mutating func updateHints(type: String, members: Set<String>?) {
+            guard let members else {
+                invalidHints.insert(type)
+                return
+            }
+            invalidHints.remove(type)
+            hints[type] = members.isEmpty ? nil : members
+        }
+        
         mutating func updateMember(_ userID: String, content: Content) {
             members[userID] = nil
             pendingMembers.remove(userID)
             switch content.membership {
             case "join":
                 members[userID] = UserProfile(userID: userID, displayName: content.displayName, avatarURL: content.avatarURL)
+                if members.count == 3, !hasBeeperBot, members.keys.contains(where: { $0.hasSuffix("bot:beeper.local") }) {
+                    hasBeeperBot = members.keys.contains { bot in
+                        members.keys.contains { BeeperRoomMetadata.matchesBeeperNamespace(botID: bot, peerID: $0) }
+                    }
+                }
             case "leave", "ban":
                 break
             default:
@@ -142,9 +177,10 @@ nonisolated struct BeeperRoomMetadata {
         func presentation(ownUserID: String, directTargets: Set<String>?) -> BeeperRoomPresentation? {
             let kind = roomKind(ownUserID: ownUserID, directTargets: directTargets)
             let network = agreedNetwork
-            guard kind != nil || network != nil else { return nil }
+            // Keep unresolved portals distinct from ordinary Matrix rooms, even without a protocol badge.
+            guard kind != nil || network != nil || !bridges.isEmpty || hasBeeperBot else { return nil }
             var presentation = BeeperRoomPresentation(kind: kind, network: network)
-            if case .direct = kind { presentation.joinedMemberCount = UInt(members.count) }
+            if case .direct = kind { presentation.roster = .init(joinedIDs: Set(members.keys)) }
             return presentation
         }
         
@@ -173,13 +209,13 @@ nonisolated struct BeeperRoomMetadata {
                   directTargets.isEmpty || directTargets == [contact.id] else { return nil }
             
             // Older portals can omit both the v2 type and m.direct. The creator may be the peer.
-            let isExplicit = metadata.contains { $0.roomType == "dm" } || directTargets == [contact.id]
+            let isExplicit = metadata.contains { $0.roomType == "dm" }
             if members[bridge.bot] != nil {
                 guard members.count == 3, serviceMembers.isSubset(of: [bridge.bot]) else { return nil }
                 let corroborated = metadata.contains { $0.creator == contact.id } || serviceMembers.contains(bridge.bot) ||
                     BeeperRoomMetadata.matchesBeeperNamespace(botID: bridge.bot, peerID: contact.id)
                 guard isExplicit || corroborated else { return nil }
-            } else if !isExplicit {
+            } else if !isExplicit, directTargets != [contact.id] {
                 return nil
             }
             return .direct(contact)

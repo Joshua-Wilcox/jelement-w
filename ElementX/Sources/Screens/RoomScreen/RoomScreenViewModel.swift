@@ -253,7 +253,8 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         roomProxy.membersPublisher
             .dropFirst()
             .sink { [weak self] _ in
-                self?.updateVerificationBadge()
+                guard let self else { return }
+                updateRoomHeader(roomProxy.infoPublisher.value)
             }
             .store(in: &cancellables)
         
@@ -328,20 +329,25 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     
     private func verificationRecipient() -> VerificationTarget? {
         let room = roomProxy.infoPublisher.value
-        guard room.membership == .joined, room.successor == nil, !room.isSpace, room.activeMembersCount <= 3 else { return nil }
+        let members = roomProxy.membersPublisher.value
+        guard room.membership == .joined, room.successor == nil, !room.isSpace, headerSummary?.roster?.matches(room, members: members) != false else { return nil }
         let ownID = roomProxy.ownUserID
-        let peers = roomProxy.membersPublisher.value.lazy.filter { $0.userID != ownID && ($0.membership == .join || $0.membership == .invite) }
+        let peers = members.lazy.filter { $0.userID != ownID && ($0.membership == .join || $0.membership == .invite) }
         switch headerSummary?.recipient ?? .matrix([]) {
         case .unresolved:
             return nil
         case .bridged(let id):
-            guard peers.count <= 2, peers.contains(where: { $0.userID == id && $0.membership == .join }) else { return nil }
+            guard room.activeMembersCount <= 3, peers.count <= 2,
+                  peers.contains(where: { $0.userID == id && $0.membership == .join && !$0.isServiceMember }) else { return nil }
             // A presentation override alone must never enable a server lookup.
             return VerificationTarget(userID: id, fallBackToServer: room.isDM)
         case .matrix(let heroIDs):
-            guard room.isDM, room.activeMembersCount <= 2, peers.count == 1, let peer = peers.first, peer.membership == .join,
-                  heroIDs.allSatisfy({ $0 == peer.userID }),
-                  room.heroes.allSatisfy({ $0.userId == ownID || $0.userId == peer.userID }) else { return nil }
+            guard room.isDM else { return nil }
+            let services = Set(peers.filter(\.isServiceMember).map(\.userID))
+            let people = peers.filter { !services.contains($0.userID) }
+            guard room.activeMembersCount <= 2 + services.count, people.count == 1, let peer = people.first, peer.membership == .join,
+                  heroIDs.allSatisfy({ services.contains($0) || $0 == peer.userID }),
+                  room.heroes.allSatisfy({ $0.userId == ownID || services.contains($0.userId) || $0.userId == peer.userID }) else { return nil }
             return VerificationTarget(userID: peer.userID, fallBackToServer: true)
         }
     }
@@ -405,6 +411,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         }
         
         var contact: HeaderContact?
+        var roster: BeeperRoomPresentation.Roster?
         var recipient: Recipient = .unresolved
         
         init() { }
@@ -416,7 +423,8 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
             }
             if let peer = summary.bridgedContact {
                 recipient = .bridged(peer.id)
-            } else if summary.network == nil, summary.activeMembersCount <= 2 {
+                roster = summary.bridgeRoster
+            } else if summary.network == nil {
                 var ids = summary.heroes.map(\.id).filter { $0 != ownID }
                 if let local = summary.localContact { ids.append(local.id) }
                 recipient = .matrix(ids)
@@ -426,7 +434,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     
     private func updateRoomHeader(_ roomInfo: RoomInfoProxyProtocol) {
         updateVerificationBadge()
-        if let contact = headerSummary?.contact {
+        if let contact = headerSummary?.contact, headerSummary?.roster?.matches(roomInfo, members: roomProxy.membersPublisher.value) != false {
             state.roomTitle = contact.name
             state.roomAvatar = contact.avatar
             state.dmRecipientDetails.statusEmoji = contact.statusEmoji

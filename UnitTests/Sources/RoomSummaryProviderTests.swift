@@ -239,10 +239,10 @@ struct RoomSummaryProviderTests {
         }
         """, to: &metadata)
         
-        #expect(result["!dm:test"] == .direct(.init(userID: "@contact:test", displayName: "Contact", avatarURL: URL(string: "mxc://test/avatar"))))
+        #expect(result["!dm:test"]?.kind == .direct(.init(userID: "@contact:test", displayName: "Contact", avatarURL: URL(string: "mxc://test/avatar"))))
         #expect(result["!group:test"] == .group)
-        #expect(result["!legacy:test"] == .direct(.init(userID: "@contact:test")))
-        #expect(result["!unknown:test"] == nil)
+        #expect(result["!legacy:test"]?.kind == .direct(.init(userID: "@contact:test")))
+        #expect(result["!unknown:test"]?.kind == nil)
         #expect(result["!native:test"] == nil)
         
         let updated = try apply("""
@@ -257,7 +257,7 @@ struct RoomSummaryProviderTests {
         }
         """, to: &metadata)
         
-        #expect(updated["!dm:test"] == nil)
+        #expect(updated["!dm:test"]?.kind == nil)
         #expect(updated["!legacy:test"] == nil)
         #expect(updated["!group:test"] == .group)
     }
@@ -431,7 +431,7 @@ struct RoomSummaryProviderTests {
         pair.roomInfoReturnValue.activeMembersCount = 2
         pair.roomInfoReturnValue.joinedMembersCount = 2
         let trio = room(id: "!trio:test")
-        let presentation = BeeperRoomPresentation.direct(contact, joinedMemberCount: 2)
+        let presentation = BeeperRoomPresentation.direct(contact, joinedIDs: ["@me:test", contact.id])
         roomSummaryProvider.setBeeperPresentations([pair.id(): presentation, trio.id(): presentation])
         #expect(roomSummaryProvider.roomListPublisher.value.isEmpty)
         let populated = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == 2 }
