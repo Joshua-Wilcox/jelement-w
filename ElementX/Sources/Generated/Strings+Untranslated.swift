@@ -40,6 +40,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var actionClearLocalContactPhotoIos: String { return UntranslatedL10n.tr("Untranslated", "action_clear_local_contact_photo_ios") }
   /// Edit local contact
   internal static var actionEditLocalContactIos: String { return UntranslatedL10n.tr("Untranslated", "action_edit_local_contact_ios") }
+  /// Hide transcript
+  internal static var actionHideTranscriptIos: String { return UntranslatedL10n.tr("Untranslated", "action_hide_transcript_ios") }
+  /// Show transcript
+  internal static var actionShowTranscriptIos: String { return UntranslatedL10n.tr("Untranslated", "action_show_transcript_ios") }
   /// Summarise with Apple Intelligence
   internal static var actionSummariseWithAppleIntelligenceIos: String { return UntranslatedL10n.tr("Untranslated", "action_summarise_with_apple_intelligence_ios") }
   /// Transcribe

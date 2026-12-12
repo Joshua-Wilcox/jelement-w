@@ -979,6 +979,10 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "VoiceMessageRoomTimelineView_Previews")
     }
 
+    func testVoiceMessageSummaryView() async throws {
+        try await performAccessibilityAudit(named: "VoiceMessageSummaryView_Previews")
+    }
+
     func testVoiceMessageTranscriptionView() async throws {
         try await performAccessibilityAudit(named: "VoiceMessageTranscriptionView_Previews")
     }

@@ -953,6 +953,7 @@ class MockScreen: Identifiable {
              .jelementSmokeUserProfile,
              .jelementSmokeVoiceTimeline,
              .jelementSmokeVoiceSummaryTimeline,
+             .jelementSmokeVoiceSummaryDetail,
              .jelementSmokeMediaFilesVoice,
              .jelementSmokeVoiceComposer,
              .jelementSmokeReplyHistory,
