@@ -146,3 +146,10 @@
 "screen_timeline_reply_history_limit_ios" = "Open the earliest message to continue.";
 "screen_timeline_reply_history_unavailable_ios" = "Earlier replies are unavailable.";
 "a11y_jump_to_original_message_ios" = "Jump to original message";
+
+"screen_room_search_prompt_ios" = "Search this chat";
+"screen_room_search_coverage_ios" = "Search includes only messages indexed on this device. Older messages may be missing.";
+"screen_room_search_empty_ios" = "No matches in indexed messages";
+"screen_room_search_more_ios" = "No matches to show yet. Load more to keep searching.";
+"screen_room_search_error_ios" = "Couldn’t search this chat. Try again.";
+"screen_room_search_page_error_ios" = "Couldn’t load more messages. Retry to restart the search.";
