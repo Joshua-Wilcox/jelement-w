@@ -22,7 +22,7 @@ final class InboxNetworkCatalog {
     }
     
     private nonisolated static func networks(index: CurrentValuePublisher<[RoomSummary], Never>) -> AnyPublisher<[ChatNetwork], Never> {
-        index.receive(on: DispatchQueue(label: "HomeScreen.networks", qos: .utility))
+        index.throttle(for: .milliseconds(150), scheduler: DispatchQueue(label: "HomeScreen.networks", qos: .utility), latest: true)
             .map(options)
             .removeDuplicates()
             .eraseToAnyPublisher()
@@ -39,7 +39,11 @@ final class InboxNetworkCatalog {
                 names[network.id] = network.name
             }
         }
-        return names.map { ChatNetwork(id: $0.key, name: $0.value) }.sorted {
+        let counts = Dictionary(grouping: names.values) { $0.lowercased() }
+        return names.map { id, name in
+            let ambiguous = (counts[name.lowercased()]?.count ?? 0) > 1
+            return ChatNetwork(id: id, name: ambiguous ? "\(name) (\(id))" : name)
+        }.sorted {
             let result = $0.name.localizedStandardCompare($1.name)
             return result == .orderedSame ? $0.id < $1.id : result == .orderedAscending
         }

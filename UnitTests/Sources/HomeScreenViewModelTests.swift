@@ -69,6 +69,29 @@ final class HomeScreenViewModelTests {
         #expect(context.viewState.rooms.map(\.id) == ["a"])
     }
     
+    @Test("Indexed results follow activity and Low Priority preferences without waiting for room sync")
+    func networkPreferences() async throws {
+        userSettings.app.lowPriorityFilterEnabled = true
+        userSettings.account.showAllRoomListActivity = false
+        var quiet = RoomSummary.mock(id: "q", name: "Quiet", isLowPriority: true)
+        var recent = RoomSummary.mock(id: "r", name: "Recent", unreadMessagesCount: 2)
+        quiet.network = ChatNetwork(id: "relay", name: "Relay")
+        recent.network = quiet.network
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([recent, quiet])))
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: BeeperInboxServiceMock(.init()))
+        context.send(viewAction: .setNetwork(quiet.network))
+        #expect(context.viewState.rooms.map(\.id) == ["r"])
+        userSettings.app.lowPriorityFilterEnabled = false
+        #expect(context.viewState.rooms.map(\.id) == ["r", "q"])
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.isEmpty }
+        context.filtersState.activateFilter(.unreads)
+        try await filtered.fulfill()
+        let visible = deferFulfillment(context.$viewState) { $0.rooms.first?.badges.isDotShown == true }
+        userSettings.account.showAllRoomListActivity = true
+        try await visible.fulfill()
+        #expect(context.viewState.rooms.map(\.id) == ["r"])
+    }
+    
     @Test("Inbox filters include bridged direct chats and manual unread marks, then restore the unfiltered list")
     func bridgeFilters() async throws {
         var bridged = RoomSummary.mock(id: "dm", name: "A")

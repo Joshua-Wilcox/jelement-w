@@ -84,15 +84,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                                            bindings: .init(filtersState: .init(userSettings: userSession.userSettings))),
                    mediaProvider: userSession.mediaProvider)
         
-        userSettings.app.lowPriorityFilterEnabledPublisher
-            .removeDuplicates()
-            .sink { [weak self] isEnabled in
-                self?.state.lowPriorityEnabled = isEnabled
-                if !isEnabled {
-                    self?.state.bindings.filtersState.deactivateFilter(.lowPriority)
-                }
-            }
-            .store(in: &cancellables)
+        observeActivityPreferences()
         
         if userSettings.app.globalSearchEnabled {
             state.isRoomListSearchEnabled = false
@@ -153,14 +145,6 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         
         selectedRoomPublisher
             .weakAssign(to: \.state.selectedRoomID, on: self)
-            .store(in: &cancellables)
-        
-        userSettings.account.showAllRoomListActivityPublisher
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.updateRooms()
-            }
             .store(in: &cancellables)
         
         userSettings.account.seenInvitesPublisher
@@ -377,6 +361,27 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             }
             .store(in: &cancellables)
         }
+    }
+    
+    private func observeActivityPreferences() {
+        userSettings.app.lowPriorityFilterEnabledPublisher
+            .removeDuplicates()
+            .sink { [weak self] isEnabled in
+                guard let self else { return }
+                state.lowPriorityEnabled = isEnabled
+                if !isEnabled {
+                    state.bindings.filtersState.deactivateFilter(.lowPriority)
+                }
+                if usingIndex { updateRooms() }
+            }
+            .store(in: &cancellables)
+        
+        userSettings.account.showAllRoomListActivityPublisher
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateRooms() }
+            .store(in: &cancellables)
     }
     
     private func observeNetworks() {
@@ -654,6 +659,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                                            drafts: draftPreviews,
                                            networkID: state.selectedNetwork?.id,
                                            hidesLowPriority: state.lowPriorityEnabled,
+                                           showAllActivity: showAllActivity,
                                            filters: state.bindings.filtersState.activeFilters.set)
         } else {
             summaries = roomSummaryProvider.roomListPublisher.value

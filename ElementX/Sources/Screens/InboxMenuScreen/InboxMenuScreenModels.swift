@@ -19,6 +19,7 @@ enum InboxFolder: Equatable {
                drafts: [String: ComposerDraftPreview],
                networkID: String? = nil,
                hidesLowPriority: Bool = true,
+               showAllActivity: Bool = true,
                filters: Set<RoomListFilter>) -> [RoomSummary] {
         let members: Set<String>
         switch self {
@@ -46,7 +47,7 @@ enum InboxFolder: Equatable {
                 case .mentions: room.hasUnreadMentions
                 case .people: room.isDM ?? room.isDirect
                 case .rooms: !(room.isDM ?? room.isDirect)
-                case .unreads: room.isMarkedUnread || room.hasUnreadMentions || room.hasUnreadNotifications || room.hasUnreadMessages
+                case .unreads: room.showsUnreadIndicator(showAllActivity: showAllActivity)
                 }
             }
         }

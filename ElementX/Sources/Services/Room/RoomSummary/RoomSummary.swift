@@ -74,6 +74,10 @@ nonisolated struct RoomSummary {
         unreadNotificationsCount > 0
     }
     
+    func showsUnreadIndicator(showAllActivity: Bool) -> Bool {
+        isMarkedUnread || (showAllActivity && hasUnreadMessages) || ((showAllActivity || !isMuted) && (hasUnreadNotifications || hasUnreadMentions))
+    }
+    
     var isMuted: Bool {
         notificationMode == .mute
     }

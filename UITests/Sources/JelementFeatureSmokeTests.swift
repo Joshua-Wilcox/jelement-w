@@ -185,6 +185,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(finn.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(mira.exists)
         XCTAssertTrue(group.exists)
+        XCTAssertTrue(mira.label.contains("Relay"))
         attachScreen("Relay network")
         
         let groups = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Groups'")).firstMatch
@@ -238,8 +239,12 @@ final class JelementFeatureSmokeTests: XCTestCase {
     
     func testInboxMenuAndLabels() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
-        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        guard menu.waitForExistence(timeout: 20) else {
+            attachScreen("Missing Menu tab")
+            XCTFail("The inbox has no accessible Menu tab")
+            return
+        }
         menu.tap(.center)
         let weekend = app.buttons["Weekend"].firstMatch
         XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
@@ -279,8 +284,12 @@ final class JelementFeatureSmokeTests: XCTestCase {
     func testReturnToMenuFromSelectedSpace() throws {
         let app = Application.launchForSmokeTest(.userSessionSpacesFlow)
         try XCTSkipUnless(app.frame.width > 800, "The sidebar must remain visible alongside the selected space")
-        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        guard menu.waitForExistence(timeout: 20) else {
+            attachScreen("Missing Menu tab")
+            XCTFail("The inbox has no accessible Menu tab")
+            return
+        }
         menu.tap(.center)
         let spaces = app.buttons["Spaces"].firstMatch
         scrollToElement(spaces, in: app)

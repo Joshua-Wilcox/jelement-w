@@ -133,7 +133,7 @@ struct HomeScreenViewState: BindableState {
     var supportsArchive = false
     var archive = BeeperInboxSnapshot()
     var inFolder: Bool { (folder != .inbox || selectedNetwork != nil) && !bindings.isSearchFieldFocused }
-    var folderTitle: String { folder == .inbox ? selectedNetwork?.name ?? folder.title(in: labels) : folder.title(in: labels) }
+    var folderTitle: String { folder.title(in: labels) }
     
     var showsFolderEmptyState: Bool {
         !bindings.isSearchFieldFocused && !bindings.filtersState.isFiltering && selectedNetwork == nil && selectedSpaceFilter == nil &&
@@ -322,11 +322,7 @@ extension HomeScreenRoom {
         
         let isUnseenInvite = summary.joinRequestType?.isInvite == true && !seenInvites.contains(roomID)
         
-        let isDotShown = if showAllActivity {
-            summary.hasUnreadMessages || summary.hasUnreadMentions || summary.hasUnreadNotifications || summary.isMarkedUnread || isUnseenInvite
-        } else {
-            (!summary.isMuted && (summary.hasUnreadNotifications || summary.hasUnreadMentions)) || summary.isMarkedUnread || isUnseenInvite
-        }
+        let isDotShown = summary.showsUnreadIndicator(showAllActivity: showAllActivity) || isUnseenInvite
         
         let isMentionShown = summary.hasUnreadMentions && !summary.isMuted
         let isMuteShown = summary.isMuted

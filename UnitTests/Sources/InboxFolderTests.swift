@@ -40,6 +40,30 @@ struct InboxFolderTests {
         #expect(matching(.archive) == [archived.id])
     }
     
+    @Test("Selectors distinguish different IDs that share a display name")
+    func distinguishNetworks() {
+        var first = RoomSummary.mock(id: "one", name: "Person")
+        first.network = ChatNetwork(id: "alpha", name: "Relay")
+        var second = RoomSummary.mock(id: "two", name: "Person")
+        second.network = ChatNetwork(id: "beta", name: "Relay")
+        let options = InboxNetworkCatalog.options([second, first])
+        #expect(options.map(\.name) == ["Relay (alpha)", "Relay (beta)"])
+        #expect(options.map(\.id) == ["alpha", "beta"])
+    }
+    
+    @Test("Unread membership always agrees with the chat indicator")
+    func unreadIndicators() {
+        var manual = RoomSummary.mock(id: "one", name: "Person")
+        manual.isMarkedUnread = true
+        let unnotified = RoomSummary.mock(id: "two", name: "Person", unreadMessagesCount: 5)
+        let rooms = [unnotified, manual]
+        for showAll in [false, true] {
+            let results = InboxFolder.inbox.rooms(in: rooms, labels: [], archive: .init(), drafts: [:], showAllActivity: showAll, filters: [.unreads])
+            #expect(results.map(\.id) == (showAll ? ["two", "one"] : ["one"]))
+            #expect(results.allSatisfy { HomeScreenRoom(summary: $0, showAllActivity: showAll).badges.isDotShown })
+        }
+    }
+    
     @Test("The network list uses a stable name and excludes spaces and unidentified rooms")
     func stableNetworkIdentity() {
         var first = RoomSummary.mock(id: "one", name: "Taylor")
