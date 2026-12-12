@@ -61,6 +61,45 @@ enum InboxSmokeFixture {
         return labels
     }
     
+    static var bridgeMembers: [RoomMemberProxyMock] {
+        [.mockMe,
+         .init(with: .init(userID: "@bot:portal.test", displayName: "Relay Bridge Bot", membership: .join)),
+         .init(with: .init(userID: "@mira:portal.test", displayName: "Mira Stone", membership: .join))]
+    }
+    
+    static func bridgeRooms(ownUserID: String) -> [RoomSummary] {
+        let legacy = room("legacy", "Mira Stone + 2 others", "See you at the station", group: true, count: 1, memberCount: 3)
+        let group = room("trio", "Weekend plans", "Mira: Does Saturday work?", minutes: 9, group: true, memberCount: 3)
+        let second = room("modern", "Finn Lee + 2 others", "I’ll bring the camera", minutes: 19, group: true, memberCount: 3)
+        let roster = """
+        {"type":"m.room.member","state_key":"\(ownUserID)","content":{"membership":"join"}},
+        {"type":"m.room.member","state_key":"@bot:portal.test","content":{"membership":"join","displayname":"Relay Bridge Bot"}},
+        {"type":"m.room.member","state_key":"@mira:portal.test","content":{"membership":"join","displayname":"Mira Stone"}}
+        """
+        let other = roster.replacingOccurrences(of: "@mira:", with: "@finn:").replacingOccurrences(of: "Mira Stone", with: "Finn Lee")
+        let json = """
+        {"next_batch":"cold","rooms":{"join":{
+          "\(legacy.id)":{"state":{"events":[\(roster),
+            {"type":"uk.half-shot.bridge","state_key":"old","content":{"bridgebot":"@bot:portal.test","creator":"@mira:portal.test","protocol":{"id":"relay","displayname":"Relay"}}}
+          ]}},
+          "\(group.id)":{"state":{"events":[\(roster),
+            {"type":"m.bridge","state_key":"new","content":{"bridgebot":"@bot:portal.test","com.beeper.room_type.v2":"group_dm","protocol":{"id":"relay","displayname":"Relay"}}}
+          ]}},
+          "\(second.id)":{"state":{"events":[\(other),
+            {"type":"m.bridge","state_key":"new","content":{"bridgebot":"@bot:portal.test","com.beeper.room_type.v2":"dm","protocol":{"id":"origin","displayname":"Origin"}}}
+          ]}}
+        }}}
+        """
+        guard let response = try? JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(json.utf8)) else { return [] }
+        var metadata = BeeperRoomMetadata()
+        let presentations = metadata.apply(response, ownUserID: ownUserID)
+        return [legacy, group, second].map {
+            var raw = $0
+            raw.isDM = false
+            return raw.applying(presentations[raw.id])
+        }
+    }
+    
     static func rooms() -> [RoomSummary] {
         [
             room("mira", "Mira", "Meet at the west gate?", pin: true, count: 2),
@@ -80,7 +119,7 @@ enum InboxSmokeFixture {
     }
     
     private static func room(_ id: String, _ name: String, _ preview: String, minutes: Int = 1, pin: Bool = false, group: Bool = false,
-                             count: UInt = 0, mention: Bool = false, muted: Bool = false, unread: Bool = false, quiet: Bool = false) -> RoomSummary {
+                             count: UInt = 0, mention: Bool = false, muted: Bool = false, unread: Bool = false, quiet: Bool = false, memberCount: UInt? = nil) -> RoomSummary {
         var summary = RoomSummary(room: RoomSDKMock(.init()),
                                   id: "smoke-inbox-\(id)",
                                   joinRequestType: nil,
@@ -90,7 +129,7 @@ enum InboxSmokeFixture {
                                   isSpace: false,
                                   avatarURL: nil,
                                   heroes: [],
-                                  activeMembersCount: group ? 5 : 2,
+                                  activeMembersCount: memberCount ?? (group ? 5 : 2),
                                   lastMessage: AttributedString(preview),
                                   lastMessageDate: .now.addingTimeInterval(-60 * Double(minutes)),
                                   lastMessageState: nil,

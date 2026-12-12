@@ -270,6 +270,9 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
     
     private func applySearch(_ query: String, summaries: [RoomSummary], force: Bool) {
         let matchingIDs = summaries.compactMap { summary in
+            if let contact = summary.bridgedContact, contact.displayName?.localizedStandardContains(query) == true {
+                return summary.id
+            }
             guard let contact = summary.contact(ownUserID: localContactOwnerID),
                   localContactStore?.contact(for: contact.id)?.name?.localizedStandardContains(query) == true else { return nil as String? }
             return summary.id

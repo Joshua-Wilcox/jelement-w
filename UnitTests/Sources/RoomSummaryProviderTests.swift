@@ -138,6 +138,10 @@ struct RoomSummaryProviderTests {
         
         setupProvider(isLowPriorityFilterEnabled: true, scope: .joinedRooms)
         roomSummaryProvider.configureLocalContacts(store: store, ownUserID: "@me:test", searchIndex: index)
+        roomSummaryProvider.setFilter(.search(query: "Bridge name"))
+        let byPeer = RoomListEntriesDynamicFilterKind.normalizedMatchRoomName(pattern: "Bridge name")
+        let byNameOrPeer = RoomListEntriesDynamicFilterKind.any(filters: [byPeer, .identifiers(identifiers: [roomID])])
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [byNameOrPeer] + baseFilters + [.joined]))
         roomSummaryProvider.setFilter(.search(query: "Nickname"))
         let byName = RoomListEntriesDynamicFilterKind.normalizedMatchRoomName(pattern: "Nickname")
         #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [byName] + baseFilters + [.joined]))
@@ -315,6 +319,76 @@ struct RoomSummaryProviderTests {
         
         roomSummaryProvider.setFilter(.all(filters: [.rooms]))
         #expect(roomSummaryProvider.roomListPublisher.value.map(\.id) == ["!group:test"])
+    }
+    
+    @Test("A delayed legacy bridge roster replaces the generated title and moves the chat between both inbox filters")
+    mutating func legacyBridgeRefresh() async throws {
+        setupProvider(scope: .fullIndex, roomListPageSize: .max, usesBeeperRoomPresentation: true)
+        let provider = try #require(roomSummaryProvider)
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let portal = room(id: "!old:test")
+        portal.roomInfoReturnValue.displayName = "Mira Stone + 2 others"
+        let native = room(id: "!native:test", isDM: true)
+        let friends = room(id: "!friends:test")
+        let firstUpdate = deferFulfillment(provider.roomListPublisher) { $0.count == 3 }
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: [portal, native, friends])])
+        let initial = try await firstUpdate.fulfill()
+        #expect(initial.first?.name == "Mira Stone + 2 others")
+        
+        var metadata = BeeperRoomMetadata()
+        let contacts = try apply("""
+        {"next_batch":"first","rooms":{"join":{"!old:test":{"state":{"events":[
+          {"type":"uk.half-shot.bridge","state_key":"legacy","content":{"bridgebot":"@bot:test","creator":"@mira:test"}},
+          {"type":"m.room.member","state_key":"@me:test","content":{"membership":"join"}},
+          {"type":"m.room.member","state_key":"@bot:test","content":{"membership":"join","displayname":"Relay Bridge Bot"}},
+          {"type":"m.room.member","state_key":"@mira:test","content":{"membership":"join","displayname":"Mira Stone","avatar_url":"mxc://test/avatar"}}
+        ]}}}}}
+        """, to: &metadata)
+        provider.setBeeperPresentations(contacts)
+        let index = provider.roomListPublisher.value
+        let contact = UserProfile(userID: "@mira:test", displayName: "Mira Stone", avatarURL: URL(string: "mxc://test/avatar"))
+        let presented = try #require(index.first)
+        #expect(presented.isDM == true && presented.isDirect)
+        #expect(presented.name == "Mira Stone")
+        #expect(presented.bridgedContact == contact)
+        #expect(presented.heroes == [contact])
+        #expect(presented.roomListDescription.isEmpty)
+        
+        let direct = InboxFolder.inbox.rooms(in: index, labels: [], archive: .init(), drafts: [:], filters: [.people])
+        let groups = InboxFolder.inbox.rooms(in: index, labels: [], archive: .init(), drafts: [:], filters: [.rooms])
+        #expect(direct.map(\.id) == [portal.id(), native.id()])
+        #expect(groups.map(\.id) == [friends.id()])
+        provider.setFilter(.all(filters: [.people]))
+        #expect(provider.roomListPublisher.value.map(\.id) == direct.map(\.id))
+        
+        for membership in ["join", "leave"] {
+            let change = try apply("""
+            {"next_batch":"next","rooms":{"join":{"!old:test":{"timeline":{"events":[
+              {"type":"m.room.member","state_key":"@another:test","content":{"membership":"\(membership)"}}
+            ]}}}}}
+            """, to: &metadata)
+            provider.setBeeperPresentations(change)
+            let expected = membership == "join" ? [native.id()] : [portal.id(), native.id()]
+            #expect(provider.roomListPublisher.value.map(\.id) == expected)
+        }
+        provider.setFilter(.all(filters: [.rooms]))
+        #expect(provider.roomListPublisher.value.map(\.id) == groups.map(\.id))
+    }
+    
+    @Test("The main room list revokes a stale recipient while the SDK reports an extra member or invitation")
+    mutating func staleBridgeRoster() async throws {
+        setupProvider(usesBeeperRoomPresentation: true)
+        let contact = UserProfile(userID: "@mira:test", displayName: "Mira Stone")
+        let joined = room(id: "!old:test")
+        joined.roomInfoReturnValue.activeMembersCount = 4
+        joined.roomInfoReturnValue.joinedMembersCount = 4
+        let invite = room(id: "!invite:test", membership: .invited)
+        roomSummaryProvider.setBeeperPresentations([joined.id(): .direct(contact), invite.id(): .direct(contact)])
+        let populated = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == 2 }
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: [joined, invite])])
+        let summaries = try await populated.fulfill()
+        #expect(summaries.allSatisfy { $0.bridgedContact == nil && $0.name != contact.displayName })
     }
     
     @Test("Unanswered uses peer and service membership from the SDK rather than preview text")

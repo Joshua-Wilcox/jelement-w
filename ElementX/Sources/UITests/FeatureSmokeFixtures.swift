@@ -33,7 +33,7 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo:
+        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo, .jelementSmokeBridgeDirect:
             makeSmokeSession(id: id,
                              windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
@@ -86,7 +86,11 @@ enum FeatureSmokeFixtures {
         }
         let chatBackgroundStore = makeIsolatedChatBackgroundStore()
         
-        let baseRooms = inbox ? InboxSmokeFixture.rooms() : makeSmokeRooms()
+        let baseRooms = switch id {
+        case .jelementSmokeBridgeDirect: InboxSmokeFixture.bridgeRooms(ownUserID: userID)
+        case .jelementSmokeSession: makeSmokeRooms()
+        default: InboxSmokeFixture.rooms()
+        }
         let summaryBridge = SmokeRoomSummaryBridge(baseRooms: baseRooms,
                                                    ownUserID: userID,
                                                    localContactStore: localContactStore)
@@ -212,10 +216,11 @@ enum FeatureSmokeFixtures {
             guard let summary = summaryBridge?.roomSummary(for: identifier) else {
                 return nil
             }
+            let legacy = summary.id == "smoke-inbox-legacy"
             let roomProxy = JoinedRoomProxyMock(.init(id: summary.id,
-                                                      name: summary.name,
+                                                      name: legacy ? "Mira Stone + 2 others" : summary.name,
                                                       isSpace: summary.isSpace,
-                                                      members: .allMembersAsAdmin,
+                                                      members: legacy ? InboxSmokeFixture.bridgeMembers : .allMembersAsAdmin,
                                                       ownUserID: userID))
             roomProxy.pinnedEventsTimelineReturnValue = .success(TimelineProxyMock(.init(timelineStartReached: true)))
             let details = roomProxy.infoPublisher.value

@@ -215,7 +215,7 @@ nonisolated extension RoomSummary {
         isTombstoned = false
     }
     
-    /// This doesn't have to work properly for DM invites, the heroes are always empty
+    /// Applies the current bridge identity to the SDK’s room summary.
     func applying(_ presentation: BeeperRoomPresentation?) -> RoomSummary {
         var result = self
         result.network = presentation?.network
@@ -226,6 +226,8 @@ nonisolated extension RoomSummary {
             result.isDM = false
             result.isDirect = false
         case .direct(let contact):
+            // The SDK can observe a fourth participant or a departure before the bridge state reader.
+            guard isJoined, joinRequestType == nil, !isSpace, !isTombstoned, activeMembersCount <= 3 else { return result }
             result.bridgedContact = contact
             result.isDM = true
             result.isDirect = true
