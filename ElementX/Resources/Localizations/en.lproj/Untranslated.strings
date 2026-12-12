@@ -40,6 +40,8 @@
 "action_clear_local_contact_photo_ios" = "Use profile photo";
 "common_local_contact_explanation_ios" = "These changes are only visible to you on this device.";
 "error_local_contact_ios" = "Couldn’t update the local contact.";
+"error_composer_draft_conflict_ios" = "Another window changed the saved draft. Copy any text you want to keep before closing this window.";
+"error_composer_attachment_draft_ios" = "This draft contains an attachment. You can edit its caption here. Open it in a composer that supports attachments to send it.";
 
 "screen_roomlist_move_to_low_priority" = "Move to Low Priority";
 "screen_roomlist_move_to_inbox" = "Move to Inbox";

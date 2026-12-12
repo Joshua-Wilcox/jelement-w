@@ -50,6 +50,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var commonVoiceMessageSummaryAttributionIos: String { return UntranslatedL10n.tr("Untranslated", "common_voice_message_summary_attribution_ios") }
   /// Couldn’t update the chat background.
   internal static var errorChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "error_chat_background_ios") }
+  /// This draft contains an attachment. You can edit its caption here. Open it in a composer that supports attachments to send it.
+  internal static var errorComposerAttachmentDraftIos: String { return UntranslatedL10n.tr("Untranslated", "error_composer_attachment_draft_ios") }
+  /// Another window changed the saved draft. Copy any text you want to keep before closing this window.
+  internal static var errorComposerDraftConflictIos: String { return UntranslatedL10n.tr("Untranslated", "error_composer_draft_conflict_ios") }
   /// Couldn’t update the local contact.
   internal static var errorLocalContactIos: String { return UntranslatedL10n.tr("Untranslated", "error_local_contact_ios") }
   /// Couldn’t summarise this transcript.

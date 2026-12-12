@@ -13,7 +13,6 @@ import MatrixRustSDK
 import Testing
 import WysiwygComposer
 
-@MainActor
 final class ComposerToolbarViewModelTests {
     private var wysiwygViewModel: WysiwygComposerViewModel!
     private var viewModel: ComposerToolbarViewModel!
@@ -22,19 +21,19 @@ final class ComposerToolbarViewModelTests {
     private var cancellables = Set<AnyCancellable>()
     
     init() {
-        setUpViewModel()
+        setupViewModel()
     }
     
-    @Test
-    func composerFocus() {
+    @Test("Editing focuses the composer")
+    func editFocus() {
         viewModel.process(timelineAction: .setMode(mode: .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)))
         #expect(viewModel.state.bindings.composerFocused)
         viewModel.process(timelineAction: .removeFocus)
         #expect(!viewModel.state.bindings.composerFocused)
     }
     
-    @Test
-    func composerMode() {
+    @Test("Clearing the composer resets its mode")
+    func clearComposerMode() {
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)
         viewModel.process(timelineAction: .setMode(mode: mode))
         #expect(viewModel.state.composerMode == mode)
@@ -42,27 +41,27 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.composerMode == .default)
     }
     
-    @Test
-    func composerModeIsPublished() async throws {
+    @Test("The composer publishes mode changes")
+    func composerModeChanges() async throws {
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)
         let deferred = deferFulfillment(viewModel.context.$viewState.map(\.composerMode).removeDuplicates().dropFirst()) { $0 == mode }
         viewModel.process(timelineAction: .setMode(mode: mode))
         try await deferred.fulfill()
     }
     
-    @Test
-    func handleKeyCommand() {
+    @Test("The composer offers an enter key command")
+    func keyCommands() {
         #expect(viewModel.context.viewState.keyCommands.count == 1)
     }
     
-    @Test
-    func composerFocusAfterEnablingRTE() {
+    @Test("Enabling rich text formatting focuses the composer")
+    func enableFormatting() {
         viewModel.process(viewAction: .enableTextFormatting)
         #expect(viewModel.state.bindings.composerFocused)
     }
     
-    @Test
-    func rteEnabledAfterSendingMessage() {
+    @Test("Submitting a message keeps rich text formatting enabled")
+    func sendRichText() {
         viewModel.process(viewAction: .enableTextFormatting)
         #expect(viewModel.state.bindings.composerFocused)
         viewModel.state.composerEmpty = false
@@ -70,16 +69,16 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.bindings.composerFormattingEnabled)
     }
     
-    @Test
-    func alertIsShownAfterLinkAction() {
+    @Test("The link action presents a link editing alert")
+    func linkAction() {
         #expect(viewModel.state.bindings.alertInfo == nil)
         viewModel.process(viewAction: .enableTextFormatting)
         viewModel.process(viewAction: .composerAction(action: .link))
         #expect(viewModel.state.bindings.alertInfo != nil)
     }
     
-    @Test
-    func suggestions() {
+    @Test("The composer presents suggestions from its suggestion service")
+    func initialSuggestions() {
         let suggestions: [SuggestionItem] = [.init(suggestionType: .user(.init(id: "@user_mention_1:matrix.org", displayName: "User 1", avatarURL: nil)), range: .init(), rawSuggestionText: ""),
                                              .init(suggestionType: .user(.init(id: "@user_mention_2:matrix.org", displayName: "User 2", avatarURL: nil)), range: .init(), rawSuggestionText: "")]
         let mockCompletionSuggestionService = CompletionSuggestionServiceMock(configuration: .init(suggestions: suggestions))
@@ -98,8 +97,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.suggestions == suggestions)
     }
     
-    @Test
-    func suggestionTrigger() async throws {
+    @Test("The composer forwards typed mention patterns")
+    func suggestionPatterns() async throws {
         let deferred = deferFulfillment(wysiwygViewModel.$attributedContent) { $0.plainText == "#room-alias-test" }
         wysiwygViewModel.setMarkdownContent("@user-test")
         wysiwygViewModel.setMarkdownContent("#room-alias-test")
@@ -112,8 +111,8 @@ final class ComposerToolbarViewModelTests {
                                                                                                   range: .init(location: 0, length: 16))])
     }
     
-    @Test
-    func selectedUserSuggestion() {
+    @Test("Selecting a user inserts a user mention")
+    func selectUser() {
         let suggestion = SuggestionItem(suggestionType: .user(.init(id: "@test:matrix.org", displayName: "Test", avatarURL: nil)), range: .init(), rawSuggestionText: "")
         viewModel.context.send(viewAction: .selectedSuggestion(suggestion))
         
@@ -121,8 +120,8 @@ final class ComposerToolbarViewModelTests {
         #expect(wysiwygViewModel.content.html == "<a href=\"https://matrix.to/#/@test:matrix.org\">@test:matrix.org</a> ")
     }
     
-    @Test
-    func selectedRoomSuggestion() {
+    @Test("Selecting a room inserts a room mention")
+    func selectRoom() {
         let suggestion = SuggestionItem(suggestionType: .room(.init(id: "!room:matrix.org",
                                                                     canonicalAlias: "#room-alias:matrix.org",
                                                                     name: "Room",
@@ -137,8 +136,8 @@ final class ComposerToolbarViewModelTests {
         #expect(wysiwygViewModel.content.html == "<a href=\"https://matrix.to/#/%23room-alias:matrix.org\">#room-alias:matrix.org</a> ")
     }
     
-    @Test
-    func allUsersSuggestion() throws {
+    @Test("Selecting all users inserts an @room mention")
+    func selectAllUsers() throws {
         let suggestion = SuggestionItem(suggestionType: .allUsers(.room(id: "", name: nil, avatarURL: nil)), range: .init(), rawSuggestionText: "")
         viewModel.context.send(viewAction: .selectedSuggestion(suggestion))
         
@@ -147,10 +146,9 @@ final class ComposerToolbarViewModelTests {
         #expect(wysiwygViewModel.content.html == string)
     }
     
-    @Test
-    func userMentionPillInRTE() async {
+    @Test("Rich text renders a user mention as a pill")
+    func richUserMention() {
         viewModel.context.send(viewAction: .composerAppeared)
-        await Task.yield()
         let userID = "@test:matrix.org"
         let suggestion = SuggestionItem(suggestionType: .user(.init(id: userID, displayName: "Test", avatarURL: nil)), range: .init(), rawSuggestionText: "")
         viewModel.context.send(viewAction: .selectedSuggestion(suggestion))
@@ -159,10 +157,9 @@ final class ComposerToolbarViewModelTests {
         #expect(attachment?.pillData?.type == .user(userID: userID))
     }
     
-    @Test
-    func roomMentionPillInRTE() async {
+    @Test("Rich text renders a room mention as a pill")
+    func richRoomMention() {
         viewModel.context.send(viewAction: .composerAppeared)
-        await Task.yield()
         let roomAlias = "#test:matrix.org"
         let suggestion = SuggestionItem(suggestionType: .room(.init(id: "room-id", canonicalAlias: roomAlias, name: "Room", avatar: .room(id: "room-id", name: "Room", avatarURL: nil))), range: .init(), rawSuggestionText: "")
         viewModel.context.send(viewAction: .selectedSuggestion(suggestion))
@@ -171,10 +168,9 @@ final class ComposerToolbarViewModelTests {
         #expect(attachment?.pillData?.type == .roomAlias(roomAlias))
     }
     
-    @Test
-    func allUsersMentionPillInRTE() async {
+    @Test("Rich text renders an @room mention as a pill")
+    func richAllUsersMention() {
         viewModel.context.send(viewAction: .composerAppeared)
-        await Task.yield()
         let suggestion = SuggestionItem(suggestionType: .allUsers(.room(id: "", name: nil, avatarURL: nil)), range: .init(), rawSuggestionText: "")
         viewModel.context.send(viewAction: .selectedSuggestion(suggestion))
         
@@ -182,8 +178,8 @@ final class ComposerToolbarViewModelTests {
         #expect(attachment?.pillData?.type == .allUsers)
     }
     
-    @Test
-    func intentionalMentions() async throws {
+    @Test("Sending rich text preserves intentional mentions")
+    func richIntentionalMentions() async throws {
         wysiwygViewModel.setHtmlContent("""
         <p>Hello @room \
         and especially hello to <a href=\"https://matrix.to/#/@test:matrix.org\">Test</a></p>
@@ -191,7 +187,7 @@ final class ComposerToolbarViewModelTests {
         
         let deferred = deferFulfillment(viewModel.actions) { action in
             switch action {
-            case let .sendMessage(_, _, _, intentionalMentions):
+            case let .sendMessage(_, _, _, intentionalMentions, _):
                 return intentionalMentions == IntentionalMentions(userIDs: ["@test:matrix.org"], atRoom: true)
             default:
                 return false
@@ -204,8 +200,8 @@ final class ComposerToolbarViewModelTests {
     
     // MARK: - Voice messages
     
-    @Test
-    func sendButtonIsShownWhilstRecordingAVoiceMessage() {
+    @Test("Recording a voice message shows the send button")
+    func voiceSendButton() {
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         
         #expect(viewModel.state.showSendButton)
@@ -213,8 +209,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.sendButtonDisabled)
     }
     
-    @Test
-    func sendingWhilstRecordingSendsTheVoiceMessage() async throws {
+    @Test("Sending during recording submits the voice message")
+    func sendWhileRecording() async throws {
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         viewModel.state.voiceMessageHasAudio = true
         
@@ -232,81 +228,57 @@ final class ComposerToolbarViewModelTests {
     
     // MARK: - Draft
     
-    @Test
-    func saveDraftPlainText() async throws {
+    @Test("Saving plain text preserves the draft body")
+    func savePlainDraft() throws {
         viewModel.context.composerFormattingEnabled = false
         viewModel.context.plainComposerText = .init(string: "Hello world!")
         
-        var capturedDraft: ComposerDraftProxy?
-        await waitForConfirmation("Save draft") { confirmation in
-            draftServiceMock.saveDraftClosure = { draft in
-                capturedDraft = draft
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        let draft = try #require(capturedDraft)
+        let draft = try #require(draftServiceMock.persistDraftReceivedDraft)
         #expect(draft.plainText == "Hello world!")
         #expect(draft.htmlText == nil)
         #expect(draft.draftType == .newMessage)
-        #expect(draftServiceMock.saveDraftCallsCount == 1)
-        #expect(!draftServiceMock.clearDraftCalled)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func saveDraftFormattedText() async throws {
+    @Test("Saving rich text preserves both Markdown and HTML")
+    func saveRichDraft() throws {
         viewModel.context.composerFormattingEnabled = true
         wysiwygViewModel.setHtmlContent("<strong>Hello</strong> world!")
         
-        var capturedDraft: ComposerDraftProxy?
-        await waitForConfirmation("Save draft") { confirmation in
-            draftServiceMock.saveDraftClosure = { draft in
-                capturedDraft = draft
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        let draft = try #require(capturedDraft)
+        let draft = try #require(draftServiceMock.persistDraftReceivedDraft)
         #expect(draft.plainText == "__Hello__ world!")
         #expect(draft.htmlText == "<strong>Hello</strong> world!")
         #expect(draft.draftType == .newMessage)
-        #expect(draftServiceMock.saveDraftCallsCount == 1)
-        #expect(!draftServiceMock.clearDraftCalled)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func saveDraftEdit() async throws {
+    @Test("Saving an edit preserves its target event")
+    func saveEditDraft() throws {
         viewModel.context.composerFormattingEnabled = false
         viewModel.process(timelineAction: .setMode(mode: .edit(originalEventOrTransactionID: .eventID("testID"), type: .default)))
         viewModel.context.plainComposerText = .init(string: "Hello world!")
         
-        var capturedDraft: ComposerDraftProxy?
-        await waitForConfirmation("Save draft") { confirmation in
-            draftServiceMock.saveDraftClosure = { draft in
-                capturedDraft = draft
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        let draft = try #require(capturedDraft)
+        let draft = try #require(draftServiceMock.persistDraftReceivedDraft)
         #expect(draft.plainText == "Hello world!")
         #expect(draft.htmlText == nil)
         #expect(draft.draftType == .edit(eventID: "testID"))
-        #expect(draftServiceMock.saveDraftCallsCount == 1)
-        #expect(!draftServiceMock.clearDraftCalled)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func saveDraftReply() async throws {
+    @Test("Saving a reply preserves its target event")
+    func saveReplyDraft() throws {
         viewModel.context.composerFormattingEnabled = false
         viewModel.process(timelineAction: .setMode(mode: .reply(eventID: "testID",
                                                                 replyDetails: .loaded(sender: .init(id: ""),
@@ -315,27 +287,19 @@ final class ComposerToolbarViewModelTests {
                                                                 isThread: false)))
         viewModel.context.plainComposerText = .init(string: "Hello world!")
         
-        var capturedDraft: ComposerDraftProxy?
-        await waitForConfirmation("Save draft") { confirmation in
-            draftServiceMock.saveDraftClosure = { draft in
-                capturedDraft = draft
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        let draft = try #require(capturedDraft)
+        let draft = try #require(draftServiceMock.persistDraftReceivedDraft)
         #expect(draft.plainText == "Hello world!")
         #expect(draft.htmlText == nil)
         #expect(draft.draftType == .reply(eventID: "testID"))
-        #expect(draftServiceMock.saveDraftCallsCount == 1)
-        #expect(!draftServiceMock.clearDraftCalled)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func saveDraftWhenEmptyReply() async throws {
+    @Test("An empty reply still preserves its target event")
+    func saveEmptyReplyDraft() throws {
         viewModel.context.composerFormattingEnabled = false
         viewModel.process(timelineAction: .setMode(mode: .reply(eventID: "testID",
                                                                 replyDetails: .loaded(sender: .init(id: ""),
@@ -343,44 +307,30 @@ final class ComposerToolbarViewModelTests {
                                                                                       eventContent: .message(.text(.init(body: "reply text")))),
                                                                 isThread: false)))
         
-        var capturedDraft: ComposerDraftProxy?
-        await waitForConfirmation("Save draft") { confirmation in
-            draftServiceMock.saveDraftClosure = { draft in
-                capturedDraft = draft
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        let draft = try #require(capturedDraft)
+        let draft = try #require(draftServiceMock.persistDraftReceivedDraft)
         #expect(draft.plainText == "")
         #expect(draft.htmlText == nil)
         #expect(draft.draftType == .reply(eventID: "testID"))
-        #expect(draftServiceMock.saveDraftCallsCount == 1)
-        #expect(!draftServiceMock.clearDraftCalled)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func clearDraftWhenEmptyNormalMessage() async {
+    @Test("Leaving an untouched empty composer skips the SDK write")
+    func saveEmptyComposer() {
         viewModel.context.composerFormattingEnabled = false
         
-        await waitForConfirmation("Clear draft") { confirmation in
-            draftServiceMock.clearDraftClosure = {
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        #expect(!draftServiceMock.saveDraftCalled)
-        #expect(draftServiceMock.clearDraftCallsCount == 1)
+        #expect(!draftServiceMock.persistDraftCalled)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func clearDraftForNonTextMode() async {
+    @Test("A voice preview without a reply skips text-only persistence")
+    func saveVoicePreviewDraft() {
         viewModel.context.composerFormattingEnabled = false
         let waveformData: [Float] = Array(repeating: 1.0, count: 1000)
         viewModel.context.plainComposerText = .init(string: "Hello world!")
@@ -388,21 +338,15 @@ final class ComposerToolbarViewModelTests {
                                                                               waveform: .data(waveformData),
                                                                               isUploading: false)))
         
-        await waitForConfirmation("Clear draft") { confirmation in
-            draftServiceMock.clearDraftClosure = {
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        #expect(!draftServiceMock.saveDraftCalled)
-        #expect(draftServiceMock.clearDraftCallsCount == 1)
+        #expect(!draftServiceMock.persistDraftCalled)
         #expect(!draftServiceMock.loadDraftCalled)
     }
     
-    @Test
-    func nothingToRestore() async {
+    @Test("A missing draft leaves the composer empty")
+    func missingDraft() async {
         viewModel.context.composerFormattingEnabled = false
         draftServiceMock.loadDraftClosure = {
             .success(nil)
@@ -414,8 +358,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.composerMode == .default)
     }
     
-    @Test
-    func restoreNormalPlainTextMessage() async {
+    @Test("Restoring a plain draft fills the default composer")
+    func restorePlainDraft() async {
         viewModel.context.composerFormattingEnabled = false
         draftServiceMock.loadDraftClosure = {
             .success(.init(plainText: "Hello world!",
@@ -429,9 +373,98 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: "Hello world!"))
     }
     
-    @Test
-    func restoreNormalFormattedTextMessage() async throws {
+    @Test("A slow load cannot overwrite text typed after opening the composer")
+    func typingDuringLoad() async throws {
+        let loadGate = DraftTestGate()
+        defer { loadGate.open() }
+        let loadStarted = PassthroughSubject<Void, Never>()
+        let deferredLoadStarted = deferFulfillment(loadStarted, timeout: .seconds(5)) { _ in true }
         viewModel.context.composerFormattingEnabled = false
+        draftServiceMock.loadDraftClosure = {
+            loadStarted.send(())
+            _ = try? await loadGate.wait()
+            return .success(.init(plainText: "Previously stored", htmlText: nil, draftType: .newMessage))
+        }
+        
+        let load = Task { await viewModel.loadDraft() }
+        try await deferredLoadStarted.fulfill()
+        #expect(viewModel.context.plainComposerText.string.isEmpty)
+        viewModel.context.plainComposerText = .init(string: "Newly typed")
+        loadGate.open()
+        await load.value
+        
+        #expect(viewModel.context.plainComposerText.string == "Newly typed")
+    }
+    
+    @Test("Leaving an untouched composer during a load keeps the stored draft")
+    func leaveDuringLoad() async throws {
+        let loadGate = DraftTestGate()
+        defer { loadGate.open() }
+        let loadStarted = PassthroughSubject<Void, Never>()
+        let deferredLoadStarted = deferFulfillment(loadStarted, timeout: .seconds(5)) { _ in true }
+        draftServiceMock.loadDraftClosure = {
+            loadStarted.send(())
+            _ = try? await loadGate.wait()
+            return .success(.init(plainText: "Previously stored", htmlText: nil, draftType: .newMessage))
+        }
+        
+        viewModel.start()
+        try await deferredLoadStarted.fulfill()
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.stop()
+        #expect(!draftServiceMock.persistDraftCalled)
+    }
+    
+    @Test("Only an accepted send clears the draft saved when leaving the room", arguments: [true, false])
+    func leaveDuringSend(accepted: Bool) throws {
+        viewModel.context.composerFormattingEnabled = false
+        viewModel.context.plainComposerText = .init(string: "Waiting to send")
+        let messages = collectSentMessages()
+        #expect(!draftServiceMock.persistDraftCalled)
+        
+        viewModel.process(viewAction: .sendMessage)
+        let send = try #require(messages.value.first)
+        guard case .sendMessage(_, _, _, _, let complete) = send else {
+            Issue.record("Expected a text send")
+            return
+        }
+        viewModel.stop()
+        #expect(draftServiceMock.persistDraftReceivedDraft?.plainText == "Waiting to send")
+        
+        complete(accepted)
+        complete(!accepted)
+        #expect(draftServiceMock.persistDraftCallsCount == 1)
+        #expect(draftServiceMock.finishSendIdRestoringCallsCount == (accepted ? 1 : 0))
+        #expect(viewModel.context.plainComposerText.string == (accepted ? "" : "Waiting to send"))
+        if accepted {
+            #expect(draftServiceMock.finishSendIdRestoringReceivedArguments?.draft == nil)
+        }
+    }
+    
+    @Test("An accepted send keeps text entered after submitting the previous message")
+    func typeDuringSend() throws {
+        viewModel.context.composerFormattingEnabled = false
+        viewModel.context.plainComposerText = .init(string: "Waiting to send")
+        let messages = collectSentMessages()
+        #expect(!draftServiceMock.persistDraftCalled)
+        
+        viewModel.process(viewAction: .sendMessage)
+        let send = try #require(messages.value.first)
+        guard case .sendMessage(_, _, _, _, let complete) = send else {
+            Issue.record("Expected a text send")
+            return
+        }
+        viewModel.context.plainComposerText = .init(string: "Next message")
+        complete(true)
+        
+        #expect(viewModel.context.plainComposerText.string == "Next message")
+        #expect(draftServiceMock.persistDraftReceivedDraft?.plainText == "Next message")
+    }
+    
+    @Test("Restoring a rich draft enables formatting and restores the content")
+    func restoreRichDraft() async throws {
+        viewModel.context.composerFormattingEnabled = false
+        #expect(wysiwygViewModel.isContentEmpty)
         
         try await confirmation { confirmation in
             draftServiceMock.loadDraftClosure = {
@@ -450,10 +483,13 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.composerMode == .default)
         #expect(wysiwygViewModel.content.html == "<strong>Hello</strong> world!")
         #expect(wysiwygViewModel.content.markdown == "__Hello__ world!")
+        
+        viewModel.process(viewAction: .composerAppeared)
+        #expect(wysiwygViewModel.content.html == "<strong>Hello</strong> world!")
     }
     
-    @Test
-    func restoreEdit() async {
+    @Test("Restoring an edit draft restores its target event")
+    func restoreEditDraft() async {
         viewModel.context.composerFormattingEnabled = false
         draftServiceMock.loadDraftClosure = {
             .success(.init(plainText: "Hello world!",
@@ -467,8 +503,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: "Hello world!"))
     }
     
-    @Test
-    func restoreReply() async throws {
+    @Test("Restoring a reply draft resolves its target event")
+    func restoreReplyDraft() async throws {
         let testEventID = "testID"
         let text = "Hello world!"
         let loadedReply = TimelineItemReplyDetails.loaded(sender: .init(id: "userID",
@@ -486,9 +522,11 @@ final class ComposerToolbarViewModelTests {
         let deferredReplyLoaded = deferFulfillment(viewModel.context.$viewState) {
             $0.composerMode == .reply(eventID: testEventID, replyDetails: loadedReply, isThread: true)
         }
+        let replyGate = DraftTestGate()
+        defer { replyGate.open() }
         draftServiceMock.getReplyEventIDClosure = { eventID in
             #expect(eventID == testEventID)
-            try? await Task.sleep(for: .seconds(1))
+            guard await (try? replyGate.wait()) != nil else { return .failure(.failedToLoadReply) }
             return .success(.init(details: loadedReply,
                                   isThreaded: true))
         }
@@ -501,14 +539,15 @@ final class ComposerToolbarViewModelTests {
                                                        isThread: false))
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: text))
         
+        replyGate.open()
         try await deferredReplyLoaded.fulfill()
         #expect(viewModel.state.composerMode == .reply(eventID: testEventID,
                                                        replyDetails: loadedReply,
                                                        isThread: true))
     }
     
-    @Test
-    func restoreReplyAndCancelReplyMode() async throws {
+    @Test("Cancelling a reply discards the pending reply details")
+    func cancelRestoredReply() async throws {
         let testEventID = "testID"
         let text = "Hello world!"
         let loadedReply = TimelineItemReplyDetails.loaded(sender: .init(id: "userID", displayName: "Username"),
@@ -524,10 +563,12 @@ final class ComposerToolbarViewModelTests {
         
         let replyLoadedSubject = PassthroughSubject<Void, Never>()
         let deferredReplyLoaded = deferFulfillment(replyLoadedSubject) { _ in true }
+        let replyGate = DraftTestGate()
+        defer { replyGate.open() }
         draftServiceMock.getReplyEventIDClosure = { eventID in
             defer { replyLoadedSubject.send(()) }
             #expect(eventID == testEventID)
-            try? await Task.sleep(for: .seconds(1))
+            guard await (try? replyGate.wait()) != nil else { return .failure(.failedToLoadReply) }
             return .success(.init(details: loadedReply,
                                   isThreaded: true))
         }
@@ -542,12 +583,13 @@ final class ComposerToolbarViewModelTests {
         
         // Now we change the state to cancel the reply mode update
         viewModel.process(viewAction: .cancelReply)
+        replyGate.open()
         try await deferredReplyLoaded.fulfill()
         #expect(viewModel.state.composerMode == .default)
     }
     
-    @Test
-    func saveVolatileDraftWhenEditing() {
+    @Test("Editing temporarily saves the current unsent message")
+    func startEdit() {
         viewModel.context.composerFormattingEnabled = false
         viewModel.context.plainComposerText = .init(string: "Hello world!")
         viewModel.process(timelineAction: .setMode(mode: .edit(originalEventOrTransactionID: .eventID(UUID().uuidString), type: .default)))
@@ -559,9 +601,9 @@ final class ComposerToolbarViewModelTests {
         #expect(draft?.draftType == .newMessage)
     }
     
-    @Test
-    func restoreVolatileDraftWhenCancellingEdit() async {
-        await waitForConfirmation("Volatile draft loaded") { confirmation in
+    @Test("Cancelling an edit restores the temporary draft")
+    func cancelEdit() async {
+        await waitForConfirmation("Volatile draft loaded", timeout: .seconds(5)) { confirmation in
             draftServiceMock.loadVolatileDraftClosure = {
                 defer { confirmation() }
                 return .init(plainText: "Hello world",
@@ -575,8 +617,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: "Hello world"))
     }
     
-    @Test
-    func sendingUnchangedPlainTextEditCancelsTheEdit() {
+    @Test("Submitting an unchanged plain text edit cancels it")
+    func submitUnchangedPlainEdit() {
         viewModel.context.composerFormattingEnabled = false
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)
         viewModel.process(timelineAction: .setMode(mode: mode))
@@ -590,8 +632,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.context.plainComposerText.string.isEmpty)
     }
     
-    @Test
-    func sendingUnchangedRichTextEditCancelsTheEdit() {
+    @Test("Submitting an unchanged rich text edit cancels it")
+    func submitUnchangedRichEdit() {
         viewModel.context.composerFormattingEnabled = true
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)
         viewModel.process(timelineAction: .setMode(mode: mode))
@@ -606,8 +648,8 @@ final class ComposerToolbarViewModelTests {
         #expect(wysiwygViewModel.content.markdown.isEmpty)
     }
     
-    @Test
-    func sendingUnchangedEditRestoresTheVolatileDraft() {
+    @Test("Submitting an unchanged edit restores the temporary draft")
+    func submitUnchangedEditWithDraft() {
         viewModel.context.composerFormattingEnabled = false
         viewModel.context.plainComposerText = .init(string: "Work in progress")
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)
@@ -624,8 +666,8 @@ final class ComposerToolbarViewModelTests {
         #expect(draftServiceMock.clearVolatileDraftCallsCount == 1)
     }
     
-    @Test
-    func sendingUnchangedCaptionEditCancelsTheEdit() {
+    @Test("Submitting an unchanged caption cancels the edit")
+    func submitUnchangedCaption() {
         viewModel.context.composerFormattingEnabled = false
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .editCaption)
         viewModel.process(timelineAction: .setMode(mode: mode))
@@ -638,8 +680,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.composerMode == .default)
     }
     
-    @Test
-    func sendingChangedEditSendsTheEdit() async throws {
+    @Test("Submitting a changed edit sends the new body")
+    func submitChangedEdit() async throws {
         viewModel.context.composerFormattingEnabled = false
         let mode: ComposerMode = .edit(originalEventOrTransactionID: .eventID("mock"), type: .default)
         viewModel.process(timelineAction: .setMode(mode: mode))
@@ -647,15 +689,15 @@ final class ComposerToolbarViewModelTests {
         viewModel.context.plainComposerText = .init(string: "Hello world, edited!")
         
         let deferred = deferFulfillment(viewModel.actions) { action in
-            guard case let .sendMessage(plainText, _, sentMode, _) = action else { return false }
+            guard case let .sendMessage(plainText, _, sentMode, _, _) = action else { return false }
             return plainText == "Hello world, edited!" && sentMode == mode
         }
         viewModel.process(viewAction: .sendMessage)
         try await deferred.fulfill()
     }
     
-    @Test
-    func sendingUnchangedEditAfterCancellingAndEditingAgainSendsTheEdit() async throws {
+    @Test("Editing another message resets the original body used for comparison")
+    func submitAfterChangingTarget() async throws {
         // Editing a different message must reset the remembered original content.
         viewModel.context.composerFormattingEnabled = false
         viewModel.process(timelineAction: .setMode(mode: .edit(originalEventOrTransactionID: .eventID("first"), type: .default)))
@@ -668,16 +710,16 @@ final class ComposerToolbarViewModelTests {
         viewModel.context.plainComposerText = .init(string: "Hello world!")
         
         let deferred = deferFulfillment(viewModel.actions) { action in
-            guard case let .sendMessage(plainText, _, sentMode, _) = action else { return false }
+            guard case let .sendMessage(plainText, _, sentMode, _, _) = action else { return false }
             return plainText == "Hello world!" && sentMode == mode
         }
         viewModel.process(viewAction: .sendMessage)
         try await deferred.fulfill()
     }
     
-    @Test
-    func restoreVolatileDraftWhenClearing() async {
-        await waitForConfirmation("Volatile draft loaded and cleared", expectedCount: 2) { confirmation in
+    @Test("Clearing the edit restores the temporary draft")
+    func clearEdit() async {
+        await waitForConfirmation("Volatile draft loaded and cleared", expectedCount: 2, timeout: .seconds(5)) { confirmation in
             draftServiceMock.loadVolatileDraftClosure = {
                 defer { confirmation() }
                 return .init(plainText: "Hello world",
@@ -694,9 +736,9 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: "Hello world"))
     }
     
-    @Test
-    func restoreVolatileDraftDoubleClear() async {
-        await waitForConfirmation("Volatile draft loaded and cleared", expectedCount: 2) { confirmation in
+    @Test("Clearing the composer consumes its temporary draft")
+    func clearWithVolatileDraft() async {
+        await waitForConfirmation("Volatile draft loaded and cleared", expectedCount: 2, timeout: .seconds(5)) { confirmation in
             draftServiceMock.loadVolatileDraftClosure = {
                 defer { confirmation() }
                 return .init(plainText: "Hello world",
@@ -713,15 +755,15 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: "Hello world"))
     }
     
-    @Test
-    func restoreUserMentionInPlainText() async throws {
+    @Test("Restoring plain text preserves its intentional user mention")
+    func plainUserMention() async throws {
         viewModel.context.composerFormattingEnabled = false
         let text = "Hello [TestName](https://matrix.to/#/@test:matrix.org)!"
         viewModel.process(timelineAction: .setText(plainText: text, htmlText: nil))
         
         let deferred = deferFulfillment(viewModel.actions) { action in
             switch action {
-            case let .sendMessage(plainText, _, _, intentionalMentions):
+            case let .sendMessage(plainText, _, _, intentionalMentions, _):
                 // As of right now the markdown loses the display name when restored
                 return plainText == "Hello [@test:matrix.org](https://matrix.to/#/@test:matrix.org)!" &&
                     intentionalMentions == IntentionalMentions(userIDs: ["@test:matrix.org"], atRoom: false)
@@ -734,15 +776,15 @@ final class ComposerToolbarViewModelTests {
         try await deferred.fulfill()
     }
     
-    @Test
-    func restoreAllUsersMentionInPlainText() async throws {
+    @Test("Restoring plain text preserves its intentional @room mention")
+    func plainAllUsersMention() async throws {
         viewModel.context.composerFormattingEnabled = false
         let text = "Hello @room"
         viewModel.process(timelineAction: .setText(plainText: text, htmlText: nil))
         
         let deferred = deferFulfillment(viewModel.actions) { action in
             switch action {
-            case let .sendMessage(plainText, _, _, intentionalMentions):
+            case let .sendMessage(plainText, _, _, intentionalMentions, _):
                 return plainText == "Hello @room" &&
                     intentionalMentions == IntentionalMentions(userIDs: [], atRoom: true)
             default:
@@ -754,15 +796,15 @@ final class ComposerToolbarViewModelTests {
         try await deferred.fulfill()
     }
     
-    @Test
-    func restoreMixedMentionsInPlainText() async throws {
+    @Test("Restoring plain text preserves mixed user and @room mentions")
+    func plainMixedMentions() async throws {
         viewModel.context.composerFormattingEnabled = false
         let text = "Hello [User1](https://matrix.to/#/@user1:matrix.org), [User2](https://matrix.to/#/@user2:matrix.org) and @room"
         viewModel.process(timelineAction: .setText(plainText: text, htmlText: nil))
         
         let deferred = deferFulfillment(viewModel.actions) { action in
             switch action {
-            case let .sendMessage(plainText, _, _, intentionalMentions):
+            case let .sendMessage(plainText, _, _, intentionalMentions, _):
                 // As of right now the markdown loses the display name when restored
                 return plainText == "Hello [@user1:matrix.org](https://matrix.to/#/@user1:matrix.org), [@user2:matrix.org](https://matrix.to/#/@user2:matrix.org) and @room" &&
                     intentionalMentions == IntentionalMentions(userIDs: ["@user1:matrix.org", "@user2:matrix.org"], atRoom: true)
@@ -775,15 +817,15 @@ final class ComposerToolbarViewModelTests {
         try await deferred.fulfill()
     }
     
-    @Test
-    func restoreAmbiguousMention() async throws {
+    @Test("A user ID containing room stays a user mention")
+    func userIDContainingRoom() async throws {
         viewModel.context.composerFormattingEnabled = false
         let text = "Hello [User1](https://matrix.to/#/@roomuser:matrix.org)"
         viewModel.process(timelineAction: .setText(plainText: text, htmlText: nil))
         
         let deferred = deferFulfillment(viewModel.actions) { action in
             switch action {
-            case let .sendMessage(plainText, _, _, intentionalMentions):
+            case let .sendMessage(plainText, _, _, intentionalMentions, _):
                 // As of right now the markdown loses the display name when restored
                 return plainText == "Hello [@roomuser:matrix.org](https://matrix.to/#/@roomuser:matrix.org)" &&
                     intentionalMentions == IntentionalMentions(userIDs: ["@roomuser:matrix.org"], atRoom: false)
@@ -796,11 +838,11 @@ final class ComposerToolbarViewModelTests {
         try await deferred.fulfill()
     }
     
-    @Test
-    func restoreDoesntOverwriteInitialText() async {
+    @Test("Shared text takes precedence over the stored draft")
+    func sharedText() async {
         let sharedText = "Some shared text"
         var draftLoadCalled = false
-        setUpViewModel(initialText: sharedText) {
+        setupViewModel(initialText: sharedText) {
             draftLoadCalled = true
             return .success(.init(plainText: "Hello world!",
                                   htmlText: nil,
@@ -809,7 +851,7 @@ final class ComposerToolbarViewModelTests {
         viewModel.context.composerFormattingEnabled = false
         await viewModel.loadDraft()
         
-        #expect(!draftLoadCalled)
+        #expect(draftLoadCalled)
         #expect(!viewModel.context.composerFormattingEnabled)
         #expect(viewModel.state.composerMode == .default)
         #expect(viewModel.context.plainComposerText == NSAttributedString(string: sharedText))
@@ -817,8 +859,8 @@ final class ComposerToolbarViewModelTests {
     
     // MARK: - Identity Violation
     
-    @Test
-    func verificationViolationDisablesComposer() async throws {
+    @Test("A verification violation disables sending")
+    func verificationViolation() async throws {
         let mockCompletionSuggestionService = CompletionSuggestionServiceMock(configuration: .init())
         
         let roomProxyMock = JoinedRoomProxyMock(.init(name: "Test"))
@@ -851,8 +893,8 @@ final class ComposerToolbarViewModelTests {
         try await fulfillment.fulfill()
     }
     
-    @Test
-    func multipleViolation() async throws {
+    @Test("The composer tracks multiple verification violations")
+    func multipleViolations() async throws {
         let mockCompletionSuggestionService = CompletionSuggestionServiceMock(configuration: .init())
         
         let roomProxyMock = JoinedRoomProxyMock(.init(name: "Test"))
@@ -902,8 +944,8 @@ final class ComposerToolbarViewModelTests {
         try await fulfillment.fulfill()
     }
     
-    @Test
-    func pinViolationDoesNotDisableComposer() async throws {
+    @Test("An identity pin violation keeps the composer available")
+    func pinViolation() async throws {
         let mockCompletionSuggestionService = CompletionSuggestionServiceMock(configuration: .init())
         
         let roomProxyMock = JoinedRoomProxyMock(.init(name: "Test"))
@@ -931,8 +973,8 @@ final class ComposerToolbarViewModelTests {
     
     // MARK: - Voice message replies
     
-    @Test
-    func voiceMessageIsSentAsReply() {
+    @Test("A sent voice reply preserves its target event")
+    func sendVoiceReply() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         viewModel.process(timelineAction: .setMode(mode: voicePreviewMode(isUploading: false)))
@@ -950,8 +992,8 @@ final class ComposerToolbarViewModelTests {
         #expect(sentReplyEventID == "testID")
     }
     
-    @Test
-    func discardingVoiceMessageRestoresReply() {
+    @Test("Discarding a recording restores the text reply")
+    func discardVoiceReply() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         #expect(viewModel.state.voiceMessageReply == replyMode.reply)
@@ -961,8 +1003,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.voiceMessageReply == nil)
     }
     
-    @Test
-    func sendingVoiceMessageClearsReply() {
+    @Test("Clearing a sent voice reply resets the composer")
+    func completeVoiceReply() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         viewModel.process(timelineAction: .setMode(mode: voicePreviewMode(isUploading: true)))
@@ -972,8 +1014,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.voiceMessageReply == nil)
     }
     
-    @Test
-    func cancellingReplyKeepsVoiceMessage() {
+    @Test("Cancelling the reply leaves the voice message intact")
+    func cancelVoiceReply() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         let recordMode = ComposerMode.recordVoiceMessage(state: AudioRecorderState())
         viewModel.process(timelineAction: .setMode(mode: recordMode))
@@ -983,8 +1025,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.voiceMessageReply == nil)
     }
     
-    @Test
-    func replyingToAnotherMessageKeepsVoiceMessage() {
+    @Test("Changing the reply target leaves the voice message intact")
+    func changeVoiceReplyTarget() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         let previewMode = voicePreviewMode(isUploading: false)
@@ -996,8 +1038,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.voiceMessageReply == otherReplyMode.reply)
     }
     
-    @Test
-    func editingWhileComposingVoiceMessageDropsStoredReply() {
+    @Test("Editing during a voice reply drops the old reply target")
+    func editDuringVoiceReply() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         
@@ -1005,8 +1047,8 @@ final class ComposerToolbarViewModelTests {
         #expect(viewModel.state.voiceMessageReply == nil)
     }
     
-    @Test
-    func discardingVoiceMessageDoesNotFocusComposer() {
+    @Test("Discarding a voice reply restores the reply without focusing the composer")
+    func discardUnfocusedVoiceReply() {
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         viewModel.context.composerFocused = false
@@ -1016,16 +1058,18 @@ final class ComposerToolbarViewModelTests {
         #expect(!viewModel.context.composerFocused)
     }
     
-    @Test
-    func loadingReplyFinishesWhileRecordingVoiceMessage() async throws {
+    @Test("Reply details can finish restoring during recording")
+    func recordWhileRestoringReply() async throws {
         let loadedReply = TimelineItemReplyDetails.loaded(sender: .init(id: "userID"),
                                                           eventID: "testID",
                                                           eventContent: .message(.text(.init(body: "Reply text"))))
         draftServiceMock.loadDraftClosure = {
             .success(.init(plainText: "", htmlText: nil, draftType: .reply(eventID: "testID")))
         }
+        let replyGate = DraftTestGate()
+        defer { replyGate.open() }
         draftServiceMock.getReplyEventIDClosure = { _ in
-            try? await Task.sleep(for: .milliseconds(100))
+            guard await (try? replyGate.wait()) != nil else { return .failure(.failedToLoadReply) }
             return .success(.init(details: loadedReply, isThreaded: false))
         }
         await viewModel.loadDraft()
@@ -1036,29 +1080,22 @@ final class ComposerToolbarViewModelTests {
         }
         viewModel.process(timelineAction: .setMode(mode: recordMode))
         
+        replyGate.open()
         try await deferredReplyLoaded.fulfill()
         #expect(viewModel.state.composerMode == recordMode)
     }
     
-    @Test
-    func saveDraftWhileRecordingVoiceMessageKeepsReply() async throws {
+    @Test("Saving while recording preserves the reply target")
+    func saveVoiceReplyDraft() throws {
         viewModel.context.composerFormattingEnabled = false
         viewModel.process(timelineAction: .setMode(mode: replyMode))
         viewModel.process(timelineAction: .setMode(mode: .recordVoiceMessage(state: AudioRecorderState())))
         
-        var capturedDraft: ComposerDraftProxy?
-        await waitForConfirmation("Save draft") { confirmation in
-            draftServiceMock.saveDraftClosure = { draft in
-                capturedDraft = draft
-                confirmation()
-                return .success(())
-            }
-            viewModel.saveDraft()
-        }
+        #expect(!draftServiceMock.persistDraftCalled)
+        viewModel.saveDraft()
         
-        let draft = try #require(capturedDraft)
+        let draft = try #require(draftServiceMock.persistDraftReceivedDraft)
         #expect(draft.draftType == .reply(eventID: "testID"))
-        #expect(!draftServiceMock.clearDraftCalled)
     }
     
     // MARK: - Helpers
@@ -1087,7 +1124,7 @@ final class ComposerToolbarViewModelTests {
         return subject
     }
     
-    private func setUpViewModel(initialText: String? = nil, loadDraftClosure: (() async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>)? = nil) {
+    private func setupViewModel(initialText: String? = nil, loadDraftClosure: (() async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>)? = nil) {
         wysiwygViewModel = WysiwygComposerViewModel()
         completionSuggestionServiceMock = CompletionSuggestionServiceMock(configuration: .init())
         draftServiceMock = ComposerDraftServiceMock(.init())
