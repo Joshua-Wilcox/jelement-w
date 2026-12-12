@@ -33,10 +33,8 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping:
-            makeSmokeSession(inbox: id != .jelementSmokeSession,
-                             unanswered: id == .jelementSmokeUnanswered,
-                             typing: id == .jelementSmokeTyping,
+        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo:
+            makeSmokeSession(id: id,
                              windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
                              appSettings: appSettings,
@@ -74,9 +72,7 @@ enum FeatureSmokeFixtures {
     
     // MARK: - Session Smoke Fixture
     
-    private static func makeSmokeSession(inbox: Bool,
-                                         unanswered: Bool,
-                                         typing: Bool,
+    private static func makeSmokeSession(id: UITestsScreenIdentifier,
                                          windowManager: SecureWindowManagerProtocol,
                                          navigationRootCoordinator: NavigationRootCoordinator,
                                          appSettings: AppSettings,
@@ -84,7 +80,8 @@ enum FeatureSmokeFixtures {
         let userID = Constants.ownUserID
         let userSettings = makeSmokeUserSettings(appSettings: appSettings, userID: userID)
         let localContactStore = makeIsolatedLocalContactStore()
-        if unanswered {
+        let inbox = id != .jelementSmokeSession
+        if id == .jelementSmokeUnanswered {
             userSettings.account.inboxSelection = .init(filters: [RoomListFilter.unanswered.rawValue])
         }
         let chatBackgroundStore = makeIsolatedChatBackgroundStore()
@@ -100,7 +97,7 @@ enum FeatureSmokeFixtures {
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings))
         if inbox { InboxSmokeFixture.configure(userSession, client: clientProxy) }
-        if typing {
+        if id == .jelementSmokeTyping {
             userSettings.account.sharePresence = true
             clientProxy.inboxTyping = InboxTypingServiceMock(typing: ["smoke-inbox-mira", "smoke-inbox-grace", "smoke-inbox-jo"])
         }
@@ -112,6 +109,10 @@ enum FeatureSmokeFixtures {
         let timelineControllerFactory = TimelineControllerFactoryMock(.init())
         timelineControllerFactory.buildTimelineControllerRoomProxyInitialFocussedEventIDTimelineItemFactoryMediaProviderClosure = { _, _, _, _ in
             TimelineControllerMock(.init(timelineItems: TimelineFixtures.smallChunk))
+        }
+        
+        timelineControllerFactory.buildPinnedEventsTimelineControllerRoomProxyTimelineItemFactoryMediaProviderClosure = { room, _, _ in
+            .success(TimelineControllerMock(.init(roomProxy: room, timelineKind: .pinned, timelineItems: [])))
         }
         
         let flowParameters = CommonFlowParameters(userSession: userSession,
@@ -131,6 +132,9 @@ enum FeatureSmokeFixtures {
                                                                                         appSettings: appSettings),
                                                          flowParameters: flowParameters)
         flowCoordinator.start()
+        if id == .jelementSmokeChatInfo {
+            flowCoordinator.handleAppRoute(.roomDetails(roomID: "smoke-inbox-theatre"), animated: false)
+        }
         
         return FeatureSmokeFixture(coordinator: nil, retainedState: [flowCoordinator, summaryBridge])
     }
@@ -198,7 +202,20 @@ enum FeatureSmokeFixtures {
                                                       isSpace: summary.isSpace,
                                                       members: .allMembersAsAdmin,
                                                       ownUserID: userID))
+            roomProxy.pinnedEventsTimelineReturnValue = .success(TimelineProxyMock(.init(timelineStartReached: true)))
+            let details = roomProxy.infoPublisher.value
+            let info = CurrentValueSubject<RoomInfoProxyProtocol, Never>(details)
+            if let mock = details as? RoomInfoProxyMock {
+                mock.isLowPriority = summary.isLowPriority
+                mock.isFavourite = summary.isFavourite
+            }
+            roomProxy.infoPublisher = info.asCurrentValuePublisher()
             roomProxy.setLowPriorityClosure = { @MainActor value in
+                if let mock = info.value as? RoomInfoProxyMock {
+                    mock.isLowPriority = value
+                    if value { mock.isFavourite = false }
+                    info.send(mock)
+                }
                 summaryBridge?.updateRoom(identifier) { room in
                     room.isLowPriority = value
                     if value { room.isFavourite = false }
@@ -206,6 +223,11 @@ enum FeatureSmokeFixtures {
                 return .success(())
             }
             roomProxy.flagAsFavouriteClosure = { @MainActor value in
+                if let mock = info.value as? RoomInfoProxyMock {
+                    mock.isFavourite = value
+                    if value { mock.isLowPriority = false }
+                    info.send(mock)
+                }
                 summaryBridge?.updateRoom(identifier) { room in
                     room.isFavourite = value
                     if value { room.isLowPriority = false }

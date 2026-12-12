@@ -63,6 +63,22 @@ struct JoinedRoomProxyTests {
         #expect(try await typingMembers.fulfill() == ["@bob:matrix.org", "@carol:matrix.org"])
     }
     
+    @Test("A failed attempt to load pins does not occupy the shared task forever")
+    func retryPins() async throws {
+        let subscribedRoom = try await makeSubscribedRoom(members: [])
+        let previousCount = room.timelineWithConfigurationConfigurationCallsCount
+        room.timelineWithConfigurationConfigurationClosure = { _ in throw TestError.offline }
+        guard case .failure = await subscribedRoom.proxy.pinnedEventsTimeline() else {
+            Issue.record("Expected a failed timeline request")
+            return
+        }
+        room.timelineWithConfigurationConfigurationClosure = nil
+        room.timelineWithConfigurationConfigurationReturnValue = makeTimeline()
+        _ = try await subscribedRoom.proxy.pinnedEventsTimeline().get()
+        _ = try await subscribedRoom.proxy.pinnedEventsTimeline().get()
+        #expect(room.timelineWithConfigurationConfigurationCallsCount == previousCount + 2)
+    }
+    
     // MARK: - Helpers
     
     private enum TestError: Error {

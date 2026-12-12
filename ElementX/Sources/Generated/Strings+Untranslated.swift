@@ -178,6 +178,16 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenLabelUnavailableChatsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_unavailable_chats_ios") }
   /// Chat background
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
+  /// Chat Info
+  internal static var screenRoomDetailsChatInfoIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_info_ios") }
+  /// Couldn’t open pinned messages. Check your connection and try again.
+  internal static var screenRoomDetailsErrorPinsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_error_pins_ios") }
+  /// Couldn’t retry this change. You can try again while waiting for the chat to sync.
+  internal static var screenRoomDetailsErrorRetryTagIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_error_retry_tag_ios") }
+  /// More
+  internal static var screenRoomDetailsMoreIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_more_ios") }
+  /// Normal Priority
+  internal static var screenRoomDetailsNormalPriorityIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_normal_priority_ios") }
   /// Add to label
   internal static var screenRoomlistAddLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_add_label_ios") }
   /// Added to label

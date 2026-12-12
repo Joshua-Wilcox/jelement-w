@@ -283,12 +283,13 @@ class JoinedRoomProxy: JoinedRoomProxyProtocol {
                     innerPinnedEventsTimeline = timeline
                     return .success(timeline)
                 } catch {
-                    MXLog.error("Failed creating pinned events timeline with error: \(error)")
+                    MXLog.error("Failed creating pinned events timeline")
                     return .failure(.sdkError(error))
                 }
             }
             
             innerPinnedEventsTimelineTask = task
+            defer { innerPinnedEventsTimelineTask = nil }
             return await task.value
         }
     }
