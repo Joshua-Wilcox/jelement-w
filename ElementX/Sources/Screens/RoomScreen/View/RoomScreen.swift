@@ -145,7 +145,6 @@ struct RoomScreen: View {
             }
             .particleEffect(timelineContext.viewState.particleEffect)
             .navigationBarBackButtonHidden(isMessageSelectionActive)
-            .toolbarRole(RoomHeaderView.toolbarRole)
             .fixesTitleViewOnCancelledPop()
             .navigationTitle(L10n.screenRoomTitle) // Hidden but used for back button text.
             .navigationBarTitleDisplayMode(.inline)
@@ -328,7 +327,8 @@ struct RoomScreen: View {
                            roomAvatar: context.viewState.roomAvatar,
                            dmRecipientDetails: context.viewState.dmRecipientDetails,
                            roomHistorySharingState: context.viewState.roomHistorySharingState,
-                           mediaProvider: context.mediaProvider) {
+                           mediaProvider: context.mediaProvider,
+                           isConversationTitle: true) {
                 context.send(viewAction: .displayRoomDetails)
             }
             .disabled(isMessageSelectionActive) // The room details would cover the selection.

@@ -15,67 +15,84 @@ struct PinnedItemsBannerView: View {
     let onMainButtonTap: () -> Void
     let onViewAllButtonTap: () -> Void
     
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    
     var body: some View {
         HStack(spacing: 0) {
             mainButton
             viewAllButton
         }
-        .padding(.vertical, 16)
-        .padding(.leading, 16)
+        .buttonStyle(.plain)
+        .disabled(state.isLoading)
+        .padding(.vertical, 4)
         .background(Color.compound.bgCanvasDefault)
     }
     
     private var mainButton: some View {
-        Button { onMainButtonTap() } label: {
-            HStack(spacing: 0) {
-                HStack(spacing: 10) {
+        Button(action: onMainButtonTap) {
+            HStack(spacing: 8) {
+                if state.count > 1, !dynamicTypeSize.isAccessibilitySize {
                     PinnedItemsIndicatorView(pinIndex: state.selectedPinnedIndex, pinsCount: state.count)
-                        .accessibilityHidden(true)
-                    CompoundIcon(\.pinSolid, size: .small, relativeTo: .compound.bodyMD)
-                        .foregroundColor(Color.compound.iconSecondaryAlpha)
-                        .accessibilityHidden(true)
-                    content
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                CompoundIcon(\.pinSolid, size: .small, relativeTo: .compound.bodyMD)
+                    .foregroundStyle(Color.compound.iconSecondaryAlpha)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                content
             }
+            .padding(.leading, 12)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
         }
-        .disabled(state.isLoading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(state.displayedMessage))
-        .accessibilityValue(String(state.bannerIndicatorDescription.characters), isEnabled: state.count > 1)
+        .accessibilityValue(state.count > 1 ? String(state.bannerIndicatorDescription.characters) : L10n.commonPinned)
     }
     
     private var viewAllButton: some View {
-        Button { onViewAllButtonTap() } label: {
-            Text(state.isLoading ? "" : L10n.screenRoomPinnedBannerViewAllButtonTitle)
-                .font(.compound.bodyMDSemibold)
-                .foregroundStyle(Color.compound.textPrimary)
-                .opacity(state.isLoading ? 0 : 1)
-                // Use overlay instead otherwise the sliding animation would not work
-                .overlay(alignment: .trailing) {
-                    ProgressView()
-                        .opacity(state.isLoading ? 1 : 0)
+        Button(action: onViewAllButtonTap) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    CompoundIcon(\.listBulleted)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                } else {
+                    Text(L10n.screenRoomPinnedBannerViewAllButtonTitle)
+                        .font(.compound.bodyMDSemibold)
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 5)
+            }
+            .foregroundStyle(.compound.textActionAccent)
+            .opacity(state.isLoading ? 0 : 1)
+            .overlay {
+                if state.isLoading {
+                    ProgressView()
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
         }
-        .disabled(state.isLoading)
+        .layoutPriority(1)
         .accessibilityLabel(L10n.screenRoomPinnedBannerViewAllButtonTitle)
+        .accessibilityValue(L10n.commonPinned)
+        .accessibilityShowsLargeContentViewer {
+            Text(L10n.screenRoomPinnedBannerViewAllButtonTitle)
+        }
     }
     
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Only the display the indicator description for more than 1 pinned item
             if state.count > 1 {
                 Text(state.bannerIndicatorDescription)
                     .font(.compound.bodySM)
-                    .foregroundColor(.compound.textActionAccent)
+                    .foregroundStyle(.compound.textActionAccent)
                     .lineLimit(1)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
             Text(state.displayedMessage)
                 .font(.compound.bodyMD)
-                .foregroundColor(.compound.textPrimary)
-                .lineLimit(1)
+                .foregroundStyle(.compound.textPrimary)
+                .multilineTextAlignment(.leading)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
     }
 }
@@ -114,5 +131,20 @@ struct PinnedItemsBannerView_Previews: PreviewProvider, TestablePreview {
         .padding()
         .background(.gray)
         .previewLayout(.sizeThatFits)
+        
+        VStack(spacing: 12) {
+            PinnedItemsBannerView(state: .loaded(state: .init(pinnedEventContents: ["1": "Can we meet by the station?"],
+                                                              selectedPinnedEventID: "1")),
+                                  onMainButtonTap: { },
+                                  onViewAllButtonTap: { })
+            PinnedItemsBannerView(state: .loaded(state: .init(pinnedEventContents: ["1": attributedContent, "2": "Can we meet by the station?"],
+                                                              selectedPinnedEventID: "2")),
+                                  onMainButtonTap: { },
+                                  onViewAllButtonTap: { })
+        }
+        .frame(width: 320)
+        .dynamicTypeSize(.accessibility3)
+        .previewLayout(.sizeThatFits)
+        .previewDisplayName("Narrow accessibility sizes")
     }
 }
