@@ -271,6 +271,10 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "InboxSelectionBar_Previews")
     }
 
+    func testInboxTypingIndicator() async throws {
+        try await performAccessibilityAudit(named: "InboxTypingIndicator_Previews")
+    }
+
     func testInviteUsersConfirmationSheetView() async throws {
         try await performAccessibilityAudit(named: "InviteUsersConfirmationSheetView_Previews")
     }

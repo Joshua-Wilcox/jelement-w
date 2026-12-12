@@ -34,6 +34,8 @@ class ClientProxy: ClientProxyProtocol {
     private var syncService: SyncService
     private let usesClassicSync: Bool
     private var classicSyncTask: Task<Void, Never>?
+    private let typingService: InboxTypingService
+    var inboxTyping: InboxTypingServiceProtocol? { typingService }
     private let inboxService: BeeperInboxService?
     var beeperInbox: BeeperInboxServiceProtocol? { inboxService }
     private var beeperMetadataTask: Task<Void, Never>?
@@ -132,7 +134,8 @@ class ClientProxy: ClientProxyProtocol {
         // Stop the sync and cancel the delegate (in that order) before the client is released. No need to pause
         // the client as it's being deallocated, so the SDK tears it down anyway. Capture the sync service strongly
         // as `self` is being deallocated.
-        Task { [syncService, delegateHandle, inboxService] in
+        Task { [syncService, delegateHandle, inboxService, typingService] in
+            await typingService.stop()
             await inboxService?.stop()
             await syncService.stop()
             
@@ -187,6 +190,7 @@ class ClientProxy: ClientProxyProtocol {
          localContactStore: LocalContactStore? = nil, inboxCacheURL: URL? = nil) async throws {
         self.localContactStore = localContactStore
         self.client = client
+        typingService = InboxTypingService(client: client)
         self.networkMonitor = networkMonitor
         self.userSettings = userSettings
         self.analyticsService = analyticsService
@@ -244,6 +248,7 @@ class ClientProxy: ClientProxyProtocol {
         delegateHandle = try client.setDelegate(delegate: ClientDelegateWrapper { [weak self] in
             // Called by the SDK from arbitrary threads, hop to the main actor where the proxy lives.
             Task { @MainActor in
+                self?.typingService.stop()
                 self?.hasEncounteredAuthError = true
                 self?.actionsSubject.send(.receivedAuthError)
             }
@@ -776,6 +781,7 @@ class ClientProxy: ClientProxyProtocol {
     }
     
     func logout() async {
+        typingService.stop()
         if usesClassicSync {
             hasEncounteredAuthError = true
             await transitionServices(to: .suspended).value
@@ -1250,6 +1256,7 @@ class ClientProxy: ClientProxyProtocol {
     
     private func didReceiveClassicSync() {
         guard classicSyncTask != nil else { return }
+        typingService.didReceiveSync()
         if !initialSync.value { initialSync.send(true) }
         let count = UInt(client.rooms().count { room in
             switch room.membership() {
@@ -1405,6 +1412,7 @@ class ClientProxy: ClientProxyProtocol {
             case .initial, .settingUp, .recovering:
                 break // Don't do anything until we're actually running.
             case .running:
+                typingService.didReceiveSync()
                 // Hide the sync spinner as soon as we get any update back
                 if !initialSync.value { initialSync.send(true) }
                 actionsSubject.send(.receivedSyncUpdate)

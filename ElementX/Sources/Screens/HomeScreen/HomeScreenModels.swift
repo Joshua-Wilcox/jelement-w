@@ -48,6 +48,8 @@ enum HomeScreenViewAction {
     case skipRecoveryKeyConfirmation
     case dismissNewSoundBanner
     case screenAppeared
+    case screenDisappeared
+    case sceneActive(Bool)
     case multiAccountAnnouncementAppeared
     case dismissMultiAccountAnnouncement
     case label(InboxLabelRequest)
@@ -107,6 +109,7 @@ enum HomeScreenSecurityBannerMode: Equatable {
 }
 
 struct HomeScreenViewState: BindableState {
+    let typing = InboxTypingViewport()
     var userProfile: UserProfile
     
     var securityBannerMode = HomeScreenSecurityBannerMode.none

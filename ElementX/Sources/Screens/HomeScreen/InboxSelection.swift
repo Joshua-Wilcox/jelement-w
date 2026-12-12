@@ -90,7 +90,7 @@ extension HomeScreenViewModel {
     func allowsDuringSelection(_ action: HomeScreenViewAction) -> Bool {
         guard state.selection != nil else { return true }
         switch action {
-        case .selection, .roomVisibilityChanged, .screenAppeared, .showInbox, .setNetwork: return true
+        case .selection, .roomVisibilityChanged, .screenAppeared, .screenDisappeared, .sceneActive, .showInbox, .setNetwork: return true
         default: return false
         }
     }

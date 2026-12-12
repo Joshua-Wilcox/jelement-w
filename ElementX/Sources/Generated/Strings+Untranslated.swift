@@ -90,6 +90,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var errorVoiceMessageTranscriptionUnsupportedLanguageIos: String { return UntranslatedL10n.tr("Untranslated", "error_voice_message_transcription_unsupported_language_ios") }
   /// Search
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
+  /// Typing…
+  internal static var screenHomeTypingIos: String { return UntranslatedL10n.tr("Untranslated", "screen_home_typing_ios") }
   /// All networks
   internal static var screenInboxAllNetworksIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_all_networks_ios") }
   /// Select a chat or space

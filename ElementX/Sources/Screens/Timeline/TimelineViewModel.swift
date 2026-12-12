@@ -571,7 +571,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     private func setupUserSettingsSubscriptions() {
         userSettings.account.sharePresencePublisher
-            .weakAssign(to: \.state.showReadReceipts, on: self)
+            .sink { [weak self] allowed in
+                self?.state.showReadReceipts = allowed
+                if !allowed { self?.state.typingMembers = [] }
+            }
             .store(in: &cancellables)
         
         userSettings.app.viewSourceEnabledPublisher
@@ -1112,21 +1115,23 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
             pillContext.viewState = .reference(displayText: PillUtilities.roomPillDisplayText(roomName: roomSummary?.name, rawRoomText: id))
         }
     }
-    
-    // MARK: - User Indicators
-    
-    private func showFocusLoadingIndicator() {
+}
+
+// MARK: - User Indicators
+
+private extension TimelineViewModel {
+    func showFocusLoadingIndicator() {
         userIndicatorController.submitIndicator(UserIndicator(id: Constants.focusTimelineToastIndicatorID,
                                                               type: .toast(progress: .indeterminate),
                                                               title: L10n.commonLoading,
                                                               persistent: true))
     }
     
-    private func hideFocusLoadingIndicator() {
+    func hideFocusLoadingIndicator() {
         userIndicatorController.retractIndicatorWithId(Constants.focusTimelineToastIndicatorID)
     }
     
-    private func displayAlert(_ type: TimelineAlertInfoType) {
+    func displayAlert(_ type: TimelineAlertInfoType) {
         switch type {
         case .audioRecodingPermissionError:
             state.bindings.alertInfo = .init(id: type,
@@ -1178,7 +1183,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         }
     }
     
-    private func displayErrorToast(_ title: String) {
+    func displayErrorToast(_ title: String) {
         userIndicatorController.submitIndicator(UserIndicator(id: Constants.toastErrorID,
                                                               type: .toast,
                                                               title: title,

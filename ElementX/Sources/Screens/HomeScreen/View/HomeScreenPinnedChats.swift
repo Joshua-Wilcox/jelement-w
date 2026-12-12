@@ -103,6 +103,7 @@ struct HomeScreenPinnedChats<Actions: View>: View {
 }
 
 private struct HomeScreenPinnedChatCell: View {
+    @Environment(InboxTypingViewport.self) private var typing: InboxTypingViewport?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
     let room: HomeScreenRoom
@@ -174,7 +175,13 @@ private struct HomeScreenPinnedChatCell: View {
     
     @ViewBuilder
     private var teaser: some View {
-        if room.badges.isDotShown || room.draft != nil, let message = room.displayedLastMessage, !message.characters.isEmpty {
+        if typing?.showsIndicator(for: room) == true {
+            InboxTypingIndicator(compact: true)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+        } else if room.badges.isDotShown || room.draft != nil, let message = room.displayedLastMessage, !message.characters.isEmpty {
             Text(String(message.characters.prefix(80)))
                 .font(dynamicTypeSize <= .large ? .compound.bodyXS : .compound.bodySM)
                 .foregroundStyle(.compound.textPrimary)

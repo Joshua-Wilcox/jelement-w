@@ -20,6 +20,22 @@ final class TimelineViewModelTests {
         cancellables.removeAll()
     }
     
+    @Test("Turning off presence clears typing in an already-open conversation")
+    func hideTyping() async throws {
+        let settings = UserSettings.mock()
+        settings.account.sharePresence = true
+        let room = JoinedRoomProxyMock(.init())
+        let members = CurrentValueSubject<[String], Never>([])
+        room.typingMembersPublisher = members.asCurrentValuePublisher()
+        let viewModel = makeViewModel(roomProxy: room, timelineController: TimelineControllerMock(.init()), userSettings: settings)
+        let received = deferFulfillment(viewModel.context.$viewState) { $0.typingMembers == ["Alice"] }
+        members.send(["Alice"])
+        try await received.fulfill()
+        settings.account.sharePresence = false
+        #expect(viewModel.context.viewState.typingMembers.isEmpty)
+        #expect(!viewModel.context.viewState.showReadReceipts)
+    }
+    
     // MARK: - Message Grouping
     
     @Test

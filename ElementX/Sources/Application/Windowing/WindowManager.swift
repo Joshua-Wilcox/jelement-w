@@ -14,6 +14,9 @@ class WindowManager: SecureWindowManagerProtocol {
     weak var mainScene: UIWindowScene?
     weak var delegate: SecureWindowManagerDelegate?
     
+    private let mainContentVisible = CurrentValueSubject<Bool, Never>(true)
+    var mainContentVisiblePublisher: CurrentValuePublisher<Bool, Never>? { mainContentVisible.asCurrentValuePublisher() }
+    
     private(set) var mainWindow: UIWindow!
     private(set) var overlayWindow: UIWindow!
     private(set) var alternateWindow: UIWindow!
@@ -117,10 +120,12 @@ class WindowManager: SecureWindowManagerProtocol {
             try await Task.sleep(for: windowHideDelay)
             
             alternateWindow.isHidden = true
+            mainContentVisible.send(true)
         }
     }
     
     func switchToAlternate() {
+        mainContentVisible.send(false)
         alternateWindow.isHidden = false
         
         // We don't know what route the app will use when returning back

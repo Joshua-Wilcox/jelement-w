@@ -47,6 +47,10 @@ protocol SecureWindowManagerProtocol: WindowManagerProtocol {
 /// an alternate window to switch contexts whilst also preserving the main view hierarchy.
 /// Heavily inspired by https://www.fivestars.blog/articles/swiftui-windows/
 protocol WindowManagerProtocol: AnyObject, OrientationManagerProtocol {
+    // Whether the main window is uncovered by the alternate app lock window.
+    // sourcery: mainActorStorage
+    var mainContentVisiblePublisher: CurrentValuePublisher<Bool, Never>? { get }
+    
     /// The app's main window (we only support a single scene).
     var mainWindow: UIWindow! { get }
     /// Presented on top of the main window, to display e.g. user indicators.

@@ -46,8 +46,15 @@ struct HomeScreen: View {
                     InboxSelectionBar(selection: selection, state: context.viewState) { context.send(viewAction: .selection($0)) }
                 }
             }
-            .onDisappear { cancelSelection() }
-            .onChange(of: scenePhase) { if scenePhase == .background { cancelSelection() } }
+            .environment(context.viewState.typing)
+            .onDisappear {
+                context.send(viewAction: .screenDisappeared)
+                cancelSelection()
+            }
+            .onChange(of: scenePhase, initial: true) {
+                context.send(viewAction: .sceneActive(scenePhase == .active))
+                if scenePhase == .background { cancelSelection() }
+            }
             .onChange(of: context.viewState.selectedRoomID) { cancelSelection() }
             .onChange(of: context.viewState.bindings.filtersState.activeFilters) { cancelSelection() }
             .onChange(of: context.viewState.usesPinGrid) { cancelSelection() }

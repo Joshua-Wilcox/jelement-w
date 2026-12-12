@@ -89,6 +89,18 @@ struct InboxRoomSections<Item: Identifiable> {
     }
 }
 
+extension InboxRoomSections where Item == HomeScreenRoom {
+    /// Filter the measured IDs without scanning the full room list or changing paging positions.
+    func eligibleForTyping(_ ids: Set<String>, rooms: [HomeScreenRoom]) -> Set<String> {
+        ids.filter { id in
+            if let index = sourceIndices[id], rooms.indices.contains(index) {
+                return rooms[index].id == id && rooms[index].isSelectable
+            }
+            return pinIDs.contains(id) && pinned.first { $0.id == id }?.isSelectable == true
+        }
+    }
+}
+
 struct InboxPinOrder {
     private(set) var ids: [String]
     
