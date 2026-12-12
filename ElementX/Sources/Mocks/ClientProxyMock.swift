@@ -55,6 +55,7 @@ extension ClientProxyMock {
         self.init()
         
         beeperInbox = configuration.beeperInbox
+        bridgeContactPhotos = BridgeContactPhotos()
         userID = configuration.userID
         deviceID = configuration.deviceID
         

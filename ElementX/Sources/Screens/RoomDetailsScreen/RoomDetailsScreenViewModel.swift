@@ -29,6 +29,8 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     private let scheduleTagTimeout: TagTimeoutScheduler
     private var summary: RoomSummary?
     private var receivedSummary = false
+    private var previewedAvatar: RoomAvatar?
+    @CancellableTask private var loadAvatar: Task<Void, Never>?
     private var verificationTask: Task<Void, Never>?
     private var pendingTag: (id: UUID, change: TagChange)?
     private let roomProxy: JoinedRoomProxyProtocol
@@ -108,8 +110,7 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     func stop() {
         loadPins = nil
         state.openingPins = false
-        state.bindings.mediaPreviewItem?.dismissImmediately()
-        state.bindings.mediaPreviewItem = nil
+        dismissAvatar()
     }
     
     override func process(viewAction: RoomDetailsScreenViewAction) {
@@ -350,13 +351,17 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         let isCurrent = summary?.contactIdentity?.matches(room, members: members, ownID: ownID) != false
         if isCurrent, let summary, summary.isDM == true, summary.contactIdentity != nil {
             state.contactName = summary.name
-            state.contactAvatar = summary.avatar
+            state.contactAvatar = userSession.clientProxy.bridgeContactPhotos?.resolve(summary.avatar, source: summary.bridgePhoto, members: members) ?? summary.avatar
         } else {
             state.contactName = nil
             state.contactAvatar = nil
         }
+        if let previewedAvatar, previewedAvatar != (state.contactAvatar ?? room.avatar) { dismissAvatar() }
         let peer = isCurrent ? recipient(in: members, ownID: ownID) : nil
-        let contact = summary?.contact(ownUserID: ownID)
+        var contact = summary?.contact(ownUserID: ownID)
+        if case .heroes(let users) = state.contactAvatar, let current = users.first, current.id == contact?.id {
+            contact = contact?.withAvatarURL(current.avatarURL)
+        }
         state.editableContact = contact?.id == peer?.userID ? contact : nil
         let showMembers = peer == nil || summary?.bridgedContact != nil || !room.isDM || room.activeMembersCount > 2
         let changed = peer?.userID != state.dmRecipientInfo?.member.id
@@ -644,16 +649,34 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     }
     
     private func displayFullScreenAvatar(_ url: URL) {
-        let loadingIndicatorIdentifier = "roomAvatarLoadingIndicator"
-        userIndicatorController.submitIndicator(UserIndicator(id: loadingIndicatorIdentifier, type: .modal, title: L10n.commonLoading, persistent: true))
-        
-        Task {
-            defer {
-                userIndicatorController.retractIndicatorWithId(loadingIndicatorIdentifier)
-            }
-            
-            state.bindings.mediaPreviewItem = await MediaPreviewItem.load(from: url, title: roomProxy.infoPublisher.value.displayName, using: userSession.mediaProvider)
+        let avatar = state.contactAvatar ?? roomProxy.infoPublisher.value.avatar
+        switch avatar {
+        case .heroes(let users):
+            guard users.contains(where: { $0.avatarURL == url && $0.localAvatar == nil }) else { return }
+        case .room(_, _, let current), .space(_, _, let current):
+            guard current == url else { return }
+        case .tombstoned:
+            return
         }
+        
+        previewedAvatar = avatar
+        let title = state.contactName ?? roomProxy.infoPublisher.value.displayName
+        let loadingIndicatorIdentifier = "roomAvatarLoadingIndicator-\(UUID())"
+        userIndicatorController.submitIndicator(UserIndicator(id: loadingIndicatorIdentifier, type: .modal, title: L10n.commonLoading, persistent: true))
+        loadAvatar = Task { [weak self, userIndicatorController, mediaProvider = userSession.mediaProvider] in
+            defer { userIndicatorController.retractIndicatorWithId(loadingIndicatorIdentifier) }
+            guard !Task.isCancelled else { return }
+            let item = await MediaPreviewItem.load(from: url, title: title, using: mediaProvider)
+            guard !Task.isCancelled, let self, previewedAvatar == avatar else { return }
+            state.bindings.mediaPreviewItem = item
+        }
+    }
+    
+    private func dismissAvatar() {
+        loadAvatar = nil
+        previewedAvatar = nil
+        state.bindings.mediaPreviewItem?.dismissImmediately()
+        state.bindings.mediaPreviewItem = nil
     }
     
     private func openSearch() {

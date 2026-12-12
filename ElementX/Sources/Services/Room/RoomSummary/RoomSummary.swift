@@ -55,6 +55,7 @@ nonisolated struct RoomSummary {
     var network: ChatNetwork?
     private(set) var bridgedContact: UserProfile?
     private(set) var bridgeRoster: BeeperRoomPresentation.Roster?
+    private(set) var bridgePhoto: BridgeContactPhoto?
     private(set) var localContact: UserProfile?
     
     let id: String
@@ -260,6 +261,15 @@ nonisolated extension RoomSummary {
                 result.isDirect = false
                 return result
             }
+            var contact = contact
+            if contact.avatarURL == nil, !presentation.avatarWasCleared {
+                let matches = heroes.filter { $0.id == contact.id }
+                if matches.count == 1, let url = matches.first?.avatarURL?.bridgeAvatarURL {
+                    contact = contact.withAvatarURL(url)
+                }
+            }
+            result.bridgePhoto = BridgeContactPhoto(roomID: id, userID: contact.id, roster: presentation.roster,
+                                                    url: contact.avatarURL, wasCleared: presentation.avatarWasCleared)
             result.bridgedContact = contact
             result.bridgeRoster = presentation.roster
             result.isDM = true
@@ -269,6 +279,16 @@ nonisolated extension RoomSummary {
             result.heroes = [contact]
         }
         return result
+    }
+    
+    @MainActor
+    mutating func applyLivePhoto(_ photos: BridgeContactPhotos) {
+        guard let bridgePhoto, let bridgedContact else { return }
+        let url = photos.currentURL(for: bridgePhoto)
+        guard url != bridgedContact.avatarURL else { return }
+        let updated = bridgedContact.withAvatarURL(url)
+        self.bridgedContact = updated
+        heroes = [updated]
     }
     
     func contact(ownUserID: String) -> UserProfile? {

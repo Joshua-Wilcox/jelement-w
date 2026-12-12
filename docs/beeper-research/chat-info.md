@@ -4,7 +4,7 @@
 
 The [iOS bookmark recording](https://static.helpjuice.com/helpjuice_production/uploads/upload/image/13900/direct/1790004182975/Beeper%20iOS%20-%20Bookmarks.mp4) shows a tap on the conversation identity opening a grouped view. Around frame 180 there is a centred avatar and name, a member count, four rounded shortcuts, media, an editable label section, bookmarks and members. The view scrolls under a compact title. The public [guide](https://help.beeper.com/en_US/quick-references/bookmarks) confirms the bookmark entry point. This is an observed group chat. Direct-chat field order remains uncertain.
 
-The fork uses the existing navigation stack, grouped iOS background, adaptive action buttons, an explicit network name when available and the Matrix member count. The scrollable page keeps encryption and history badges, profile verification, member search, notification settings, chat backgrounds and local contacts. A room owner can add a topic through Edit. The label menu toggles existing labels and can create one with this chat already selected. Labels remain private to this account on this device.
+The fork uses the existing navigation stack, grouped iOS background, adaptive action buttons, the network name when available and a member count for groups. A [resolved one-to-one conversation](bridge-dms.md) says “Direct chat”. People still shows the real roster of a bridged room. The scrollable page keeps encryption and history badges, profile verification, member search, notification settings, chat backgrounds and local contacts. A room owner can add a topic through Edit. The label menu toggles existing labels and can create one with this chat already selected. Labels remain private to this account on this device.
 
 ## Correctness decisions
 

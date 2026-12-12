@@ -1513,6 +1513,7 @@
 		D304343515CE0464C5089537 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BD5523BDEDB247E29228476 /* AppSettings.swift */; };
 		D33AC79A50DFC26D2498DD28 /* FileRoomTimelineItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5098DA7799946A61E34A2373 /* FileRoomTimelineItem.swift */; };
 		D34C818D04B5D16B346F00F4 /* NotificationServiceMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = B86D1A7C9973FCF2861CCD2C /* NotificationServiceMock.swift */; };
+		D38194CE24D5CF487E4BB695 /* BridgeContactPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87CEE14A89BFD9C021557CB2 /* BridgeContactPhoto.swift */; };
 		D38E59C48BE5499A48D12031 /* CreateRoomScreenCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AC8FCE224D4185F28636FF /* CreateRoomScreenCoordinator.swift */; };
 		D3ED5692672892F9F1E7375A /* LiveLocationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2FEFA393FC7D2870263012 /* LiveLocationSession.swift */; };
 		D3FD96913D2B1AAA3149DAC7 /* CreateRoomViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69D42EE0102D2857933625DD /* CreateRoomViewModelTests.swift */; };
@@ -1554,6 +1555,7 @@
 		D8C19C86915665D4DA310658 /* BeeperInboxServiceMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFF0B2674D255C03D758D56C /* BeeperInboxServiceMock.swift */; };
 		D8CFA0EE46376F9FF04EEE45 /* TextRoomTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4853C923A1AF43711D025EAF /* TextRoomTimelineView.swift */; };
 		D8F1462EA00AFC939FF9ACCA /* target.yml in Resources */ = {isa = PBXBuildFile; fileRef = 203D1ACC20287F8986C959D3 /* target.yml */; };
+		D910FD622BF602E78084A12F /* BridgeContactPhotoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E05225129EE5B8ECDE0756AB /* BridgeContactPhotoTests.swift */; };
 		D978D344E82F4E10F3961519 /* portrait_test_image.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D09020DC830A83F768DCE4C8 /* portrait_test_image.jpg */; };
 		D98B5EE8C4F5A2CE84687AE8 /* UTType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897DF5E9A70CE05A632FC8AF /* UTType.swift */; };
 		D9F03F85EF7F32E7383DD3CF /* VoiceMessageTranscriptionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EAA632B447367A5E0262558 /* VoiceMessageTranscriptionView.swift */; };
@@ -2864,6 +2866,7 @@
 		86C8CE2630F54D5FE1591786 /* ro */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ro; path = ro.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		86D7CD5CA270BFC3EBB450CA /* PinnedEventsTimelineScreenViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedEventsTimelineScreenViewModel.swift; sourceTree = "<group>"; };
 		86E1BAA7232081635662A83F /* CXProviderMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CXProviderMock.swift; sourceTree = "<group>"; };
+		87CEE14A89BFD9C021557CB2 /* BridgeContactPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeContactPhoto.swift; sourceTree = "<group>"; };
 		88410BD213FDF9B28E8B671F /* UserDetailsEditScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserDetailsEditScreen.swift; sourceTree = "<group>"; };
 		8896CDD20CA2D87EA3B848A1 /* RoomNotificationSettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomNotificationSettingsScreen.swift; sourceTree = "<group>"; };
 		889DEDD63C68ABDA8AD29812 /* VoiceMessageMediaManagerProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMessageMediaManagerProtocol.swift; sourceTree = "<group>"; };
@@ -3446,6 +3449,7 @@
 		DF3D25B3EDB283B5807EADCF /* ReadMarkerRoomTimelineItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadMarkerRoomTimelineItem.swift; sourceTree = "<group>"; };
 		DFF0B2674D255C03D758D56C /* BeeperInboxServiceMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeeperInboxServiceMock.swift; sourceTree = "<group>"; };
 		DFFB0E7C6D8E190AFA0176DC /* uz */ = {isa = PBXFileReference; lastKnownFileType = text.plist.stringsdict; name = uz; path = uz.lproj/Localizable.stringsdict; sourceTree = "<group>"; };
+		E05225129EE5B8ECDE0756AB /* BridgeContactPhotoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeContactPhotoTests.swift; sourceTree = "<group>"; };
 		E06AAD6D9D3F5833E7A5A2F9 /* RoomListFilterModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomListFilterModels.swift; sourceTree = "<group>"; };
 		E0FCA0957FAA0E15A9F5579D /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.stringsdict; name = en; path = en.lproj/Untranslated.stringsdict; sourceTree = "<group>"; };
 		E0FF9CB3EFA753277291F609 /* EncryptionResetScreenCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptionResetScreenCoordinator.swift; sourceTree = "<group>"; };
@@ -5725,6 +5729,7 @@
 			isa = PBXGroup;
 			children = (
 				D0B21DBD338102428A7E26F3 /* BeeperRoomMetadata.swift */,
+				87CEE14A89BFD9C021557CB2 /* BridgeContactPhoto.swift */,
 				B0A307A44F952CD73E63AE31 /* RoomEventStringBuilder.swift */,
 				80E815FF3CC5E5A355E3A25E /* RoomMessageEventStringBuilder.swift */,
 				29A953B6C0C431DBF4DD00B4 /* RoomSummary.swift */,
@@ -5769,6 +5774,7 @@
 				10A74B677165110A338DC0D4 /* BeeperInboxTransportTests.swift */,
 				F43EF95AF9D9CE6F32504B6C /* BeeperSyncCoverageTests.swift */,
 				240610DF32F3213BEC5611D7 /* BlockedUsersScreenViewModelTests.swift */,
+				E05225129EE5B8ECDE0756AB /* BridgeContactPhotoTests.swift */,
 				7EECE8B331CD169790EF284F /* BugReportScreenViewModelTests.swift */,
 				EFFD3200F9960D4996159F10 /* BugReportServiceTests.swift */,
 				BA3E4A27AFBCBA4C10C0376A /* ChatBackgroundStoreTests.swift */,
@@ -9136,6 +9142,7 @@
 				D7D5DA73D4AF10D600393414 /* BeeperInboxTransportTests.swift in Sources */,
 				2132D46BA5759B5A6E600C25 /* BeeperSyncCoverageTests.swift in Sources */,
 				CEAEA57B7665C8E790599A78 /* BlockedUsersScreenViewModelTests.swift in Sources */,
+				D910FD622BF602E78084A12F /* BridgeContactPhotoTests.swift in Sources */,
 				1B2F9F368619FFF8C63C87CC /* BugReportScreenViewModelTests.swift in Sources */,
 				7F61F9ACD5EC9E845EF3EFBF /* BugReportServiceTests.swift in Sources */,
 				CBC159B6E7BA7F0A8655FF3E /* ChatBackgroundStoreTests.swift in Sources */,
@@ -9571,6 +9578,7 @@
 				B6DF6B6FA8734B70F9BF261E /* BlurHashDecode.swift in Sources */,
 				E794AB6ABE1FF5AF0573FEA1 /* BlurHashEncode.swift in Sources */,
 				1C6B2A1A5A9699DD4C9755B3 /* BootDetectionManager.swift in Sources */,
+				D38194CE24D5CF487E4BB695 /* BridgeContactPhoto.swift in Sources */,
 				A8FA7671948E3DF27F320026 /* BugReportFlowCoordinator.swift in Sources */,
 				F4C005F006FC3657B9F0A31D /* BugReportHook.swift in Sources */,
 				6AD722DD92E465E56D2885AB /* BugReportScreen.swift in Sources */,

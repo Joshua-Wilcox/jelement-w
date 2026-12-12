@@ -400,6 +400,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     private struct HeaderContact: Equatable {
         let name: String
         let avatar: RoomAvatar
+        let photo: BridgeContactPhoto?
         let statusEmoji: Character?
     }
     
@@ -420,7 +421,8 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
             guard summary.isJoined, summary.joinRequestType == nil, !summary.isSpace, !summary.isTombstoned, summary.isDM != false else { return }
             identity = summary.contactIdentity
             if identity != nil {
-                contact = HeaderContact(name: summary.name, avatar: summary.avatar, statusEmoji: summary.statusEmoji)
+                contact = HeaderContact(name: summary.name, avatar: summary.avatar, photo: summary.bridgePhoto,
+                                        statusEmoji: summary.statusEmoji)
             }
             if let peer = summary.bridgedContact {
                 recipient = .bridged(peer.id)
@@ -434,7 +436,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         updateVerificationBadge()
         if let contact = headerSummary?.contact, headerSummary?.identity?.matches(roomInfo, members: roomProxy.membersPublisher.value, ownID: roomProxy.ownUserID) != false {
             state.roomTitle = contact.name
-            state.roomAvatar = contact.avatar
+            state.roomAvatar = clientProxy.bridgeContactPhotos?.resolve(contact.avatar, source: contact.photo, members: roomProxy.membersPublisher.value) ?? contact.avatar
             state.dmRecipientDetails.statusEmoji = contact.statusEmoji
         } else {
             state.roomTitle = roomInfo.displayNameOrID

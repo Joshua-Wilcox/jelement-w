@@ -115,8 +115,8 @@ enum SearchScreenBreadcrumb: Identifiable, Equatable {
 struct SearchScreenMessage: Identifiable, Equatable {
     let id: String
     let roomID: String
-    let roomName: String
-    let roomAvatar: RoomAvatar
+    var roomName: String
+    var roomAvatar: RoomAvatar
     let senderName: String
     let content: TimelineEventContent
     let timestamp: Date
@@ -125,7 +125,7 @@ struct SearchScreenMessage: Identifiable, Equatable {
         id = result.eventID
         roomID = result.roomID
         roomName = roomSummary?.name ?? result.roomID
-        roomAvatar = roomSummary?.avatar ?? .room(id: result.roomID, name: roomSummary?.name, avatarURL: nil)
+        roomAvatar = roomSummary?.avatar ?? .room(id: result.roomID, name: nil, avatarURL: nil)
         senderName = isOutgoing ? L10n.commonYou : result.sender.disambiguatedDisplayName ?? result.sender.id
         content = result.content
         timestamp = result.timestamp

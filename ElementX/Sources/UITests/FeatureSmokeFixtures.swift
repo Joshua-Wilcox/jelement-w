@@ -101,6 +101,9 @@ enum FeatureSmokeFixtures {
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings))
         if inbox { InboxSmokeFixture.configure(userSession, client: clientProxy) }
+        if id == .jelementSmokeBridgeDirect {
+            InboxSmokeFixture.configureBridgePhotos(userSession)
+        }
         if id == .jelementSmokeChatInfo {
             userSettings.app.threadsEnabled = true
             clientProxy.roomSearchServiceRoomIDClosure = { roomID in
@@ -171,7 +174,7 @@ enum FeatureSmokeFixtures {
     }
     
     private static func makeSmokeRooms() -> [RoomSummary] {
-        let bridgedContact = UserProfile(userID: Constants.bridgedContactID, displayName: Constants.bridgedContactName)
+        let bridgedContact = UserProfile(userID: Constants.bridgedContactID, displayName: Constants.bridgedContactName, avatarURL: .mockMXCUserAvatar)
         let bridgedRoom = RoomSummary.mock(id: Constants.bridgedRoomID, name: "Raw Bridge Room", activeMembersCount: 3)
             .applying(.direct(bridgedContact, joinedIDs: [Constants.ownUserID, "@signalbot:beeper.local", Constants.bridgedContactID]))
         
@@ -187,9 +190,11 @@ enum FeatureSmokeFixtures {
     private static func members(for summary: RoomSummary) -> [RoomMemberProxyMock] {
         guard let contact = summary.bridgedContact,
               let botID = summary.bridgeRoster?.joinedIDs.subtracting([Constants.ownUserID, contact.id]).first else { return .allMembersAsAdmin }
-        return [.mockMe,
-                .init(with: .init(userID: botID, displayName: "Relay Bridge Bot", membership: .join)),
-                .init(with: .init(userID: contact.id, displayName: contact.displayName, membership: .join))]
+        let own = RoomMemberProxyMock.mockMe
+        own.avatarURL = nil
+        return [own,
+                .init(with: .init(userID: botID, displayName: "Relay Bridge Bot", avatarURL: .mockMXCImage, membership: .join)),
+                .init(with: .init(userID: contact.id, displayName: contact.displayName, avatarURL: summary.id == "smoke-inbox-legacy" ? nil : contact.avatarURL, membership: .join))]
     }
     
     private static func makeSmokeClientProxy(userID: String,

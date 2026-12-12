@@ -123,6 +123,8 @@ protocol ClientProxyProtocol: AnyObject {
     var beeperInbox: BeeperInboxServiceProtocol? { get }
     // sourcery: mainActorStorage
     var inboxTyping: InboxTypingServiceProtocol? { get }
+    // sourcery: mainActorStorage
+    var bridgeContactPhotos: BridgeContactPhotos? { get }
     var localContactStore: LocalContactStore? { get }
     var userID: String { get }
     

@@ -34,6 +34,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
     private let notificationSettings: NotificationSettingsProxyProtocol
     private let usesBeeperRoomPresentation: Bool
     private var localContactStore: LocalContactStore?
+    private var bridgePhotos: BridgeContactPhotos?
     private var localContactOwnerID = ""
     private weak var searchIndex: RoomSummaryProvider?
     private var searchRoomIDs: [String] = []
@@ -190,6 +191,16 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
         stateSubject.send(.loaded(totalNumberOfRooms: count))
     }
     
+    func observeBridgePhotos(_ photos: BridgeContactPhotos) {
+        guard usesBeeperRoomPresentation else { return }
+        bridgePhotos = photos
+        // Resolve changes outside the summary delivery that may have triggered them.
+        photos.changes.receive(on: DispatchQueue.main).sink { [weak self] in
+            self?.publishRooms()
+        }
+        .store(in: &cancellables)
+    }
+    
     func setBeeperPresentations(_ presentations: [String: BeeperRoomPresentation]) {
         guard usesBeeperRoomPresentation, beeperPresentations != presentations else { return }
         beeperPresentations = presentations
@@ -312,7 +323,8 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
             nil
         }
         let presentedRooms = rooms.compactMap { room -> RoomSummary? in
-            let summary = room.applying(beeperPresentations[room.id])
+            var summary = room.applying(beeperPresentations[room.id])
+            if let bridgePhotos { summary.applyLivePhoto(bridgePhotos) }
             if let expectedDM, (summary.isDM ?? summary.isDirect) != expectedDM {
                 return nil
             }

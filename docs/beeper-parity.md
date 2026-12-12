@@ -1,6 +1,42 @@
 # Beeper experience parity
 
-Living research, delivery plan and handover for this personal Element X fork. Updated **12 December 2026**. The programme is active. See the [current delivery table](#delivery-sequence-and-status) for integrated changes, open work and verification.
+Living research, delivery plan and handover for this personal Element X fork. Updated **12 December 2026**. See the [integration handoff](#integration-handoff) for the tested build and the [delivery table](#delivery-sequence-and-status) for individual pull requests.
+
+## Integration handoff
+
+The review branch is `beeper-ux/integration` on [Joshua-Wilcox/jelement-w](https://github.com/Joshua-Wilcox/jelement-w). The owner decides when to merge it into `develop`. The [installed phone build](https://github.com/Joshua-Wilcox/jelement-w/pull/46) is still at #46. The newer signed development build includes scoped room search and the fixes for recipient identity, photos and filters. Keep the personal build and its provisioning profile local. The existing [personal signing setup](https://github.com/Joshua-Wilcox/jelement-w/commit/23033745434c7abe74efc3bf2154a21eeae4cf95) omits the Notification Service and Share extensions. The app’s signing settings and entitlements are unchanged from the FLOE baseline.
+
+| Unified inbox | Conversation | Chat Info | In-chat search |
+| --- | --- | --- | --- |
+| ![Pins and direct chats with a group for comparison](beeper-research/screenshots/bridge-photo-inbox.png) | ![Conversation header and pinned messages](beeper-research/screenshots/room-header.png) | ![A direct chat with the recipient’s picture](beeper-research/screenshots/bridge-photo-info.png) | ![Room-scoped search results](beeper-research/screenshots/room-search.png) |
+
+All screenshots use synthetic simulator fixtures. See [the direct chat regression checks](beeper-research/bridge-dms.md#direct-chat-regression-checks) for the identity rules and [the status table](#delivery-sequence-and-status) for verification by feature.
+
+- **Inbox.** Pinned chats, archive and restore, device-local labels, saved filters, network scopes, Unanswered, timed mute, configurable swipes, selection and visible typing. Label membership, pin order and preferences stay local. Verify archive and tag round-trips with another client before relying on them across devices.
+- **Conversations.** Grouped bubbles, a centred title, pinned messages, reply history, a compact composer, recording and scrubbing, summary-first voice notes, bounded video posters, Chat Info and search within a room. Search depends on the local index. Jumping to a result can require loading the original event.
+- **Regression to check first.** Cold-launch with a previously affected bridge chat. Check for the same recipient on Home, in DMs, in Search, in the conversation and in Chat Info. Where the layout includes a picture, check it against the original profile. The chat should stay out of Groups. A real group should remain a group. Verify any private nickname and reset while keeping the member list available. No real account was used for these checks.
+
+### Verification of the handoff
+
+The final run used `96c04b448`, the pinned FLOE SDK and synthetic data on iOS 27.0. The full UnitTests scheme passed 2,107 tests in 210 suites, repeating the result from before the last change to Chat Info. The fork’s complete `JelementFeatureSmokeTests` suite passed across the iPhone 17 (35 cases) and iPad Pro 13-inch (one wide sidebar case). Two direct-chat flows also passed in dark mode and again at Accessibility Extra Large. Screenshots were inspected. The SDK preparation tests (18) and disk preflight tests (4) passed. SwiftFormat and strict lint of the changed Swift sources passed.
+
+The simulator and iPhone arm64 slices passed the preparation verifier. Xcode produced a signed iPhone Debug build with the existing settings. The local development IPA passed a second deep signature check after extraction and the files matched the Xcode bundle byte for byte. Only documentation and screenshots changed after this code revision.
+
+These are local results. The GitHub runner lacks the patched local SDK and the Enterprise checkout requires credentials. The iOS 27.2 golden images, physical VoiceOver, live bridge behaviour and live speech recognition on a phone were outside this run.
+
+### Work preserved outside this build
+
+Keep the following source candidates separate until their outstanding checks pass. Compare each to the current integration branch before reusing it. No additional checkout is needed to inspect a commit.
+
+| Candidate | Preserved revision | Next check |
+| --- | --- | --- |
+| Label ordering and deletion, shared pin and Low Priority actions, combined Menu filters | `beeper-ux/label-management` at `952751ec0`, `beeper-ux/shared-chat-tags` at `97ebfd7cc`, `beeper-ux/menu-filters` at `693ea6b8f` | Reconcile dependencies in order. Test delayed tag confirmations, competing windows, stale menus and label deletion. |
+| Offline bridge roster adapter | `498fb6ee0` | Integrate only with a bounded session reader, invalidation and separate handling for missing and conflicting evidence. |
+| Minimal inbox and media icons | `2c817dbf0`, `9b8d7ff12` | Keep previews hidden, preserve mention and failure cues, and check captions with VoiceOver. |
+| Lifted actions, longer reply chains and bulk priority | `b8becb953`, `074f56c64`, `a3dc08605` | Recheck permissions and dismissal, ignore changes and cancelled lookups, partial writes and retry. |
+| Bookmarks, outgoing typing control and sender warning copy | `46538a38a`, `f7634d3e0`, `aeb1976f1` | Validate preview freshness, multi-window ownership and restored drafts. Preserve sender warnings and trust behaviour. |
+
+Scheduled messages, reminders, Incognito and richer previews remain proposals. Their storage, privacy or delivery rules still need evidence. See [state compatibility](#state-compatibility-and-storage) and [device checks](#on-device-checks-user-only-inputs-and-remaining-risks).
 
 ## Objective, boundaries and resumption
 
@@ -200,7 +236,7 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | --- | --- | --- | --- |
 | Reminders/snooze | O/H S11/S33; 'snooze until last' L | No chat reminder scheduler/store | Candidate formats below; cancellation/delivery/account scope. L/P2 |
 | Incognito/typing privacy | O/H per-device S10; submenu S33 O/H, effect L | AccountSettings.sharePresence couples receipts/presence/typing; private receipts still alter read state | Independent local policy/typing, explicit read/reply semantics; no guessed per-chat sync. M/P2 |
-| Participants/details | O/H S06/S38/S42 | [Chat Info](beeper-research/chat-info.md) includes network and member count, quick actions, local labels, member search, notification settings, existing media, pins and wallpapers. The header keeps identity warnings. | Integrate scoped message search and bookmarks. Verify bridged membership transitions, VoiceOver and offline pins. M/P1 |
+| Participants/details | O/H S06/S38/S42 | [Chat Info](beeper-research/chat-info.md) includes the network, Direct chat or a group member count, quick actions, local labels, member search, notification settings, existing media, pins and wallpapers. The header keeps identity warnings. | Integrate scoped message search and bookmarks. Verify bridged membership transitions, VoiceOver and offline pins. M/P1 |
 | Shared media/files/links | O/H S06/S04 search | MediaEventsTimelineScreen media/files; no links catalogue | Paginated links index; preserve voice in Files/FLOE viewer. M/L/P2 |
 | Private names/photos | O/H S36 sync | LocalContactStore independent name/photo/reset, header/search overlays | Preserve local identities; Beeper shared store unknown. L/P2 |
 | Backgrounds | O/H S02/S06 | ChatBackgroundStore scoped room/account, RoomScreen transparency | Contrast in both themes; preserve reset/reopen behavior. S/P1 |
@@ -282,16 +318,17 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Local room search | [#47](https://github.com/Joshua-Wilcox/jelement-w/pull/47) merged `b57173f34`, head `bae351061` | [Scope, navigation and screenshots](../Tools/SDKPatches/BeeperFLOE/room-search.md). 30 Rust cases, 18 preparation tests, 733 iOS unit cases and five search and Chat Info flows passed on the final compiled patch. Check live backfill on a device. |
 | Disk reserve | [#49](https://github.com/Joshua-Wilcox/jelement-w/pull/49) merged `72268e83b` | [Recovery and limits](#workspace-storage). Four Python tests cover preflight and estimation. Use the guard for each build and agent wave. |
 | Bridge identity | [#48](https://github.com/Joshua-Wilcox/jelement-w/pull/48) merged `433cd2a22` | [Evidence and reproduction](beeper-research/bridge-dms.md). Identity can load before Archive confirms its checkpoint. Confirmed by 243 tests and two navigation flows. The presentation read has no authority to advance the archive cursor. |
-| Direct chats | Recipient and verification | [Regression checks and images](beeper-research/bridge-dms.md#direct-chat-regression-checks). Older portals can display the actual peer without the generated three-member name. DMs, Groups, the conversation, Chat Info and local contact editing share identity checks. Tested with 289 cases in 18 suites, both navigation flows and both local name save/reset routes. The signed phone still has #46. |
+| Direct chats | [#50](https://github.com/Joshua-Wilcox/jelement-w/pull/50) merged `0fc13d341` | [Regression checks and images](beeper-research/bridge-dms.md#direct-chat-regression-checks). Older portals can display the actual peer without the generated three-member name. DMs, Groups, the conversation, Chat Info and local contact editing share identity checks. Tested with 289 cases in 18 suites, both navigation flows and both local name save/reset routes. The signed phone still has #46. |
+| Direct chat photos | [Verified source](https://github.com/Joshua-Wilcox/jelement-w/commit/96c04b448dd798b498d2a03f690ac5e0b794aa31) | [Source rules and simulator evidence](beeper-research/bridge-dms.md#checking-the-picture). Use the original recipient picture on Home, pins, search, the conversation, Chat Info and Profile. Preserve a local photo while one is set. |
 | Chat Info | [#46](https://github.com/Joshua-Wilcox/jelement-w/pull/46) merged `5529d0979`, head `e1e59024c` | [Shortcuts, labels and cached pin counts](beeper-research/chat-info.md). 704 unit cases, both member navigation routes, label assignment, Archive, Low Priority and pinned messages. Check ownership on real bridged chats. |
-| Bookmarks | In development | S35 and S42 confirm private sync, long press, Search and Chat Info. No public schema found. Keep IDs and save time on this device, display only current previews, and open originals on request. |
-| Preview icons | Source candidate | S44 confirms icons on pins. Verify glyphs for ordinary previews, caption layout and accessibility. |
-| Outgoing typing | Under review | Preserve the existing privacy veto and add an independent account-local opt-out. Check restored drafts, formatting, locking and multiple composers. |
-| Sender warning | Under review | A plain-language explanation on explicit tap will preserve the exact authenticity warning. |
-| Label management | In development | S45. Direct confirmed deletion and local ordering. Preserve existing membership, account boundaries, filtered results and recovery from stale changes. |
+| Bookmarks | Held for follow-up | S35 and S42 confirm private sync, long press, Search and Chat Info. No public schema found. Keep IDs and save time on this device, display only current previews, and open originals on request. |
+| Preview icons | Held for follow-up | S44 confirms icons on pins. Verify glyphs for ordinary previews, caption layout and accessibility. |
+| Outgoing typing | Held for follow-up | Preserve the existing privacy veto and add an independent account-local opt-out. Check restored drafts, formatting, locking and multiple composers. |
+| Sender warning | Held for follow-up | A plain-language explanation on explicit tap will preserve the exact authenticity warning. |
+| Label management | Held for follow-up | S45. Direct confirmed deletion and local ordering. Preserve existing membership, account boundaries, filtered results and recovery from stale changes. |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
-| Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |
+| Integration | Ready for owner review | See the [combined checks](#verification-of-the-handoff). The final PR targets the personal fork’s `develop` branch. Only the owner merges it. |
 
 ### Verification recipe and evidence
 
@@ -305,6 +342,7 @@ Use actual SDK-provider mocks for independent search/paging/static-index cases; 
 
 ## Decisions log
 
+- 12 December. [Recipient photos](beeper-research/bridge-dms.md#which-photo-belongs-to-the-recipient) follow the person’s exact Matrix ID. Preserve private local choices, honour known removals and keep group, service and network images separate.
 - 12 December. Select individual chats deliberately, including pins. Confirm multi-chat remote actions and stop at the first failure. Never send a receipt to clear a manual mark alone. Recheck membership after suspension. A partial write cannot be rolled back safely.
 - 12 December. Persist the chosen inbox scope per account. Suspend temporarily unavailable filters until they become available or the user chooses a new scope. Treat search and native Matrix Spaces as temporary. Beeper Spaces and Matrix Spaces have different meanings.
 - 12 December. Unanswered is a separate filter from Unread. Use observable direction, writable peer membership and the full index. Keep unread dots independent of this classification. A label read failure takes precedence over a filter empty state.

@@ -38,7 +38,7 @@ enum RoomAvatar: Equatable {
              let .space(_, _, url):
             return url != nil
         case let .heroes(heroes):
-            return heroes.first?.avatarURL != nil
+            return heroes.first?.avatarURL != nil && heroes.first?.localAvatar == nil
         case .tombstoned:
             return false
         }

@@ -2575,6 +2575,7 @@ nonisolated class ClientProxyMock: ClientProxyProtocol, @unchecked Sendable {
     nonisolated(unsafe) var underlyingHomeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>!
     @MainActor var beeperInbox: BeeperInboxServiceProtocol?
     @MainActor var inboxTyping: InboxTypingServiceProtocol?
+    @MainActor var bridgeContactPhotos: BridgeContactPhotos?
     nonisolated(unsafe) var localContactStore: LocalContactStore?
     var userID: String {
         get { return underlyingUserID }

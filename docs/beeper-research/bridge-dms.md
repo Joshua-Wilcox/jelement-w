@@ -47,6 +47,29 @@ The iPhone 17 simulator on iOS 27.0 passed both filter and navigation flows in l
 
 After the additional editor and service-role checks, 289 tests passed across 18 suites. Both direct-chat flows and both save/reset paths passed again at the default size in light mode. The appearance checks above preceded this final validation of the editor.
 
+### Which photo belongs to the recipient
+
+[Matrix membership](https://spec.matrix.org/v1.17/client-server-api/#mroommember) identifies the user the picture belongs to. [Mautrix](https://github.com/mautrix/go/blob/50f3b2ae18832229792e44b5eff17fefd6b59d75/bridgev2/ghost.go#L214-L242) writes the bridged user’s profile. It can [copy the picture to a DM portal](https://github.com/mautrix/go/blob/50f3b2ae18832229792e44b5eff17fefd6b59d75/bridgev2/portal.go#L5682-L5721) but custom room metadata can differ. The [older LinkedIn bridge](https://github.com/beeper/linkedin/blob/cb3783855b79af7ec0df14af0c7e8dce18faff93/linkedin_matrix/portal.py#L372-L391) likewise obtains the picture from the other participant. The WhatsApp bridge [removes an avatar on loss of access](https://github.com/mautrix/whatsapp/blob/48fd7c58901d72559c94a079df92a8ff740b792f/pkg/connector/userinfo.go#L380-L403). [Beeper’s guidance](https://help.beeper.com/en_US/chat-networks/how-beeper-handles-avatar-updates-across-chat-networks) describes network-specific update delays.
+
+The original overlay replaced the SDK’s entire list of room heroes with the bridge member profile. An incomplete profile could therefore discard the right photo along with the bot. Keep the recipient’s membership picture, or recover the one SDK hero with the exact same Matrix user ID when the initial photo is missing. Conversation and Chat Info can also follow changes to the matching joined member already supplied by the SDK. Never select a photo by name, member order or network. A local name leaves the original intact. An explicit private picture takes precedence while set. Honour observed photo removals, including a later member event with no usable avatar. If no personal photo is available, show initials. These are client presentation decisions. No additional profile, room history or contact lookup is needed.
+
+An original here means the profile photo the bridge made available for that account. A photo present only on the room cannot establish which participant it belongs to. There is no promise that an externally cached contact image is as recent as the native service or that a private upstream override can be distinguished from a network photo.
+
+### Checking the picture
+
+Use `jelementSmokeBridgeDirect`. The mocked SDK supplies Mira’s picture through an exact-ID room hero with the bot listed first. Her member record is deliberately missing a photo. Finn’s photo comes from the original bridge membership record. The room and bot have different images, and the current user has initials, to catch accidental substitutions. The three-person group is a negative control.
+
+| Source | Fixture result |
+| --- | --- |
+| Matching SDK hero | [Inbox](screenshots/bridge-photo-inbox.png), [search](screenshots/bridge-photo-search.png), [conversation](screenshots/bridge-photo-chat.png), [Chat Info](screenshots/bridge-photo-info.png) and [Profile](screenshots/bridge-photo-profile.png) show the same picture. |
+| Member photo | The [pinned chat](screenshots/bridge-photo-inbox.png), [second contact](screenshots/bridge-photo-member.png) and [full-screen image](screenshots/bridge-photo-full.png) match. The viewer test checks the image’s accessible name and size. |
+| Local edits | A [private nickname](screenshots/bridge-photo-name.png) and [reset](screenshots/bridge-photo-reset.png) leave the original picture intact. |
+| Appearance | Compare [dark mode](screenshots/bridge-photo-dark.png) and [Accessibility Extra Large](screenshots/bridge-photo-large.png). |
+
+The existing text-first layouts omit ordinary Home and Search row pictures from Dynamic Type accessibility level 3 upwards. The pinned row, conversation, Chat Info and Profile still show pictures at Accessibility Extra Large. People lists the actual members and can show initials when the corresponding member has no picture, even when a matching room hero supplies the direct chat’s image.
+
+Run `testBridgePhotoSearchAndProfile` and `testBridgeFullScreenPhoto` alongside the four direct chat checks above. Exercise `BridgeContactPhotoTests` when changing either metadata reader. Replaying the same membership event must preserve a recovered photo. A replacement that removes the photo must clear it, including when opening Chat Info or Profile after the change. The session shares observed changes and drops them on a change of room roster or recipient. Test this with independent member and summary publishers. A single shared synthetic image would mask the problem.
+
 ### Device follow-up
 
 On a newer installed build, check a previously affected chat after a cold launch and after returning from the background. It should show the recipient and personal nickname or photo if configured, appear once in DMs and stay out of Groups. Compare against an ordinary Matrix group and a known bridge group. Confirm Chat Info still exposes actual membership and warnings. No message, account identifier, screenshot or token is needed for this check.
