@@ -89,6 +89,7 @@ enum TimelineViewAction {
     case stopLiveLocationSharing(TimelineItemIdentifier)
     
     /// Focus the timeline onto the specified event ID (switching to a detached timeline if needed).
+    case showReplyHistory(String)
     case focusOnEventID(String)
     /// Switch back to a live timeline (from a detached one).
     case focusLive
@@ -138,6 +139,7 @@ struct TimelineViewState: BindableState {
     var linkPreviewsEnabled: Bool
     var jumpToReadMarkerEnabled: Bool
     
+    var replyHistoryIndex = ReplyHistoryIndex()
     var messageSelection = TimelineMessageSelectionState()
     
     let hasPredecessor: Bool
@@ -202,6 +204,7 @@ struct TimelineViewStateBindings {
     
     var alertInfo: AlertInfo<TimelineAlertInfoType>?
     
+    var replyHistory: ReplyHistory?
     var debugInfo: TimelineItemDebugInfo?
     
     var actionMenuInfo: TimelineItemActionMenuInfo?

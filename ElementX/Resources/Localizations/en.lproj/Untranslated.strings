@@ -141,3 +141,8 @@
 "screen_roomlist_selection_progress_ios" = "%1$d of %2$d";
 "screen_roomlist_added_to_label_ios" = "Added to label";
 "screen_roomlist_flag_cleared_only_ios" = "The unread mark was cleared, but the read receipt couldn’t be confirmed. The remaining chats were skipped.";
+
+"screen_timeline_reply_history_ios" = "Reply history";
+"screen_timeline_reply_history_limit_ios" = "Open the earliest message to continue.";
+"screen_timeline_reply_history_unavailable_ios" = "Earlier replies are unavailable.";
+"a11y_jump_to_original_message_ios" = "Jump to original message";

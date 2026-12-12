@@ -10,6 +10,8 @@ import Foundation
 // swiftlint:disable explicit_type_interface function_parameter_count identifier_name line_length
 // swiftlint:disable nesting type_body_length type_name vertical_whitespace_opening_braces
 internal nonisolated enum UntranslatedL10n {
+  /// Jump to original message
+  internal static var a11yJumpToOriginalMessageIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_jump_to_original_message_ios") }
   /// Folder
   internal static var a11yLabelFolderIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_folder_ios") }
   /// Home
@@ -272,6 +274,12 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenSearchTabChats: String { return UntranslatedL10n.tr("Untranslated", "screen_search_tab_chats") }
   /// Messages
   internal static var screenSearchTabMessages: String { return UntranslatedL10n.tr("Untranslated", "screen_search_tab_messages") }
+  /// Reply history
+  internal static var screenTimelineReplyHistoryIos: String { return UntranslatedL10n.tr("Untranslated", "screen_timeline_reply_history_ios") }
+  /// Open the earliest message to continue.
+  internal static var screenTimelineReplyHistoryLimitIos: String { return UntranslatedL10n.tr("Untranslated", "screen_timeline_reply_history_limit_ios") }
+  /// Earlier replies are unavailable.
+  internal static var screenTimelineReplyHistoryUnavailableIos: String { return UntranslatedL10n.tr("Untranslated", "screen_timeline_reply_history_unavailable_ios") }
   /// Clear all data currently stored on this device?
   /// Sign in again to access your account data and messages.
   internal static var softLogoutClearDataDialogContent: String { return UntranslatedL10n.tr("Untranslated", "soft_logout_clear_data_dialog_content") }

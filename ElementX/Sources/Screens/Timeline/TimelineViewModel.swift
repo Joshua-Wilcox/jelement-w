@@ -44,6 +44,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         actionsSubject.eraseToAnyPublisher()
     }
     
+    private var composerReplyID: String?
     private var currentUserProxy: RoomMemberProxyProtocol?
     
     private var paginateBackwardsTask: Task<Void, Never>?
@@ -237,7 +238,11 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .stopLiveLocationSharing(let id):
             state.stoppedLiveLocationIDs.insert(id)
             Task { await stopLiveLocationSharing() }
+        case .showReplyHistory(let eventID):
+            guard !state.messageSelection.isActive, state.timelineKind != .pinned else { return }
+            state.bindings.replyHistory = ReplyHistory(startID: eventID, room: roomProxy)
         case .focusOnEventID(let eventID):
+            state.bindings.replyHistory = nil
             Task { await focusOnEvent(eventID: eventID) }
         case .focusLive:
             focusLive()
@@ -275,6 +280,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .handlePasteOrDrop(let providers):
             timelineInteractionHandler.handlePasteOrDrop(providers)
         case .composerModeChanged(mode: let mode):
+            composerReplyID = mode.replyEventID
             trackComposerMode(mode)
         case .composerFocusedChanged(isFocused: let isFocused):
             composerFocusedSubject.send(isFocused)
@@ -946,6 +952,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         
         updateHasNewMessagesAtBottom(with: timelineItemsDictionary)
         
+        state.replyHistoryIndex = ReplyHistoryIndex(timelineItems,
+                                                    preserving: state.replyHistoryIndex,
+                                                    threadFocus: state.timelineKind.isThread,
+                                                    composerReplyID: composerReplyID)
         state.timelineState.itemsDictionary = timelineItemsDictionary
         state.timelineState.recomputeReadMarkerUniqueID()
     }

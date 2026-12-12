@@ -68,6 +68,7 @@ enum UITestsScreenIdentifier: String {
     case jelementSmokeMediaFilesVoice
     case jelementSmokeVoiceComposer
     case jelementSmokeTimelineAppearance
+    case jelementSmokeReplyHistory
 }
 
 extension UITestsScreenIdentifier: CustomStringConvertible {
