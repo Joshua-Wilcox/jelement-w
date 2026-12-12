@@ -115,6 +115,8 @@ enum A11yIdentifiers {
     }
     
     struct HomeScreen {
+        let folderMenu = "home_screen-folder_menu"
+        let labelName = "home_screen-label_name"
         let userAvatar = "home_screen-user_avatar"
         let recoveryKeyConfirmationBannerContinue = "home_screen-recovery_key_confirmation_continue"
         let startChat = "home_screen-start_chat"

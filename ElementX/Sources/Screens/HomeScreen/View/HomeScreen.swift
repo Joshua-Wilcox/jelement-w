@@ -55,7 +55,48 @@ struct HomeScreen: View {
         if let selectedSpace = context.viewState.selectedSpaceFilter {
             selectedSpace.room.name
         } else {
-            UntranslatedL10n.screenInboxPreferencesTitleIos
+            context.viewState.folderTitle
+        }
+    }
+    
+    @ViewBuilder
+    private var folderMenu: some View {
+        let state = context.viewState
+        if case .label(let id) = state.folder {
+            Button {
+                context.send(viewAction: .label(.init(id: id)))
+            } label: {
+                Label(UntranslatedL10n.screenLabelEditIos, systemImage: "pencil")
+            }
+            Divider()
+        }
+        folderButton(.inbox, symbol: "tray")
+        folderButton(.drafts, symbol: "doc")
+        if state.supportsArchive { folderButton(.archive, symbol: "archivebox") }
+        if state.lowPriorityEnabled {
+            Button {
+                context.send(viewAction: .showInbox(.filter(.lowPriority)))
+            } label: {
+                Label(RoomListFilter.lowPriority.localizedName, systemImage: "arrow.down.circle")
+            }
+        }
+        Section(UntranslatedL10n.screenInboxMenuLabelsIos) {
+            ForEach(state.labels) { label in
+                folderButton(.label(label.id), symbol: "tag")
+            }
+            Button {
+                context.send(viewAction: .label(.init()))
+            } label: {
+                Label(UntranslatedL10n.screenLabelNewIos, systemImage: "plus")
+            }
+        }
+    }
+    
+    private func folderButton(_ folder: InboxFolder, symbol: String) -> some View {
+        Button {
+            context.send(viewAction: .showInbox(.folder(folder)))
+        } label: {
+            Label(folder.title(in: context.viewState.labels), systemImage: folder == context.viewState.folder ? "checkmark" : symbol)
         }
     }
     
@@ -68,12 +109,27 @@ struct HomeScreen: View {
                 settingsButton
                     .buttonStyle(.borderless)
                 
-                if #available(iOS 26, *) {
-                    Text(title)
-                        .font(isInSidebar ? .compound.bodyLGSemibold : .compound.headingLGBold)
-                        .foregroundStyle(.compound.textPrimary)
-                        .minimumScaleFactor(isInSidebar ? 1 : 0.6) // Allow scaling down to bodyLG if needed.
+                Menu {
+                    folderMenu
+                } label: {
+                    HStack(spacing: 5) {
+                        if #available(iOS 26, *) {
+                            Text(title)
+                                .font(isInSidebar ? .compound.bodyLGSemibold : .compound.headingLGBold)
+                                .lineLimit(1)
+                                .minimumScaleFactor(isInSidebar ? 0.8 : 0.6)
+                                .foregroundStyle(.compound.textPrimary)
+                        }
+                        Image(systemName: "chevron.down.circle.fill")
+                            .font(.body.weight(.medium))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.compound.textSecondary)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(A11yIdentifiers.homeScreen.folderMenu)
             }
         }
         .backportSharedBackgroundVisibility(.hidden)
@@ -87,7 +143,7 @@ struct HomeScreen: View {
             }
         }
         
-        if context.viewState.shouldShowSpaceFilters {
+        if context.viewState.shouldShowSpaceFilters, !context.viewState.inFolder {
             if #available(iOS 26, *) {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }

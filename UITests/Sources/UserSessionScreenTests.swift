@@ -183,6 +183,7 @@ class UserSessionScreenTests: XCTestCase {
         
         // app.tabBars doesn't work on iPadOS 18 😐
         app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch.tap(.center)
+        app.buttons["Spaces"].firstMatch.tap()
         
         try await app.assertScreenshot(step: Step.spacesScreen)
         

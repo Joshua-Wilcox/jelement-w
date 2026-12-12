@@ -173,6 +173,77 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
     
+    func testInboxFoldersAndRestore() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        chat.press(forDuration: 1)
+        let archive = app.buttons["Archive"].firstMatch
+        XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Inbox context actions")
+        archive.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        let title = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: Constants.timeout))
+        title.tap()
+        XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Choose a folder")
+        archive.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        chat.press(forDuration: 1)
+        app.buttons["Unarchive"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        title.tap()
+        app.buttons["Drafts"].firstMatch.tap()
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Studio group")].exists)
+        XCTAssertFalse(chat.exists)
+        attachScreen("Draft previews")
+        title.tap()
+        app.buttons["Inbox"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testInboxMenuAndLabels() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: Constants.timeout))
+        menu.tap(.center)
+        let weekend = app.buttons["Weekend"].firstMatch
+        XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Menu")
+        weekend.tap()
+        let library = app.buttons[A11yIdentifiers.homeScreen.roomName("Library")]
+        XCTAssertTrue(library.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")].exists)
+        menu.tap(.center)
+        app.buttons["New label"].firstMatch.tap()
+        let mira = app.buttons["Mira"].firstMatch
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        mira.tap()
+        let next = app.buttons["Next"].firstMatch
+        XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: Constants.timeout))
+        attachScreen("Pick chats for a label")
+        next.tap()
+        let field = app.textFields[A11yIdentifiers.homeScreen.labelName]
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
+        field.tap()
+        field.typeText("Friends")
+        attachScreen("Label appearance")
+        app.buttons["Save"].firstMatch.tap()
+        let selected = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        XCTAssertTrue(selected.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(library.exists)
+        menu.tap(.center)
+        XCTAssertTrue(app.buttons["Friends"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        let spaces = app.buttons["Spaces"].firstMatch
+        scrollToElement(spaces, in: app)
+        spaces.tap()
+        XCTAssertTrue(app.navigationBars["Spaces"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Friends"].firstMatch.waitForExistence(timeout: Constants.timeout))
+    }
+    
     // MARK: - Global Search Navigation
     
     func testGlobalSearchBreadcrumbsAndRoomNavigation() {

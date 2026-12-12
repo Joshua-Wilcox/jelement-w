@@ -11,6 +11,8 @@ import Foundation
 import SwiftState
 
 enum SpacesTabFlowCoordinatorAction {
+    case showInbox(InboxDestination)
+    case label(InboxLabelRequest)
     case showSettings
     case verifyUser(userID: String)
 }
@@ -32,6 +34,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
         /// The state machine hasn't started.
         case initial
         /// The root screen for this flow.
+        case menu
         case spacesScreen(selectedSpaceID: String?)
         /// The create space flow is currently being presented
         case createSpaceFlow
@@ -40,6 +43,8 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
     enum Event: EventType {
         /// The flow is being started.
         case start
+        case openSpaces
+        case dismissedSpaces
         /// Request presentation for a particular space.
         ///
         /// The space's `SpaceRoomListProxyProtocol` must be provided in the `userInfo`.
@@ -87,7 +92,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
     
     func clearRoute(animated: Bool) {
         switch stateMachine.state {
-        case .initial, .spacesScreen:
+        case .initial, .menu, .spacesScreen:
             break
         case .createSpaceFlow:
             navigationSplitCoordinator.setSheetCoordinator(nil)
@@ -98,9 +103,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
     // MARK: - Private
     
     private func configureStateMachine() {
-        stateMachine.addRoutes(event: .start, transitions: [.initial => .spacesScreen(selectedSpaceID: nil)]) { [weak self] _ in
-            self?.presentSpacesScreen()
-        }
+        configureMenuRoutes()
         
         stateMachine.addRouteMapping { event, fromState, userInfo in
             guard event == .selectSpace, case .spacesScreen = fromState else { return nil }
@@ -144,6 +147,41 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
         }
     }
     
+    private func configureMenuRoutes() {
+        stateMachine.addRoutes(event: .start, transitions: [.initial => .menu]) { [weak self] _ in
+            self?.presentMenu()
+        }
+        stateMachine.addRouteMapping { event, fromState, _ in
+            guard event == .dismissedSpaces, case .spacesScreen = fromState else { return nil }
+            return .menu
+        } handler: { [weak self] _ in
+            guard let self else { return }
+            navigationSplitCoordinator.setDetailCoordinator(nil)
+            selectedSpaceSubject.send(nil)
+            spaceFlowCoordinator = nil
+        }
+        stateMachine.addRoutes(event: .openSpaces, transitions: [.menu => .spacesScreen(selectedSpaceID: nil)]) { [weak self] _ in
+            self?.presentSpacesScreen()
+        }
+    }
+    
+    private func presentMenu() {
+        let coordinator = InboxMenuScreenCoordinator(parameters: .init(labels: userSession.inboxLabels,
+                                                                       supportsArchive: userSession.clientProxy.beeperInbox != nil,
+                                                                       appSettings: userSession.userSettings.app))
+        coordinator.actionsPublisher.sink { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .label(let request): actionsSubject.send(.label(request))
+            case .show(let destination): actionsSubject.send(.showInbox(destination))
+            case .settings: actionsSubject.send(.showSettings)
+            case .spaces: stateMachine.tryEvent(.openSpaces)
+            }
+        }
+        .store(in: &cancellables)
+        sidebarNavigationStackCoordinator.setRootCoordinator(coordinator)
+    }
+    
     private func presentSpacesScreen() {
         let parameters = SpacesScreenCoordinatorParameters(userSession: userSession,
                                                            selectedSpacePublisher: selectedSpaceSubject.asCurrentValuePublisher(),
@@ -163,7 +201,9 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
             }
             .store(in: &cancellables)
         
-        sidebarNavigationStackCoordinator.setRootCoordinator(coordinator)
+        sidebarNavigationStackCoordinator.push(coordinator) { [weak self] in
+            self?.stateMachine.tryEvent(.dismissedSpaces)
+        }
     }
     
     private func startSpaceFlow(spaceRoomListProxy: SpaceRoomListProxyProtocol) {

@@ -9,6 +9,48 @@ import Foundation
 import MatrixRustSDKMocks
 
 enum InboxSmokeFixture {
+    static func configure(_ session: UserSessionMock, client: ClientProxyMock) {
+        session.inboxLabels = makeLabels()
+        session.composerDraftPreviews = ComposerDraftPreviewStore(initialPreviews: [
+            "smoke-inbox-jo": .init(plainText: "I’ll meet you at the station", kind: .message),
+            "smoke-inbox-studio": .init(plainText: "Sounds good", kind: .reply)
+        ])
+        client.beeperInbox = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["smoke-inbox-market"])) { [weak client] action, id in
+            guard let archive = client?.beeperInbox as? BeeperInboxServiceMock else { return .failure(.unavailable) }
+            var next = archive.snapshotPublisher.value
+            if case .archive = action {
+                next.archivedRoomIDs.insert(id)
+            } else {
+                next.archivedRoomIDs.remove(id)
+            }
+            archive.snapshots.send(next)
+            return .success(())
+        })
+    }
+    
+    static func menu(appSettings: AppSettings) -> FeatureSmokeFixture {
+        let coordinator = InboxMenuScreenCoordinator(parameters: .init(labels: makeLabels(), supportsArchive: true, appSettings: appSettings))
+        let stack = NavigationStackCoordinator()
+        stack.setRootCoordinator(coordinator)
+        return FeatureSmokeFixture(coordinator: stack, retainedState: [])
+    }
+    
+    static func picker() -> FeatureSmokeFixture {
+        let labels = makeLabels()
+        let provider = RoomSummaryProviderMock(.init(state: .loaded(rooms())))
+        let coordinator = InboxLabelEditorScreenCoordinator(parameters: .init(store: labels, staticRoomSummaryProvider: provider,
+                                                                              mediaProvider: MediaProviderMock(.init()),
+                                                                              labelID: labels.labelsPublisher.value.first?.id))
+        return FeatureSmokeFixture(coordinator: coordinator, retainedState: [provider])
+    }
+    
+    private static func makeLabels() -> InboxLabelStore {
+        let labels = InboxLabelStore.inMemory()
+        try? labels.save(.init(name: "Weekend", roomIDs: ["smoke-inbox-mira", "smoke-inbox-theatre", "smoke-inbox-library"], icon: .home, colour: .purple))
+        try? labels.save(.init(name: "Projects", roomIDs: ["smoke-inbox-grace", "smoke-inbox-studio"], icon: .folder, colour: .orange))
+        return labels
+    }
+    
     static func rooms() -> [RoomSummary] {
         [
             room("mira", "Mira", "Meet at the west gate?", pin: true, count: 2),

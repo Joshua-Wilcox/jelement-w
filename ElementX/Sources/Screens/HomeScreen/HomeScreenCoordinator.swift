@@ -32,6 +32,7 @@ enum HomeScreenCoordinatorAction {
     case presentRecoveryKeyScreen
     case presentEncryptionResetScreen
     case presentStartChatScreen
+    case label(InboxLabelRequest)
     case addAccount
 }
 
@@ -82,6 +83,8 @@ final class HomeScreenCoordinator: CoordinatorProtocol {
                     actionsSubject.send(.presentEncryptionResetScreen)
                 case .presentStartChatScreen:
                     actionsSubject.send(.presentStartChatScreen)
+                case .label(let request):
+                    actionsSubject.send(.label(request))
                 case .addAccount:
                     actionsSubject.send(.addAccount)
                 case .transferOwnership(let roomIdentifier):
@@ -92,6 +95,10 @@ final class HomeScreenCoordinator: CoordinatorProtocol {
     }
     
     // MARK: - Public
+    
+    func showInbox(_ destination: InboxDestination) {
+        viewModel.context.send(viewAction: .showInbox(destination))
+    }
     
     func toPresentable() -> AnyView {
         AnyView(HomeScreen(context: viewModel.context))

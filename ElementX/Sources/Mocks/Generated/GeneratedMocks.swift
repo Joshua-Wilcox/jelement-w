@@ -16575,6 +16575,11 @@ nonisolated class UserSessionMock: UserSessionProtocol, @unchecked Sendable {
         set(value) { underlyingUserHooks = value }
     }
     nonisolated(unsafe) var underlyingUserHooks: UserHooks!
+    var inboxLabels: InboxLabelStore {
+        get { return underlyingInboxLabels }
+        set(value) { underlyingInboxLabels = value }
+    }
+    nonisolated(unsafe) var underlyingInboxLabels: InboxLabelStore!
     var composerDraftPreviews: ComposerDraftPreviewStore {
         get { return underlyingComposerDraftPreviews }
         set(value) { underlyingComposerDraftPreviews = value }

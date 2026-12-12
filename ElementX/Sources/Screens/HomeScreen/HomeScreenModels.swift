@@ -23,10 +23,14 @@ enum HomeScreenViewModelAction {
     case presentSettingsScreen
     case presentFeedbackScreen
     case presentStartChatScreen
+    case label(InboxLabelRequest)
     case addAccount
 }
 
 enum HomeScreenViewAction {
+    case showInbox(InboxDestination)
+    case toggleLabel(roomID: String, labelID: UUID)
+    case archive(roomID: String, restore: Bool)
     case selectRoom(roomIdentifier: String)
     case detachRoom(roomIdentifier: String)
     case showRoomDetails(roomIdentifier: String)
@@ -43,6 +47,7 @@ enum HomeScreenViewAction {
     case screenAppeared
     case multiAccountAnnouncementAppeared
     case dismissMultiAccountAnnouncement
+    case label(InboxLabelRequest)
     case addAccount
     case roomVisibilityChanged(id: String, pinned: Bool, visible: Bool)
     case movePin(String, to: String)
@@ -103,12 +108,25 @@ struct HomeScreenViewState: BindableState {
     var securityBannerMode = HomeScreenSecurityBannerMode.none
     var shouldShowNewSoundBanner = false
     
+    var folder: InboxFolder = .inbox
+    var labels: [InboxLabel] = []
+    var labelReadError = false
+    var supportsArchive = false
+    var archive = BeeperInboxSnapshot()
+    var inFolder: Bool { folder != .inbox && !bindings.isSearchFieldFocused }
+    var folderTitle: String { folder.title(in: labels) }
+    
+    var showsFolderEmptyState: Bool {
+        !bindings.isSearchFieldFocused && !bindings.filtersState.isFiltering && selectedSpaceFilter == nil &&
+            visibleRooms.isEmpty && (!usesPinGrid || sections.pinned.isEmpty) && (inFolder || roomListMode == .rooms)
+    }
+    
     var rooms: [HomeScreenRoom] = []
     var sections = InboxRoomSections<HomeScreenRoom>([]) { _ in false }
     var showsPinnedChats = true
     
     var usesPinGrid: Bool {
-        showsPinnedChats && !bindings.isSearchFieldFocused && bindings.searchQuery.isEmpty &&
+        folder == .inbox && showsPinnedChats && !bindings.isSearchFieldFocused && bindings.searchQuery.isEmpty &&
             !bindings.filtersState.isFiltering && selectedSpaceFilter == nil
     }
     
@@ -226,6 +244,7 @@ struct HomeScreenRoom: Identifiable, Equatable {
     
     let isFavourite: Bool
     var isLowPriority = false
+    var draft: ComposerDraftPreview?
     
     let timestamp: String?
     
@@ -244,11 +263,15 @@ struct HomeScreenRoom: Identifiable, Equatable {
     
     var displayedLastMessage: AttributedString? {
         if isTombstoned {
-            AttributedString(L10n.screenRoomlistTombstonedRoomDescription)
+            return AttributedString(L10n.screenRoomlistTombstonedRoomDescription)
         } else if lastMessageState == .failed {
-            AttributedString(L10n.commonMessageFailedToSend)
+            return AttributedString(L10n.commonMessageFailedToSend)
+        } else if let draft, lastMessageState == nil {
+            var prefix = AttributedString(UntranslatedL10n.screenRoomlistDraftPrefixIos)
+            prefix.foregroundColor = JelementStyle.accent
+            return prefix + AttributedString(" " + (draft.plainText.isEmpty ? L10n.actionReply : draft.plainText))
         } else {
-            lastMessage
+            return lastMessage
         }
     }
     
