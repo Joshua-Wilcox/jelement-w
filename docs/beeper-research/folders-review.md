@@ -23,3 +23,7 @@ All 276 tests in 21 suites passed after the review changes. The additional cases
 | Open beside sidebar | Reopened after Back |
 | --- | --- |
 | ![Selected Space](screenshots/spaces-sidebar.png) | ![Reopened](screenshots/spaces-return.png) |
+
+The first repeat of the iPhone Menu test reached its five-second limit before the first tab lookup succeeded. The subsequent run saw the mock tab about 13 seconds after XCTest started querying. Only the initial launch checks now allow up to 20 seconds, matching the existing Low Priority smoke test. Subsequent actions keep their original timeouts. This is simulator automation timing. It does not measure app launch time on a phone.
+
+Both post-review iPhone flows then passed, exercising Menu, label creation, Spaces navigation, archive, restore and Drafts.

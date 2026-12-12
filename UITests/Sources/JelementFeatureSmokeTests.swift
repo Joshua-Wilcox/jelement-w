@@ -145,7 +145,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
         let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
         let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
-        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(mira.waitForExistence(timeout: 20))
         XCTAssertTrue(finn.waitForExistence(timeout: Constants.timeout))
         XCTAssertEqual(mira.frame.midY, finn.frame.midY, accuracy: 15)
         XCTAssertLessThan(mira.frame.midX, finn.frame.midX)
@@ -176,7 +176,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
     func testInboxFoldersAndRestore() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
-        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(chat.waitForExistence(timeout: 20))
         chat.press(forDuration: 1)
         let archive = app.buttons["Archive"].firstMatch
         XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
@@ -207,7 +207,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
     func testInboxMenuAndLabels() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
         menu.tap(.center)
         let weekend = app.buttons["Weekend"].firstMatch
         XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
@@ -248,7 +248,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         let app = Application.launchForSmokeTest(.userSessionSpacesFlow)
         try XCTSkipUnless(app.frame.width > 800, "The sidebar must remain visible alongside the selected space")
         let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
         menu.tap(.center)
         let spaces = app.buttons["Spaces"].firstMatch
         scrollToElement(spaces, in: app)
