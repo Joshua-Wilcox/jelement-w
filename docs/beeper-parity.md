@@ -16,7 +16,7 @@ A fresh agent should read this document, [code audit](beeper-research/fork-audit
 | --- | --- |
 | Required starting HEAD | `maintenance/beeper-media-compatibility`, `fc4e64a8f132b2b7283094c818635a000603162b`, initially 14 commits ahead of origin/develop and clean |
 | Starting maintenance PR | No open PR, checked fork-explicitly on 11 December |
-| Integration | `beeper-ux/integration`, created at that HEAD, tracking origin/integration rather than develop |
+| Integration | `beeper-ux/integration`, created at that HEAD, tracking `origin/beeper-ux/integration` |
 | SDK | `matrix-rust-components-swift -> .sdk-build/matrix-rust-sdk`, Rust `058d6ce64b4cfa815fc7e4074392243108f5e5a3`, components 26.12.02; intentionally patched for FLOE |
 | SDK validation | `prepare_sdk.py verify` passed for simulator and device; no SDK mutations by this program |
 | Pilot | [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25) merged, report `0247a9b7c`, merge `065850eaf`; build-for-testing 415.61 seconds |
@@ -244,14 +244,16 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Bridge warnings | [Diagnosis](beeper-research/sender-device-diagnosis.md) integrated `c5fbd47fd` | The upstream mautrix FAQ explains this exact warning for a shared bridge encryption device. The Rust SDK detects different users. A specific account attribution needs a bridged/native comparison. Trust checks unchanged. |
 | Archive | [#29](https://github.com/Joshua-Wilcox/jelement-w/pull/29) merged `6402c9a33`, head `091329cd0` | Fixed initial replay and bounded reconciliation starvation. [Evidence and limitations](beeper-research/archive-correctness.md). Two local runs of 260 tests in 13 suites passed. Home reads the service. Hosted round trips remain open. |
 | Draft index | [#30](https://github.com/Joshua-Wilcox/jelement-w/pull/30) merged `50270a7b8`, head `6f98d876d` | 165 tests in six suites passed, repeated within #29. [Competing-window ownership](beeper-research/draft-correctness.md). Per-session conflict recovery holds only the latest losing plain text per scope. |
-| Home and pins | [#32](https://github.com/Joshua-Wilcox/jelement-w/pull/32) merged `86c670a46`, head `2c7e34a95` | [Pin acceptance and screenshots](beeper-research/pin-review.md). 238 unit tests and five UI tests passed. Preferences are not exposed until swipe controls and badges work. |
+| Home and pins | [#32](https://github.com/Joshua-Wilcox/jelement-w/pull/32) merged `86c670a46`, head `2c7e34a95` | [Pin acceptance and screenshots](beeper-research/pin-review.md). 238 unit tests and five UI tests passed. Preferences shipped with #35. |
 | Folders and Menu | [#33](https://github.com/Joshua-Wilcox/jelement-w/pull/33) merged `57485571d`, head `a9bdb629d` | [Acceptance, fixtures and screenshots](beeper-research/folders-review.md). 276 tests, four iPhone UI flows, then two repeated flows and a dedicated iPad sidebar test after independent review. One iPhone cold-launch timeout before increasing the initial wait. |
 | Labels | Included in Folders and Menu | Picker and editor with protected storage recovery, stale edit reload and explicit membership checks. The simulator created and opened a label, including a separate fixture with a Low Priority member. |
 | Inbox controls | [#35](https://github.com/Joshua-Wilcox/jelement-w/pull/35) merged `3ec5b222e`, head `5e578302e` | [Swipe tests and screenshots](beeper-research/swipe-review.md) cover 371 tests in 27 suites and four iPhone flows including tap-to-confirm, full swipe, mute and folder restore. Hardware and older OS checks remain. |
 | Voice and video | In integration queue | Synthesis candidate `4822ed7a8` passed 29 isolated tests. For video `6214d4eb8`, verify encrypted thumbnail limits, descriptor identity and transient scan retry. The old native upload path requested the 5 s frame. |
 | Networks | [#34](https://github.com/Joshua-Wilcox/jelement-w/pull/34) merged `49518a050`, head `16156221c` | [Bridge identity and limitations](beeper-research/bridge-network.md). 291 unit tests across 23 suites, plus network intersection, menu and pin-order UI flows. The screenshots cover light, dark and large text. No inferred accounts. |
 | Reply history | Active | Follow explicit reply ancestry only. Protect redactions and skip inferred thread parents. |
-| Composer polish | Local appearance branch | Compact composer, round targets and waveform controls under simulator review. |
+| Composer polish | Ready for integration | [Composer and iPad acceptance](beeper-research/appearance-review.md). Direct initial scrubbing and explicit send isolation passed in all three iPhone variants. |
+| Unanswered | Candidate `841da2b20` | DM-only inference, real direction and full index. Review found filtered label errors can look empty. Test Retry under active filters. |
+| Remember selections | Active | Account-local restoration with delayed labels and network choices. |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
 | Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |

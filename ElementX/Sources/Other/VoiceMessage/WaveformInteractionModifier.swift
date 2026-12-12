@@ -44,7 +44,7 @@ private struct WaveformInteractionModifier: ViewModifier {
             
             content
                 .progressCursor(progress: progress) {
-                    WaveformCursorView(color: .compound.iconAccentTertiary)
+                    WaveformCursorView(color: JelementStyle.Conversation.playedWaveform)
                         .frame(width: cursorVisibleWidth, height: cursorVisibleHeight)
                         .opacity(showCursor ? 1 : 0)
                         .offset(x: target.markerX - target.width / 2)
@@ -58,7 +58,7 @@ private struct WaveformInteractionModifier: ViewModifier {
                                 onSeek(max(0, min(progress, 1.0)))
                             })
                         .offset(x: -target.markerX)
-                        .allowsHitTesting(showCursor)
+                        .allowsHitTesting(target.width > 0)
                 }
                 .gesture(SpatialTapGesture()
                     .onEnded { tapGesture in

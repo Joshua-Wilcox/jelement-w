@@ -91,12 +91,12 @@ struct VoiceMessagePreviewComposer: View {
         case .url(let url):
             WaveformView(audioURL: url,
                          configuration: configuration)
-                .progressMask(progress: playerState.progress, trackColor: JelementStyle.accent, backgroundTrackColor: JelementStyle.Conversation.waveform)
+                .progressMask(progress: playerState.progress)
         case .data(let array):
             WaveformLiveCanvas(samples: array,
                                configuration: configuration,
                                shouldDrawSilencePadding: true)
-                .progressMask(progress: playerState.progress, trackColor: JelementStyle.accent, backgroundTrackColor: JelementStyle.Conversation.waveform)
+                .progressMask(progress: playerState.progress)
         }
     }
     

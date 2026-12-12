@@ -735,18 +735,15 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(playPreviewButton.frame.height, 44)
         let start = waveform.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.5))
         let end = waveform.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5))
-        let initial = waveform.value as? String
-        start.tap()
-        let first = waveform.value as? String
-        XCTAssertNotNil(first)
-        XCTAssertNotEqual(first, initial)
+        let sent = app.images[A11yIdentifiers.roomScreen.composerToolbar.voicePreviewSent]
+        XCTAssertEqual(waveformPercentage(waveform), 0)
         start.press(forDuration: 0.15, thenDragTo: end)
-        let second = waveform.value as? String
-        XCTAssertNotEqual(second, first)
+        XCTAssertTrue((85...100).contains(waveformPercentage(waveform)))
         attachScreen("Scrub near send")
         end.press(forDuration: 0.15, thenDragTo: start)
-        XCTAssertNotEqual(waveform.value as? String, second)
+        XCTAssertTrue((0...15).contains(waveformPercentage(waveform)))
         XCTAssertTrue(deleteButton.exists)
+        XCTAssertFalse(sent.exists)
         
         // Resume recording: transitions back to recording with pause button restored.
         resumeButton.tap(.center)
@@ -760,9 +757,21 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(pauseButton.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(resumeButton.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(deleteButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertFalse(sent.exists)
+        
+        recordButton.tap(.center)
+        XCTAssertTrue(sendButton.waitForExistence(timeout: Constants.timeout))
+        sendButton.tap(.center)
+        XCTAssertTrue(sent.waitForExistence(timeout: Constants.timeout))
     }
     
     // MARK: - Helpers
+    
+    private func waveformPercentage(_ waveform: XCUIElement) -> Int {
+        guard let value = waveform.value as? String else { return -1 }
+        let digits = value.compactMap(\.wholeNumberValue)
+        return digits.isEmpty ? -1 : digits.reduce(0) { $0 * 10 + $1 }
+    }
     
     private func fullSwipe(_ chat: XCUIElement, towardsLeading: Bool) {
         let leading = chat.coordinate(withNormalizedOffset: .init(dx: 0.08, dy: 0.5))

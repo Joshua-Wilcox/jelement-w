@@ -64,7 +64,8 @@ enum JelementStyle {
     }
     
     enum Conversation {
-        static let waveform = adaptiveColor(light: 0x747E90, dark: 0x9AA6BA)
+        static let waveform = adaptiveColor(light: 0x7B8596, dark: 0x7A8391)
+        static let playedWaveform = adaptiveColor(light: 0x073377, dark: 0xE1F0FF)
         static let bubbleRadius: CGFloat = 18
         static let joinedBubbleRadius: CGFloat = 6
         static let horizontalInset: CGFloat = 12

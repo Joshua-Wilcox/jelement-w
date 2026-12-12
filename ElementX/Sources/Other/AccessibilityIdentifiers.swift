@@ -186,6 +186,7 @@ enum A11yIdentifiers {
         
         struct ComposerToolbar {
             let voiceWaveform = "composer_toolbar-voice_waveform"
+            let voicePreviewSent = "composer_toolbar-voice_sent"
             let bold = "composer_toolbar-bold"
             let italic = "composer_toolbar-italic"
             let underline = "composer_toolbar-underline"
