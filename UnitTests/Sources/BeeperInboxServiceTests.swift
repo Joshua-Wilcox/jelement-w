@@ -11,6 +11,233 @@ import MatrixRustSDK
 import Testing
 
 struct BeeperInboxServiceTests {
+    @Test("Bridge state arrives without an SDK position and never advances archive coverage")
+    func missingAnchor() async throws {
+        let server = InboxServerFixture([.init(200, bridgeSync("independent"))])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        #expect(server.requests.isEmpty)
+        await service.sync(anchors: AsyncStream { $0.finish() }) { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.count == 1)
+        let request = try #require(server.requests.first)
+        #expect(query(request, "since") == nil)
+        #expect(query(request, "timeout") == "0")
+        #expect(query(request, "set_presence") == "offline")
+        let filter = try #require(query(request, "filter"))
+        let object = try JSONSerialization.jsonObject(with: Data(filter.utf8))
+        let root = try #require(object as? [String: Any])
+        let room = try #require(root["room"] as? [String: Any])
+        let types = ["m.bridge", "uk.half-shot.bridge", "io.element.functional_members", "m.room.member"]
+        #expect((root["account_data"] as? [String: [String]])?["types"] == ["m.direct"])
+        #expect((room["account_data"] as? [String: [String]])?["types"] == [])
+        for section in ["state", "timeline"] {
+            let events = try #require(room[section] as? [String: Any])
+            #expect(events["types"] as? [String] == types)
+        }
+    }
+    
+    @Test("An initial response presents the contact before an unmatched token encounters a missing witness")
+    func missingFirstWitness() async {
+        let server = InboxServerFixture([.init(200, bridgeSync("foreign")), .init(200, emptySync("A"))])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        server.beforeReply = { request in
+            if query(request, "full_state") == "true" { #expect(presentations["!a"] == contact) }
+        }
+        #expect(server.requests.isEmpty)
+        await sync(service, "A") { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.map { query($0, "since") } == [nil, "A"])
+        await #expect(throws: BeeperInboxError.busy) { try await service.perform(.archive, roomID: "!a").get() }
+    }
+    
+    @Test("Delayed contact membership completes partial bridge state even while the archive witness is missing")
+    func delayedMembership() async {
+        let partial = bridgeSync("initial").replacingOccurrences(of: #""membership":"join","displayname":"Contact""#, with: #""membership":"leave""#)
+        let joined = #"{"type":"m.room.member","state_key":"@contact:test","content":{"membership":"join","displayname":"Contact"}}"#
+        let server = InboxServerFixture([.init(200, partial)])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        await service.sync(anchors: AsyncStream { $0.finish() }) { presentations = $0 }
+        #expect(presentations["!a"] != contact)
+        server.replies = [.init(200, roomSync("foreign", events: [joined])), .init(200, emptySync("A"))]
+        await sync(service, "A") { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.count == 3)
+    }
+    
+    @Test("A failed initial archive request falls back to state alone and retries without losing the contact")
+    func failedInitialArchive() async {
+        let server = InboxServerFixture([])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        server.respond = { request in
+            let filter = try #require(query(request, "filter"))
+            return filter.contains("com.beeper.inbox.done") ? .init(503) : .init(200, bridgeSync("independent"))
+        }
+        #expect(server.requests.isEmpty)
+        await sync(service, "A") { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        server.respond = nil
+        server.replies = [.init(200, roomSync("A"))]
+        await sync(service, "A") { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.count == 3)
+    }
+    
+    @Test("A partial first barrier and a selective refresh preserve the bootstrapped contact")
+    func partialRefresh() async throws {
+        let witness = #"{"next_batch":"foreign","account_data":{"events":[{"type":"m.push_rules","content":{}}]},"rooms":{"join":{"!a":{},"!b":{}}}}"#
+        let server = InboxServerFixture([.init(200, bridgeSync("initial"))])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        await service.sync(anchors: AsyncStream { $0.finish() }) { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        for token in ["A", "B"] {
+            server.replies += [.init(200, emptySync("other")), .init(200, witness)]
+            await sync(service, token, updatedRooms: ["!b"]) { presentations = $0 }
+            #expect(presentations["!a"] == contact)
+            #expect(!service.snapshotPublisher.value.isCatchingUp)
+        }
+        let selective = try #require(server.requests.last)
+        #expect(query(selective, "filter")?.contains("!b") == true)
+        #expect(server.requests.map { query($0, "since") } == [nil, nil, "A", "A", "B"])
+    }
+    
+    @Test("Membership changes, bridge clears and a leave invalidate the old identity until sufficient state returns")
+    func bridgeMembership() async {
+        let extra = #"{"type":"m.room.member","state_key":"@other:test","content":{"membership":"join"}}"#
+        let clear = #"{"type":"m.bridge","state_key":"","content":{}}"#
+        let leave = #"{"next_batch":"F","rooms":{"leave":{"!a":{}}}}"#
+        let server = InboxServerFixture([.init(200, bridgeSync("A")), .init(200, roomSync("B", events: [extra])),
+                                         .init(200, roomSync("C", events: [extra.replacingOccurrences(of: "join", with: "leave")])),
+                                         .init(200, roomSync("D", events: [clear])), .init(200, bridgeSync("E")),
+                                         .init(200, leave), .init(200, roomSync("G")), .init(200, bridgeSync("H"))])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        #expect(server.requests.isEmpty)
+        for token in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+            await sync(service, token) { presentations = $0 }
+            #expect((presentations["!a"] == contact) == ["A", "C", "E", "H"].contains(token))
+        }
+    }
+    
+    @Test("A direct account data clear removes legacy DM evidence without discarding membership")
+    func directAccountUpdate() async {
+        let legacy = bridgeSync("A", bot: "leave").replacingOccurrences(of: #","com.beeper.room_type.v2":"dm""#, with: "")
+        let direct = #"{"type":"m.direct","content":{"@contact:test":["!a"]}}"#
+        let server = InboxServerFixture([.init(200, legacy),
+                                         .init(200, #"{"next_batch":"B","account_data":{"events":[\#(direct)]}}"#),
+                                         .init(200, #"{"next_batch":"C","account_data":{"events":[{"type":"m.direct","content":{}}]}}"#),
+                                         .init(200, #"{"next_batch":"D","account_data":{"events":[\#(direct)]}}"#)])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        #expect(server.requests.isEmpty)
+        for token in ["A", "B", "C", "D"] {
+            await sync(service, token) { presentations = $0 }
+            #expect((presentations["!a"] == contact) == ["B", "D"].contains(token))
+        }
+    }
+    
+    @Test("Cancellation discards an in-flight state response before presentation")
+    func cancelledPresentation() async throws {
+        let gate = InboxGate()
+        let server = InboxServerFixture([.init(200, bridgeSync("initial"))])
+        let service = makeService(server)
+        server.beforeReply = { _ in try await gate.wait() }
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let read = Task {
+            await service.sync(anchors: AsyncStream { $0.finish() }) { _ in Issue.record("Published after cancellation") }
+        }
+        defer { gate.open(); read.cancel() }
+        try await entered.fulfill()
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        read.cancel()
+        gate.open()
+        await read.value
+        #expect(server.requests.count == 1)
+    }
+    
+    @Test("A queued archive read cannot delay identity until its response arrives")
+    func slowArchive() async throws {
+        let server = InboxServerFixture([])
+        let service = makeService(server, bootstrapDelay: .zero)
+        let gate = InboxGate()
+        let published = CurrentValueSubject<BeeperRoomPresentation?, Never>(nil)
+        let ready = deferFulfillment(published) { $0 == contact }
+        server.respond = { request in
+            query(request, "filter")?.contains("com.beeper.inbox.done") == true ? .init(200, roomSync("A")) : .init(200, bridgeSync("identity"))
+        }
+        server.beforeReply = { request in
+            if query(request, "filter")?.contains("com.beeper.inbox.done") == true { try await gate.wait() }
+        }
+        #expect(published.value == nil)
+        let read = Task { await sync(service, "A") { published.send($0["!a"]) } }
+        defer { gate.open(); read.cancel() }
+        try await ready.fulfill()
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        gate.open()
+        await read.value
+        #expect(published.value == contact)
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+    }
+    
+    @Test("A complete joined snapshot discards missing rooms before a partial rejoin")
+    func missedLeave() async {
+        let server = InboxServerFixture([.init(200, bridgeSync("initial")), .init(200, emptySync("A")), .init(200, roomSync("B"))])
+        let service = makeService(server)
+        var presentations: [String: BeeperRoomPresentation] = [:]
+        await service.sync(anchors: AsyncStream { $0.finish() }) { presentations = $0 }
+        #expect(presentations["!a"] == contact)
+        await sync(service, "A") { presentations = $0 }
+        #expect(presentations["!a"] == nil)
+        await sync(service, "B") { presentations = $0 }
+        #expect(presentations["!a"] == nil)
+    }
+    
+    @Test("A changed room cannot publish a stale DM from before another join or departure", arguments: [false, true])
+    func outdatedContact(leave: Bool) async throws {
+        let gate = InboxGate()
+        let other = #"{"type":"m.room.member","state_key":"@fourth:test","content":{"membership":"join"}} "#
+        let next = leave ? emptySync("latest") : bridgeSync("latest").replacingOccurrences(of: "]}}}}}", with: ",\(other)]}}}}}")
+        let server = InboxServerFixture([.init(200, bridgeSync("old")), .init(200, next)])
+        let service = makeService(server)
+        server.beforeReply = { _ in try await gate.wait() }
+        let entered = deferFulfillment(gate.entered) { $0 }
+        let read = Task {
+            await service.sync(anchors: AsyncStream { $0.finish() }) { #expect($0["!a"] != contact) }
+        }
+        defer { gate.open(); read.cancel() }
+        try await entered.fulfill()
+        #expect(server.requests.count == 1)
+        service.receivedSDKAnchor("updated", updatedRooms: ["!a"])
+        gate.open()
+        await read.value
+        #expect(server.requests.count == 2)
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+    }
+    
+    @Test("Overlapping ordinary updates preserve the confirmed contact without more initial reads")
+    func overlappingMessages() async {
+        let server = InboxServerFixture([.init(200, bridgeSync("A")), .init(200, roomSync("B")), .init(200, roomSync("C"))])
+        let service = makeService(server)
+        var visible: [String: BeeperRoomPresentation] = [:]
+        await sync(service, "A") { visible = $0 }
+        #expect(visible["!a"] == contact)
+        server.beforeReply = { _ in service.receivedSDKAnchor("C", updatedRooms: ["!a"]) }
+        await sync(service, "B") { #expect($0["!a"] == contact) }
+        server.beforeReply = nil
+        await sync(service, "C") { #expect($0["!a"] == contact) }
+        #expect(server.requests.map { query($0, "since") } == [nil, "A", "B"])
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+    }
+    
     @Test("A lost archive response survives restart and storage loss without a second clock write", arguments: [false, true])
     func unknownCommit(loseFile: Bool) async throws {
         let file = temporaryFile
@@ -674,21 +901,34 @@ struct BeeperInboxServiceTests {
     
     private var temporaryFile: URL { FileManager.default.temporaryDirectory.appending(path: UUID().uuidString) }
     
-    private func makeService(_ server: InboxServerFixture, cacheURL: URL? = nil,
+    private func makeService(_ server: InboxServerFixture, cacheURL: URL? = nil, bootstrapDelay: Duration = .milliseconds(500),
                              decrypt: @escaping BeeperInboxService.Decrypt = { _, _ in nil },
                              now: @escaping () -> ContinuousClock.Instant = { .now }, retry: @escaping () async throws -> Void = { throw CancellationError() }) -> BeeperInboxService {
-        let service = BeeperInboxService(transport: server.transport, cacheURL: cacheURL, refreshInterval: .zero, now: now, retryDelay: retry, decrypt: decrypt)
+        let service = BeeperInboxService(transport: server.transport, cacheURL: cacheURL, refreshInterval: .zero, bootstrapDelay: bootstrapDelay, now: now, retryDelay: retry, decrypt: decrypt)
         service.start()
         return service
     }
     
-    private func sync(_ service: BeeperInboxService, _ anchor: String, updatedRooms: [String] = ["!a"]) async {
+    private func sync(_ service: BeeperInboxService, _ anchor: String, updatedRooms: [String] = ["!a"], present: BeeperInboxService.Present = { _ in }) async {
         service.receivedSDKAnchor(anchor, updatedRooms: updatedRooms)
-        await service.sync(anchors: AsyncStream { $0.yield(anchor); $0.finish() }) { _ in }
+        await service.sync(anchors: AsyncStream { $0.yield(anchor); $0.finish() }, present: present)
     }
     
     private func query(_ request: URLRequest, _ key: String) -> String? {
         request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == key }?.value
+    }
+    
+    private var contact: BeeperRoomPresentation { .direct(.init(userID: "@contact:test", displayName: "Contact")) }
+    
+    private func bridgeSync(_ token: String, bot: String = "join") -> String {
+        """
+        {"next_batch":"\(token)","rooms":{"join":{"!a":{"state":{"events":[
+          {"type":"m.bridge","state_key":"","content":{"bridgebot":"@bot:test","com.beeper.room_type.v2":"dm"}},
+          {"type":"m.room.member","state_key":"@me:test","content":{"membership":"join"}},
+          {"type":"m.room.member","state_key":"@bot:test","content":{"membership":"\(bot)"}},
+          {"type":"m.room.member","state_key":"@contact:test","content":{"membership":"join","displayname":"Contact"}}
+        ]}}}}}
+        """
     }
     
     private func emptySync(_ token: String) -> String { #"{"next_batch":"\#(token)"}"# }
