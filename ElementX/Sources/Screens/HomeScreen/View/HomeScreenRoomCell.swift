@@ -17,6 +17,7 @@ struct HomeScreenRoomCell: View {
     
     @Environment(\.showsInboxNetworkBadges) private var showNetworks
     let room: HomeScreenRoom
+    var checked: Bool?
     let isSelected: Bool
     let mediaProvider: MediaProviderProtocol!
     let action: (HomeScreenViewAction) -> Void
@@ -31,6 +32,7 @@ struct HomeScreenRoomCell: View {
             }
         } label: {
             HStack(spacing: JelementStyle.Inbox.rowGutter) {
+                if let checked { InboxSelectionCheck(checked: checked) }
                 avatar
                 
                 content
@@ -41,6 +43,7 @@ struct HomeScreenRoomCell: View {
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(HomeScreenRoomCellButtonStyle(isSelected: isSelected))
+        .accessibilityAddTraits(checked == true ? .isSelected : [])
         .accessibilityIdentifier(A11yIdentifiers.homeScreen.roomName(room.name))
         .accessibilityHidden(redactionReasons.contains(.placeholder) ? true : false)
     }

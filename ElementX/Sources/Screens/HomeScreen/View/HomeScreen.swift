@@ -13,6 +13,7 @@ import SwiftUI
 
 struct HomeScreen: View {
     @Environment(\.isInSidebar) private var isInSidebar
+    @Environment(\.scenePhase) private var scenePhase
     
     @ObservedObject var context: HomeScreenViewModel.Context
     
@@ -30,8 +31,27 @@ struct HomeScreen: View {
                    actions: leaveRoomAlertActions,
                    message: leaveRoomAlertMessage)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(Compound.supportsGlass ? .inline : .automatic)
-            .toolbar { toolbar }
+            .navigationBarTitleDisplayMode(Compound.supportsGlass || context.viewState.selection != nil ? .inline : .automatic)
+            .toolbar {
+                if context.viewState.selection != nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.actionCancel) { context.send(viewAction: .selection(.cancel)) }
+                    }
+                } else {
+                    toolbar
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let selection = context.viewState.selection {
+                    InboxSelectionBar(selection: selection, state: context.viewState) { context.send(viewAction: .selection($0)) }
+                }
+            }
+            .onDisappear { cancelSelection() }
+            .onChange(of: scenePhase) { if scenePhase == .background { cancelSelection() } }
+            .onChange(of: context.viewState.selectedRoomID) { cancelSelection() }
+            .onChange(of: context.viewState.bindings.filtersState.activeFilters) { cancelSelection() }
+            .onChange(of: context.viewState.usesPinGrid) { cancelSelection() }
+            .onChange(of: context.viewState.selectedSpaceFilter) { cancelSelection() }
             .toolbarRole(Compound.supportsGlass ? .editor : .automatic)
             .background(Color.compound.bgCanvasDefault.ignoresSafeArea())
             .track(screen: .Home)
@@ -51,8 +71,14 @@ struct HomeScreen: View {
     
     // MARK: - Private
     
+    private func cancelSelection() {
+        if context.viewState.selection != nil { context.send(viewAction: .selection(.cancel)) }
+    }
+    
     private var title: String {
-        if let selectedSpace = context.viewState.selectedSpaceFilter {
+        if let selection = context.viewState.selection {
+            UntranslatedL10n.screenLabelSelectedIos(selection.ids.count)
+        } else if let selectedSpace = context.viewState.selectedSpaceFilter {
             selectedSpace.room.name
         } else {
             context.viewState.folderTitle
@@ -62,6 +88,14 @@ struct HomeScreen: View {
     @ViewBuilder
     private var folderMenu: some View {
         let state = context.viewState
+        if state.canBeginSelection {
+            Button {
+                context.send(viewAction: .selection(.begin))
+            } label: {
+                Label(UntranslatedL10n.screenRoomlistSelectChatsIos, systemImage: "checkmark.circle")
+            }
+            Divider()
+        }
         if case .label(let id) = state.folder, !state.labelReadError {
             Button {
                 context.send(viewAction: .label(.init(id: id)))

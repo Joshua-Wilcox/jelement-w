@@ -65,7 +65,7 @@ struct HomeScreenContent: View {
                         }
                     }
                     .inboxSwipeContainer()
-                    .roomListSearchable(isEnabled: context.viewState.isRoomListSearchEnabled,
+                    .roomListSearchable(isEnabled: context.viewState.selection == nil && context.viewState.isRoomListSearchEnabled,
                                         isSearchFieldFocused: $context.isSearchFieldFocused,
                                         searchQuery: $context.searchQuery)
                 }
@@ -109,7 +109,7 @@ struct HomeScreenContent: View {
     @ViewBuilder
     private var topSection: some View {
         // An empty VStack causes glitches within the room list
-        if context.viewState.shouldShowFilters || context.viewState.shouldShowBanner {
+        if context.viewState.selection == nil, context.viewState.shouldShowFilters || context.viewState.shouldShowBanner {
             VStack(spacing: 0) {
                 if context.viewState.shouldShowFilters {
                     RoomListFiltersView(state: $context.filtersState,

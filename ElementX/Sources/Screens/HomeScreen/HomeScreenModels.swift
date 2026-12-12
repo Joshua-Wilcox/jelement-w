@@ -28,6 +28,7 @@ enum HomeScreenViewModelAction {
 }
 
 enum HomeScreenViewAction {
+    case selection(InboxSelection.Action)
     case showInbox(InboxDestination)
     case setNetwork(ChatNetwork?)
     case reloadLabels
@@ -158,6 +159,7 @@ struct HomeScreenViewState: BindableState {
     
     var hasPendingInvitations = false
     
+    var selection: InboxSelection?
     var selectedRoomID: String?
     
     var hideInviteAvatars = false
@@ -263,6 +265,7 @@ struct HomeScreenRoom: Identifiable, Equatable {
     let isHighlighted: Bool
     
     let isFavourite: Bool
+    var isSelectable = false
     var isLowPriority = false
     var network: ChatNetwork?
     var draft: ComposerDraftPreview?
@@ -353,6 +356,7 @@ extension HomeScreenRoom {
                   isDirect: summary.isDirect,
                   isHighlighted: isHighlighted,
                   isFavourite: summary.isFavourite,
+                  isSelectable: summary.isJoined && !summary.isSpace && summary.joinRequestType == nil && !summary.isTombstoned,
                   isLowPriority: summary.isLowPriority,
                   network: summary.network,
                   timestamp: summary.lastMessageDate?.formattedMinimal(),

@@ -25,6 +25,8 @@ struct HomeScreenPinnedChats<Actions: View>: View {
     @State private var grid = UUID()
     
     let rooms: [HomeScreenRoom]
+    var selection: InboxSelection?
+    var toggle: (String) -> Void = { _ in }
     let selectedRoomID: String?
     let mediaProvider: MediaProviderProtocol?
     let pending: Set<String>
@@ -44,24 +46,32 @@ struct HomeScreenPinnedChats<Actions: View>: View {
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
             ForEach(Array(rooms.enumerated()), id: \.element.id) { index, room in
-                HomeScreenPinnedChatCell(room: room,
-                                         isSelected: selectedRoomID == room.id,
-                                         mediaProvider: mediaProvider) {
-                    if let roomID = room.roomID {
-                        selectRoom(roomID)
+                Group {
+                    if let selection {
+                        let checked = selection.ids.contains(room.id)
+                        HomeScreenPinnedChatCell(room: room, checked: room.isSelectable ? checked : nil, isSelected: checked, mediaProvider: mediaProvider) { toggle(room.id) }
+                            .disabled(!room.isSelectable || selection.progress != nil)
+                    } else {
+                        HomeScreenPinnedChatCell(room: room,
+                                                 isSelected: selectedRoomID == room.id,
+                                                 mediaProvider: mediaProvider) {
+                            if let roomID = room.roomID {
+                                selectRoom(roomID)
+                            }
+                        }
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { detachRoom(room.id) })
+                        .contextMenu { menu(room, at: index) }
+                        .accessibilityActions { menu(room, at: index) }
+                        .draggable(PinDrag(grid: grid, index: index)) {
+                            CompoundIcon(\.pin).padding().background(.compound.bgCanvasDefault, in: Circle())
+                        }
+                        .dropDestination(for: PinDrag.self) { items, _ in
+                            guard let item = items.first, item.grid == grid, rooms.indices.contains(item.index),
+                                  item.index != index, !pending.contains(room.id), !pending.contains(rooms[item.index].id) else { return false }
+                            move(rooms[item.index].id, room.id)
+                            return true
+                        }
                     }
-                }
-                .simultaneousGesture(TapGesture(count: 2).onEnded { detachRoom(room.id) })
-                .contextMenu { menu(room, at: index) }
-                .accessibilityActions { menu(room, at: index) }
-                .draggable(PinDrag(grid: grid, index: index)) {
-                    CompoundIcon(\.pin).padding().background(.compound.bgCanvasDefault, in: Circle())
-                }
-                .dropDestination(for: PinDrag.self) { items, _ in
-                    guard let item = items.first, item.grid == grid, rooms.indices.contains(item.index),
-                          item.index != index, !pending.contains(room.id), !pending.contains(rooms[item.index].id) else { return false }
-                    move(rooms[item.index].id, room.id)
-                    return true
                 }
                 .onScrollVisibilityChange(threshold: 0.05) { visibilityChanged(room.id, $0) }
                 .onDisappear { visibilityChanged(room.id, false) }
@@ -96,6 +106,7 @@ private struct HomeScreenPinnedChatCell: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
     let room: HomeScreenRoom
+    var checked: Bool?
     let isSelected: Bool
     let mediaProvider: MediaProviderProtocol?
     let action: () -> Void
@@ -117,6 +128,9 @@ private struct HomeScreenPinnedChatCell: View {
             let arrangement = large ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
             arrangement {
                 avatar
+                    .overlay(alignment: .bottomLeading) {
+                        if let checked { InboxSelectionCheck(checked: checked) }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         if let network = room.network {
                             InboxNetworkBadge(network: network, diameter: large ? 18 : 21)
