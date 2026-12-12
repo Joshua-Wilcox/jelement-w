@@ -137,6 +137,7 @@ final class HomeScreenViewModelTests {
         #expect(context.viewState.rooms.map(\.id) == ["low"])
         try labels.delete(#require(labels.labelsPublisher.value.first))
         #expect(context.viewState.folder == .inbox)
+        #expect(userSettings.account.inboxSelection?.folder == .inbox)
         context.send(viewAction: .showInbox(.folder(.drafts)))
         #expect(context.viewState.rooms.map(\.id) == ["low"])
         let text = try #require(context.viewState.rooms.first?.displayedLastMessage)
@@ -1000,7 +1001,240 @@ final class HomeScreenViewModelTests {
         stateSubject.send(.loaded(totalNumberOfRooms: 9))
         try await failure.fulfill()
     }
+}
+
+// MARK: - Inbox selection
+
+extension HomeScreenViewModelTests {
+    @Test("Relaunch restores compatible Archive filters in order and returning from a room keeps them")
+    func archiveRelaunch() {
+        var direct = RoomSummary.mock(id: "a", name: "A", activeMembersCount: 2)
+        direct.isDirect = true
+        direct.canReplyToPeer = true
+        direct.latestMessageDirection = .incoming(senderID: "peer")
+        let index = RoomSummaryProviderMock(.init(state: .loaded([direct, .mock(id: "b", name: "B")])))
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["a", "b"])))
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        context.filtersState.activateFilter(.unanswered)
+        context.filtersState.activateFilter(.people)
+        
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        #expect(context.viewState.folder == .archive)
+        #expect(context.filtersState.activeFilters == [.unanswered, .people])
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+        context.send(viewAction: .selectRoom(roomIdentifier: "a"))
+        context.send(viewAction: .screenAppeared)
+        #expect(context.viewState.folder == .archive)
+        #expect(context.filtersState.activeFilters == [.unanswered, .people])
+    }
     
+    @Test("Unknown, disabled and incompatible choices are ignored without rewriting saved intent")
+    func unavailableChoices() {
+        userSettings.app.lowPriorityFilterEnabled = false
+        userSettings.app.mentionsFilterEnabled = false
+        let saved = SavedInboxFilters(folder: .archive, filters: ["future", "unanswered", "rooms", "lowPriority", "mentions", "unreads", "invites"])
+        userSettings.account.inboxSelection = saved
+        setupViewModel()
+        #expect(!context.viewState.supportsArchive)
+        #expect(context.viewState.folder == .inbox)
+        #expect(context.filtersState.activeFilters == [.unanswered, .unreads])
+        #expect(userSettings.account.inboxSelection == saved)
+    }
+    
+    @Test("Unreadable labels retain the selected ID until a successful read confirms deletion")
+    func labelRelaunch() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let label = InboxLabel(name: "Meetings", roomIDs: ["a"])
+        let store = InboxLabelStore(file: url)
+        try store.save(label)
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "a", name: "A")])))
+        setupViewModel(staticRoomSummaryProvider: index, labels: store)
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        let data = try Data(contentsOf: url)
+        try Data("corrupt".utf8).write(to: url)
+        let unreadable = InboxLabelStore(file: url)
+        setupViewModel(staticRoomSummaryProvider: index, labels: unreadable)
+        #expect(context.viewState.folderNotice == .labelsUnavailable)
+        #expect(context.viewState.rooms.isEmpty)
+        #expect(userSettings.account.inboxSelection?.folder == .label(label.id))
+        try data.write(to: url)
+        context.send(viewAction: .reloadLabels)
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+        try PropertyListEncoder().encode([InboxLabel]()).write(to: url)
+        setupViewModel(staticRoomSummaryProvider: index, labels: InboxLabelStore(file: url))
+        #expect(context.viewState.folder == .inbox)
+        #expect(userSettings.account.inboxSelection?.folder == .inbox)
+    }
+    
+    @Test("A delayed network matches by ID through a partial index and can be cleared")
+    func delayedNetwork() async throws {
+        var first = RoomSummary.mock(id: "a", name: "A")
+        first.network = ChatNetwork(id: "one", name: "Relay")
+        var second = RoomSummary.mock(id: "b", name: "B", isFavourite: true)
+        second.network = ChatNetwork(id: "two", name: "Relay")
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let index = RoomSummaryProviderMock(.init())
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(context.viewState.selectedNetwork == nil)
+        context.send(viewAction: .setNetwork(second.network))
+        context.filtersState.activateFilter(.favourites)
+        setupViewModel(staticRoomSummaryProvider: index, observeNetworks: true)
+        #expect(context.viewState.selectedNetwork == nil)
+        let partial = deferFulfillment(context.$viewState) { $0.networks.count == 1 }
+        rooms.send([first])
+        try await partial.fulfill()
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(userSettings.account.inboxSelection?.networkID == "two")
+        let restored = deferFulfillment(context.$viewState) { $0.selectedNetwork?.id == "two" }
+        rooms.send([first, second])
+        try await restored.fulfill()
+        #expect(context.filtersState.activeFilters == [.favourites])
+        #expect(context.viewState.rooms.map(\.id) == ["b"])
+        #expect(context.filtersState.joinedOnly)
+        context.filtersState.clearFilters()
+        context.send(viewAction: .setNetwork(nil))
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("A new Inbox choice cancels a delayed network even when the visible selection is already empty")
+    func pendingNetworkReset() async throws {
+        var room = RoomSummary.mock(id: "a", name: "A")
+        room.network = ChatNetwork(id: "one", name: "Relay")
+        let index = RoomSummaryProviderMock(.init(state: .loaded([room])))
+        userSettings.account.inboxSelection = .init(networkID: "one")
+        setupViewModel(staticRoomSummaryProvider: index, observeNetworks: true)
+        #expect(context.viewState.selectedNetwork == nil)
+        let arrived = deferFulfillment(context.$viewState) { !$0.networks.isEmpty }
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        try await arrived.fulfill()
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+    }
+    
+    @Test("Showing Invites without a prominent prompt restores a saved filter unless Inbox was chosen")
+    func optionalInvites() async throws {
+        userSettings.app.prominentInvitesFilterEnabled = true
+        userSettings.account.inboxSelection = .init(filters: ["invites"])
+        let index = RoomSummaryProviderMock(.init(state: .loaded([])))
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(!context.filtersState.isFiltering)
+        let gained = deferFulfillment(context.$viewState) { $0.bindings.filtersState.isFilterActive(.invites) }
+        userSettings.app.prominentInvitesFilterEnabled = false
+        try await gained.fulfill()
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        let disabled = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == false }
+        userSettings.app.prominentInvitesFilterEnabled = true
+        try await disabled.fulfill()
+        let enabled = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == nil }
+        userSettings.app.prominentInvitesFilterEnabled = false
+        try await enabled.fulfill()
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("Restoring Low Priority waits until the initial label snapshot is installed")
+    func restoreLabelAndPriority() throws {
+        let label = InboxLabel(name: "Evenings", roomIDs: ["a"])
+        let store = InboxLabelStore.inMemory()
+        try store.save(label)
+        userSettings.app.lowPriorityFilterEnabled = true
+        userSettings.account.inboxSelection = .init(folder: .label(label.id), filters: ["lowPriority"])
+        setupViewModel(labels: store)
+        #expect(context.filtersState.isFilterActive(.lowPriority))
+        #expect(context.viewState.folder == .label(label.id))
+        #expect(userSettings.account.inboxSelection?.folder == .label(label.id))
+    }
+    
+    @Test("Low Priority restoration is consistent across capability changes and launch")
+    func restoreLowPriority() {
+        userSettings.app.lowPriorityFilterEnabled = true
+        setupViewModel()
+        context.filtersState.activateFilter(.lowPriority)
+        userSettings.app.lowPriorityFilterEnabled = false
+        #expect(!context.filtersState.isFiltering)
+        #expect(userSettings.account.inboxSelection?.filters == ["lowPriority"])
+        userSettings.app.lowPriorityFilterEnabled = true
+        #expect(context.filtersState.isFilterActive(.lowPriority))
+        userSettings.app.lowPriorityFilterEnabled = false
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        userSettings.app.lowPriorityFilterEnabled = true
+        #expect(!context.filtersState.isFiltering)
+        setupViewModel()
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("Prominent Invites waits for the index and stays cleared after a new choice")
+    func delayedInvites() async throws {
+        userSettings.app.prominentInvitesFilterEnabled = true
+        userSettings.account.inboxSelection = .init(filters: ["invites"])
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let index = RoomSummaryProviderMock(.init())
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(!context.filtersState.isFiltering)
+        let restored = deferFulfillment(context.$viewState) { $0.bindings.filtersState.isFilterActive(.invites) }
+        rooms.send(.mockInvites)
+        try await restored.fulfill()
+        context.filtersState.clearFilters()
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+        let empty = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == false }
+        rooms.send([])
+        try await empty.fulfill()
+        let available = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == true }
+        rooms.send(.mockInvites)
+        try await available.fulfill()
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("Search and Matrix Space pills stay separate from the saved Inbox")
+    func temporarySelection() throws {
+        let space = SpaceServiceFilter(room: .mock(id: "space", isSpace: true), level: 0, descendants: ["a"])
+        setupViewModel(spaceFilters: [space])
+        #expect(!context.filtersState.isFiltering)
+        context.filtersState.activateFilter(.unanswered)
+        context.isSearchFieldFocused = true
+        context.searchQuery = "temporary"
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters(filters: ["unanswered"]))
+        context.isSearchFieldFocused = false
+        context.searchQuery = ""
+        context.send(viewAction: .spaceFilters)
+        let picker = try #require(context.spaceFiltersViewModel)
+        picker.context.send(viewAction: .confirm(space))
+        #expect(context.viewState.selectedSpaceFilter == space)
+        #expect(!context.filtersState.isFiltering)
+        context.filtersState.activateFilter(.rooms)
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters(filters: ["unanswered"]))
+        context.send(viewAction: .spaceFilters)
+        #expect(context.viewState.selectedSpaceFilter == nil)
+        #expect(context.filtersState.activeFilters == [.unanswered])
+        setupViewModel()
+        #expect(context.searchQuery.isEmpty)
+        #expect(context.viewState.selectedSpaceFilter == nil)
+        #expect(context.filtersState.activeFilters == [.unanswered])
+    }
+    
+    @Test("Drafts selection is local to the account even with a shared backing store")
+    func accountSelection() {
+        setupViewModel()
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        let other = userSettings.app.userSettings(for: "@other:example.org")
+        #expect(other.account.inboxSelection == nil)
+        let original = userSettings.app.userSettings(for: "@me:matrix.org")
+        #expect(original.account.inboxSelection?.folder == .drafts)
+        setupViewModel()
+        #expect(context.viewState.folder == .drafts)
+    }
+}
+
+extension HomeScreenViewModelTests {
     private func setupViewModelWithManualProvider(state: RoomSummaryProviderState = .notLoaded) -> (CurrentValueSubject<[RoomSummary], Never>, CurrentValueSubject<RoomSummaryProviderState, Never>) {
         let roomListSubject = CurrentValueSubject<[RoomSummary], Never>([])
         let stateSubject = CurrentValueSubject<RoomSummaryProviderState, Never>(state)
@@ -1021,7 +1255,9 @@ final class HomeScreenViewModelTests {
                                 staticRoomSummaryProvider: RoomSummaryProviderMock? = nil,
                                 archive: BeeperInboxServiceMock? = nil,
                                 labels: InboxLabelStore = .inMemory(),
-                                drafts: ComposerDraftPreviewStore = .init()) {
+                                drafts: ComposerDraftPreviewStore = .init(),
+                                observeNetworks: Bool = false,
+                                spaceFilters: [SpaceServiceFilter] = []) {
         cancellables.removeAll()
         
         var rooms: [RoomSummary] = .mockRooms
@@ -1042,6 +1278,7 @@ final class HomeScreenViewModelTests {
         
         if let staticRoomSummaryProvider { clientProxy.staticRoomSummaryProvider = staticRoomSummaryProvider }
         clientProxy.beeperInbox = archive
+        if !spaceFilters.isEmpty { clientProxy.spaceService = SpaceServiceProxyMock(.init(spaceFilters: spaceFilters)) }
         
         clientProxy.joinRoomViaReturnValue = .success(())
         clientProxy.joinRoomAliasReturnValue = .success(())
@@ -1064,6 +1301,7 @@ final class HomeScreenViewModelTests {
         notificationService = NotificationServiceMock(.init())
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings, inboxLabels: labels,
                                                 composerDraftPreviews: drafts, notificationService: notificationService))
+        if observeNetworks { userSession.inboxNetworks = InboxNetworkCatalog(provider: clientProxy.staticRoomSummaryProvider) }
         if let securityStatePublisher {
             userSession.sessionSecurityStatePublisher = securityStatePublisher
         }

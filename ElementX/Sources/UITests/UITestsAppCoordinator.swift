@@ -946,6 +946,7 @@ class MockScreen: Identifiable {
             return nil
         case .jelementSmokeSession,
              .jelementSmokeInbox,
+             .jelementSmokeUnanswered,
              .jelementSmokeInboxMenu,
              .jelementSmokeInboxPreferences,
              .jelementSmokeLabelPicker,

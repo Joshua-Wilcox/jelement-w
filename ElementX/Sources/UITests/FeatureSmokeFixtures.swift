@@ -33,8 +33,9 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession, .jelementSmokeInbox:
-            makeSmokeSession(inbox: id == .jelementSmokeInbox,
+        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered:
+            makeSmokeSession(inbox: id != .jelementSmokeSession,
+                             unanswered: id == .jelementSmokeUnanswered,
                              windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
                              appSettings: appSettings,
@@ -65,6 +66,7 @@ enum FeatureSmokeFixtures {
     // MARK: - Session Smoke Fixture
     
     private static func makeSmokeSession(inbox: Bool,
+                                         unanswered: Bool,
                                          windowManager: SecureWindowManagerProtocol,
                                          navigationRootCoordinator: NavigationRootCoordinator,
                                          appSettings: AppSettings,
@@ -72,6 +74,9 @@ enum FeatureSmokeFixtures {
         let userID = Constants.ownUserID
         let userSettings = makeSmokeUserSettings(appSettings: appSettings, userID: userID)
         let localContactStore = makeIsolatedLocalContactStore()
+        if unanswered {
+            userSettings.account.inboxSelection = .init(filters: [RoomListFilter.unanswered.rawValue])
+        }
         let chatBackgroundStore = makeIsolatedChatBackgroundStore()
         
         let baseRooms = inbox ? InboxSmokeFixture.rooms() : makeSmokeRooms()

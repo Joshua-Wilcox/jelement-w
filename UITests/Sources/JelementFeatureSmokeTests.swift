@@ -223,6 +223,20 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(first.waitForNonExistence(timeout: Constants.timeout))
     }
     
+    func testRestoreSavedInboxFilter() {
+        let app = Application.launchForSmokeTest(.jelementSmokeUnanswered)
+        let jo = app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")]
+        let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        XCTAssertTrue(jo.waitForExistence(timeout: 20))
+        XCTAssertTrue(grace.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(mira.exists)
+        attachScreen("Restored inbox")
+        app.buttons["Clear filters"].firstMatch.tap()
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Inbox after clearing selection")
+    }
+    
     func testUnansweredDirectChatsAndNetwork() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         tapFilter("Unanswered", in: app)
