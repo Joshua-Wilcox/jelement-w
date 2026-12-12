@@ -5,6 +5,8 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import MatrixRustSDK
+import MatrixRustSDKMocks
 import SwiftUI
 
 enum ReplyHistorySmokeFixture {
@@ -26,7 +28,9 @@ enum ReplyHistorySmokeFixture {
                                                   hasOngoingCall: false,
                                                   ownUserID: userID))
         roomProxy.loadOrFetchEventDetailsForReturnValue = .failure(.eventNotFound)
-        let timelineController = TimelineControllerMock(.init(roomProxy: roomProxy, timelineItems: messages))
+        let paging = ProcessInfo.processInfo.environment["UI_TESTS_REPLY_HISTORY_PAGING"] == "1"
+        let items = paging ? pagedMessages(in: roomProxy) : messages
+        let timelineController = TimelineControllerMock(.init(roomProxy: roomProxy, timelineItems: items))
         timelineController.sendMessageHtmlInReplyToEventIDIntentionalMentionsClosure = { [weak timelineController] body, _, parentID, _ in
             guard let timelineController else { return .success(()) }
             await MainActor.run {
@@ -53,6 +57,22 @@ enum ReplyHistorySmokeFixture {
         let navigationStackCoordinator = NavigationStackCoordinator()
         navigationStackCoordinator.setRootCoordinator(RoomScreenCoordinator(parameters: parameters))
         return FeatureSmokeFixture(coordinator: navigationStackCoordinator, retainedState: [])
+    }
+    
+    static func pagedMessages(in roomProxy: JoinedRoomProxyMock) -> [TextRoomTimelineItem] {
+        var items = messages
+        items[0].properties.replyDetails = .notLoaded(eventID: "$older1")
+        roomProxy.loadOrFetchEventDetailsForClosure = { id in
+            guard let number = (1...9).first(where: { id == "$older\($0)" }) else { return .failure(.eventNotFound) }
+            let event = TimelineEventSDKMock()
+            event.eventIdReturnValue = id
+            event.senderIdReturnValue = "@alice:matrix.org"
+            event.timestampReturnValue = UInt64(1_700_000_000 - number * 86400) * 1000
+            event.contentReturnValue = .messageLike(content: .roomMessage(messageType: .text(content: .init(body: "Stale preview", formatted: nil)),
+                                                                          inReplyToEventId: number < 9 ? "$older\(number + 1)" : nil))
+            return .success(event)
+        }
+        return items
     }
     
     private static func message(_ id: String, _ body: String, outgoing: Bool, parent: TextRoomTimelineItem? = nil) -> TextRoomTimelineItem {

@@ -107,23 +107,32 @@ struct ReplyHistoryIndex {
         var formattedBody: AttributedString?
         var parent: String?
         var edited = false
+        var isMetadataOnly = false
+    }
+    
+    struct Lookup: Equatable {
+        let id: String
+        let generation: Int
     }
     
     struct Chain {
         var entries = [Entry]()
-        var missingID: String?
+        var lookup: Lookup?
+        var nextPage: Int?
         var unavailable = false
         var truncated = false
     }
     
     static let maximumDepth = 32
+    private static let pageSize = 4
     
     private let startID: String
     private let room: JoinedRoomProxyProtocol
     private var fetched = [String: Entry]()
-    private var attempted = Set<String>()
+    private var completedLookups = 0
+    private var pageEnd = ReplyHistory.pageSize
+    @ObservationIgnored private var loading = false
     private var failed = Set<String>()
-    private let lookupLimit = 4
     
     init(startID: String, room: JoinedRoomProxyProtocol) {
         self.startID = startID
@@ -147,10 +156,10 @@ struct ReplyHistoryIndex {
                 if failed.contains(id) {
                     result.entries.append(.init(id: id, sender: nil, body: L10n.errorMessageNotFound))
                     result.unavailable = true
-                } else if attempted.count >= lookupLimit, !attempted.contains(id) {
-                    result.truncated = true
+                } else if completedLookups >= pageEnd {
+                    result.nextPage = pageEnd
                 } else {
-                    result.missingID = id
+                    result.lookup = Lookup(id: id, generation: completedLookups)
                 }
                 break
             }
@@ -160,18 +169,35 @@ struct ReplyHistoryIndex {
         return result
     }
     
-    func load(_ id: String) async {
-        guard !Task.isCancelled, attempted.count < lookupLimit, attempted.insert(id).inserted else { return }
+    func loadMore(_ page: Int) {
+        guard page == pageEnd, completedLookups == pageEnd else { return }
+        pageEnd += Self.pageSize
+    }
+    
+    func load(_ lookup: Lookup) async {
+        let id = lookup.id
+        guard !Task.isCancelled, !loading, lookup.generation == completedLookups, completedLookups < pageEnd,
+              fetched[id] == nil, !failed.contains(id) else { return }
+        loading = true
         let result = await room.loadOrFetchEventDetails(for: id)
-        guard !Task.isCancelled,
-              case .success(let event) = result, event.eventId() == id,
+        loading = false
+        // Count cancelled calls too. A new task ID lets a replacement sheet retry the same event.
+        completedLookups += 1
+        guard !Task.isCancelled else { return }
+        guard case .success(let event) = result, event.eventId() == id,
               case .messageLike(.roomMessage(_, let parent)) = try? event.content() else {
+            failed.insert(id)
+            return
+        }
+        let sender = event.senderId()
+        guard !room.membersPublisher.value.contains(where: { $0.userID == sender && $0.isIgnored }) else {
             failed.insert(id)
             return
         }
         // The raw event may predate edits. Only the live timeline can supply a current body.
         let date = Date(timeIntervalSince1970: TimeInterval(event.timestamp()) / 1000)
-        fetched[id] = Entry(id: id, sender: event.senderId(), body: date.formatted(date: .abbreviated, time: .shortened), parent: parent)
+        fetched[id] = Entry(id: id, sender: sender, body: date.formatted(date: .abbreviated, time: .shortened),
+                            parent: event.threadRootEventId() == nil ? parent : nil, isMetadataOnly: true)
     }
 }
 

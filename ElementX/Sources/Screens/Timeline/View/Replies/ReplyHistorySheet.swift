@@ -82,8 +82,13 @@ struct ReplyHistorySheet: View {
                     ForEach(chain.entries) { entry in
                         row(entry)
                     }
-                    if chain.missingID != nil {
+                    if chain.lookup != nil {
                         ProgressView().frame(maxWidth: .infinity)
+                            .accessibilityLabel(UntranslatedL10n.screenTimelineReplyHistoryIos)
+                    } else if let page = chain.nextPage {
+                        Button(L10n.actionLoadMore) { history.loadMore(page) }
+                            .buttonStyle(.compound(.secondary))
+                            .accessibilityIdentifier("replyHistory.loadMore")
                     } else if chain.unavailable || chain.truncated {
                         Text(chain.truncated ? UntranslatedL10n.screenTimelineReplyHistoryLimitIos : UntranslatedL10n.screenTimelineReplyHistoryUnavailableIos)
                             .font(.compound.bodySM)
@@ -102,9 +107,9 @@ struct ReplyHistorySheet: View {
                 }
             }
         }
-        .task(id: chain.missingID) {
-            if let id = chain.missingID {
-                await history.load(id)
+        .task(id: chain.lookup) {
+            if let lookup = chain.lookup {
+                await history.load(lookup)
             }
         }
     }
@@ -127,6 +132,11 @@ struct ReplyHistorySheet: View {
                         .font(.compound.bodyMD)
                         .foregroundStyle(Color.compound.textPrimary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 4)
+                    if entry.isMetadataOnly {
+                        Text(UntranslatedL10n.screenTimelineReplyHistoryPreviewIos)
+                            .font(.compound.bodySM)
+                            .foregroundStyle(Color.compound.textSecondary)
+                    }
                     if entry.edited {
                         Text(L10n.commonEditedSuffix)
                             .font(.compound.bodyXS)
@@ -143,6 +153,7 @@ struct ReplyHistorySheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
         .accessibilityHint(UntranslatedL10n.a11yJumpToOriginalMessageIos)
         .overlay(alignment: .bottom) { Divider().padding(.leading, 32) }
     }
@@ -164,6 +175,9 @@ struct ReplyHistorySheet_Previews: PreviewProvider, TestablePreview {
             .environment(\.timelineContext, model.context)
             .previewDisplayName("Replying to a reply")
         
+        ReplyHistorySheet(context: pagedModel.context, history: ReplyHistory(startID: "$order", room: pagedRoom))
+            .previewDisplayName("Earlier replies outside the timeline")
+        
         ReplyHistorySheet(context: removedModel.context, history: history)
             .previewDisplayName("Removed ancestor")
     }
@@ -172,6 +186,9 @@ struct ReplyHistorySheet_Previews: PreviewProvider, TestablePreview {
     private static let last = messages[4]
     private static let history = ReplyHistory(startID: "$order", room: JoinedRoomProxyMock(.init()))
     private static let model = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: messages)))
+    private static let pagedRoom = JoinedRoomProxyMock(.init())
+    private static let pagedModel = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: ReplyHistorySmokeFixture.pagedMessages(in: pagedRoom))),
+                                                           roomProxy: pagedRoom)
     private static let removedModel: TimelineViewModel = {
         let third = messages[2]
         let removed = RedactedRoomTimelineItem(id: third.id, body: L10n.commonMessageRemoved, timestamp: .mock,
