@@ -11,8 +11,8 @@ import Foundation
 import MatrixRustSDK
 import OrderedCollections
 
-enum RoomListFilter: Int, CaseIterable, Identifiable {
-    var id: Int {
+enum RoomListFilter: String, CaseIterable, Identifiable {
+    var id: String {
         rawValue
     }
     
