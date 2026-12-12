@@ -3,7 +3,7 @@
 The Swift app uses a fresh search service per room query. Use the [SDK helper](README.md) and the full patch manifest, including `room-search.patch`, with `058d6ce64b4cfa815fc7e4074392243108f5e5a3`. Older FLOE and video-only frameworks do not expose this API. The lockfile and media patches are unchanged. The local command for a fresh installation, from the app checkout, is
 
 ```sh
-sdk=".sdk-build/matrix-rust-sdk-search"
+sdk=".sdk-build/matrix-rust-sdk-search-release"
 helper="Tools/SDKPatches/BeeperFLOE/prepare_sdk.py"
 python3 "$helper" build --sdk-dir "$sdk" --all-ios --no-link
 python3 "$helper" link --sdk-dir "$sdk" --require-slice simulator --require-slice device
@@ -30,6 +30,10 @@ The index points to the latest valid replacement. A room-scoped hit uses its ren
 
 Room sync invalidates redactions. The search index publishes batches of changed IDs without bodies through the same path used by late decryption. Only a different validated version or removal invalidates a hit, so a replacement by the wrong sender cannot hide a result. An outstanding page checks both IDs before publication. Replacing the query starts a new search. A changed match can disappear until the next query. A missed update or over 4,096 tracked changes ends that search conservatively. Changes are visible only once the client receives and processes them.
 
+Index mutation subscriptions are scoped to the requested room before buffering. Two windows can follow the same room. An unrelated room filling its own queue cannot invalidate this search. Losing updates in the selected room still clears results. Channels without a consumer are pruned at the next subscription.
+
+For a valid Matrix replacement, the searchable message comes from `m.new_content`, including filenames and captions. The outer body can contain different text intended for clients without edit support. The bundled index uses the SDK’s existing one-time backfill with a new marker to update previously indexed edits. That first pass costs local work on accounts with large caches. History that the device no longer has may remain incomplete.
+
 ## iPhone flow
 
 From a joined chat, tap the title, then Search. The sheet shows indexed-history limits. Literal matches use the original spelling and a short excerpt. Indexed matches without a literal substring retain a plain preview. Search results open in the existing main timeline or thread. A failed search offers Retry. Swiping down closes the sheet without selecting a chat. When the search field has focus, its native close control exits text entry before Cancel dismisses the sheet.
@@ -38,13 +42,13 @@ From a joined chat, tap the title, then Search. The sheet shows indexed-history 
 
 ## Regression checks
 
-From the patched Rust checkout with a warm Cargo registry, these two commands passed 12 and 16 tests respectively.
+From the patched Rust checkout with a warm Cargo registry, these two commands passed 12 and 18 tests respectively.
 
 ```sh
 rustup run stable cargo test --locked --offline -p matrix-sdk-ui --lib --features experimental-search search_service::
 rustup run stable cargo test --locked --offline -p matrix-sdk --lib --features experimental-search -- message_search:: search_index::
 ```
 
-Coverage includes competing global results, room-only pagination, explicit interruption during an index wait, replacement, revocation with existing hits, a missing result among 23 matches, a wholly missing page and non-recoverable errors. The simulator uses synthetic hits. Live classic-sync history coverage, bridge edits and remote event permissions require device checks.
+Coverage includes competing global results, room-only pagination, explicit interruption during an index wait, replacement, revocation with existing hits, a missing result among 23 matches, a wholly missing page, non-recoverable errors, two observers alongside 65 updates to a different room, and edits whose legacy fallback disagrees with the displayed text. The simulator uses synthetic hits. Live classic-sync history coverage, bridge edits and remote event permissions require device checks.
 
 The synthetic iPhone 17 fixture `jelementSmokeChatInfo` exposes one local hit then another on Load more. Only the expected original ID and correct thread root produce the respective target content in the timeline factory. Run `JelementFeatureSmokeTests/testRoomSearchFromInfo`, `testRoomSearchDismissWithoutOpeningChat` and `testRoomSearchOpensThreadReply`. All three passed in light, dark and Accessibility Extra Large on the iOS 27.0 simulator. These interactions test routing with a mock search service. Separate Rust tests exercise a local index with synthetic Matrix rooms, including an edited reply and ordinary message, wrong-sender edit, redaction, index-only mutation delivery, query replacement and disappearing membership. They do not simulate real late key arrival.
