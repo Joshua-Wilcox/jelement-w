@@ -25,6 +25,7 @@ protocol UserSessionProtocol: Sendable {
     var userSettings: UserSettings { get }
     var userHooks: UserHooks { get }
     var inboxLabels: InboxLabelStore { get }
+    var inboxNetworks: InboxNetworkCatalog { get }
     var composerDraftPreviews: ComposerDraftPreviewStore { get }
     
     var mediaProvider: MediaProviderProtocol { get }

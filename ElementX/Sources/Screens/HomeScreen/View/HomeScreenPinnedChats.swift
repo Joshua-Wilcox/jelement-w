@@ -117,6 +117,11 @@ private struct HomeScreenPinnedChatCell: View {
             let arrangement = large ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
             arrangement {
                 avatar
+                    .overlay(alignment: .bottomTrailing) {
+                        if let network = room.network {
+                            InboxNetworkBadge(network: network, diameter: large ? 18 : 21)
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if dynamicTypeSize <= .large {
                             teaser

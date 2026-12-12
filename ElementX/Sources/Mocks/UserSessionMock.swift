@@ -30,6 +30,7 @@ struct UserSessionMockConfiguration {
         userSettings = configuration.userSettings
         userHooks = configuration.userHooks
         inboxLabels = configuration.inboxLabels
+        inboxNetworks = InboxNetworkCatalog()
         composerDraftPreviews = configuration.composerDraftPreviews
         callbacks = .init()
         

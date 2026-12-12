@@ -60,6 +60,28 @@ struct InboxMenuScreen: View {
                 Text(UntranslatedL10n.screenLabelLocalIos).compoundListSectionFooter()
             }
             
+            if !context.viewState.networks.isEmpty {
+                Section {
+                    ForEach(context.viewState.networks) { network in
+                        Button {
+                            context.send(viewAction: .show(.network(network)))
+                        } label: {
+                            HStack(spacing: 12) {
+                                InboxNetworkBadge(network: network).accessibilityHidden(true)
+                                Text(network.name).foregroundStyle(.compound.textPrimary)
+                                Spacer()
+                                CompoundIcon(\.chevronRight, size: .small, relativeTo: .body)
+                                    .foregroundStyle(.compound.iconTertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: JelementStyle.minimumHitSize)
+                            .contentShape(Rectangle())
+                        }
+                    }
+                } header: {
+                    Text(UntranslatedL10n.screenInboxNetworksIos).compoundListSectionHeader()
+                }
+            }
             Section {
                 shortcut(.filter(.people), title: L10n.screenNotificationSettingsDirectChats, icon: \.user)
                 shortcut(.filter(.rooms), title: L10n.screenNotificationSettingsGroupChats, icon: \.group)

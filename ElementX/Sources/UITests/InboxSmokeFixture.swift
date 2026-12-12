@@ -11,6 +11,7 @@ import MatrixRustSDKMocks
 enum InboxSmokeFixture {
     static func configure(_ session: UserSessionMock, client: ClientProxyMock) {
         session.inboxLabels = makeLabels()
+        session.inboxNetworks = InboxNetworkCatalog(provider: client.staticRoomSummaryProvider)
         session.composerDraftPreviews = ComposerDraftPreviewStore(initialPreviews: [
             "smoke-inbox-jo": .init(plainText: "I’ll meet you at the station", kind: .message),
             "smoke-inbox-studio": .init(plainText: "Sounds good", kind: .reply)
@@ -29,10 +30,12 @@ enum InboxSmokeFixture {
     }
     
     static func menu(appSettings: AppSettings) -> FeatureSmokeFixture {
-        let coordinator = InboxMenuScreenCoordinator(parameters: .init(labels: makeLabels(), supportsArchive: true, appSettings: appSettings))
+        let provider = RoomSummaryProviderMock(.init(state: .loaded(rooms())))
+        let catalog = InboxNetworkCatalog(provider: provider)
+        let coordinator = InboxMenuScreenCoordinator(parameters: .init(labels: makeLabels(), supportsArchive: true, appSettings: appSettings, networks: catalog))
         let stack = NavigationStackCoordinator()
         stack.setRootCoordinator(coordinator)
-        return FeatureSmokeFixture(coordinator: stack, retainedState: [])
+        return FeatureSmokeFixture(coordinator: stack, retainedState: [provider, catalog])
     }
     
     static func picker() -> FeatureSmokeFixture {
@@ -71,30 +74,36 @@ enum InboxSmokeFixture {
     
     private static func room(_ id: String, _ name: String, _ preview: String, minutes: Int = 1, pin: Bool = false, group: Bool = false,
                              count: UInt = 0, mention: Bool = false, muted: Bool = false, unread: Bool = false, quiet: Bool = false) -> RoomSummary {
-        RoomSummary(room: RoomSDKMock(.init()),
-                    id: "smoke-inbox-\(id)",
-                    joinRequestType: nil,
-                    isJoined: true,
-                    name: name,
-                    isDirect: !group,
-                    isSpace: false,
-                    avatarURL: nil,
-                    heroes: [],
-                    activeMembersCount: group ? 5 : 2,
-                    lastMessage: AttributedString(preview),
-                    lastMessageDate: .now.addingTimeInterval(-60 * Double(minutes)),
-                    lastMessageState: nil,
-                    unreadMessagesCount: count,
-                    unreadMentionsCount: mention ? 1 : 0,
-                    unreadNotificationsCount: count,
-                    notificationMode: muted ? .mute : .allMessages,
-                    canonicalAlias: nil,
-                    alternativeAliases: [],
-                    hasOngoingCall: false,
-                    activeCallIntent: nil,
-                    isMarkedUnread: unread,
-                    isFavourite: pin,
-                    isLowPriority: quiet,
-                    isTombstoned: false)
+        var summary = RoomSummary(room: RoomSDKMock(.init()),
+                                  id: "smoke-inbox-\(id)",
+                                  joinRequestType: nil,
+                                  isJoined: true,
+                                  name: name,
+                                  isDirect: !group,
+                                  isSpace: false,
+                                  avatarURL: nil,
+                                  heroes: [],
+                                  activeMembersCount: group ? 5 : 2,
+                                  lastMessage: AttributedString(preview),
+                                  lastMessageDate: .now.addingTimeInterval(-60 * Double(minutes)),
+                                  lastMessageState: nil,
+                                  unreadMessagesCount: count,
+                                  unreadMentionsCount: mention ? 1 : 0,
+                                  unreadNotificationsCount: count,
+                                  notificationMode: muted ? .mute : .allMessages,
+                                  canonicalAlias: nil,
+                                  alternativeAliases: [],
+                                  hasOngoingCall: false,
+                                  activeCallIntent: nil,
+                                  isMarkedUnread: unread,
+                                  isFavourite: pin,
+                                  isLowPriority: quiet,
+                                  isTombstoned: false)
+        switch id {
+        case "mira", "grace", "theatre", "studio": summary.network = .init(id: "relay", name: "Relay")
+        case "ava", "jo", "market", "north", "library": summary.network = .init(id: "origin", name: "Origin")
+        default: break
+        }
+        return summary
     }
 }

@@ -20,6 +20,7 @@ class UserSession: UserSessionProtocol {
     let userSettings: UserSettings
     let userHooks: UserHooks
     let inboxLabels: InboxLabelStore
+    lazy var inboxNetworks = InboxNetworkCatalog(provider: clientProxy.staticRoomSummaryProvider)
     let composerDraftPreviews: ComposerDraftPreviewStore
     
     let mediaProvider: MediaProviderProtocol

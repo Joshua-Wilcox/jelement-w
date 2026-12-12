@@ -43,6 +43,16 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private var draftPreviews: [String: ComposerDraftPreview] = [:]
     private var indexedPins: [HomeScreenRoom] = []
     private var hadVisibleRooms = false
+    
+    private var usingIndex = false
+    private var shouldUseIndex: Bool {
+        if state.inFolder { return true }
+        // Classic sync has the complete index. Rust categories do not include bridged DM overrides.
+        guard state.supportsArchive, !state.bindings.isSearchFieldFocused, spaceFilterSubject.value == nil else { return false }
+        let filters = state.bindings.filtersState.activeFilters
+        return filters.contains(.people) || filters.contains(.rooms) || filters.contains(.unreads)
+    }
+    
     private var visiblePins = Set<String>()
     private var visibleRows = Set<String>()
     private var pendingTags: [String: PendingTagChange] = [:]
@@ -210,11 +220,13 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .store(in: &cancellables)
         
         userSettings.app.inboxPreferencesPublisher
-            .map(\.showsPinnedChats)
             .removeDuplicates()
-            .sink { [weak self] in self?.state.showsPinnedChats = $0 }
+            .sink { [weak self] preferences in
+                self?.state.preferences = preferences
+                self?.state.showsPinnedChats = preferences.showsPinnedChats
+            }
             .store(in: &cancellables)
-        
+        observeNetworks()
         observeFolders()
         setupRoomListSubscriptions()
         
@@ -267,6 +279,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             userSession.inboxLabels.retryLoading()
         case .showInbox(let destination):
             showInbox(destination)
+        case .setNetwork(let network):
+            setNetwork(network)
         case .label(let request):
             actionsSubject.send(.label(request))
         case .toggleLabel(let roomID, let labelID):
@@ -365,6 +379,18 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         }
     }
     
+    private func observeNetworks() {
+        userSession.inboxNetworks.publisher
+            .sink { [weak self] networks in
+                guard let self else { return }
+                state.networks = networks
+                if let current = state.selectedNetwork, let latest = networks.first(where: { $0.id == current.id }) {
+                    state.selectedNetwork = latest
+                }
+            }
+            .store(in: &cancellables)
+    }
+    
     private func observeFolders() {
         let labels = userSession.inboxLabels
         state.labels = labels.labelsPublisher.value
@@ -407,15 +433,28 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         .store(in: &cancellables)
     }
     
+    private func setNetwork(_ network: ChatNetwork?) {
+        var next = state
+        next.selectedNetwork = network
+        next.bindings.filtersState.joinedOnly = next.inFolder
+        next.bindings.filtersState.deactivateFilter(.invites)
+        state = next
+        updateFilter()
+    }
+    
     private func showInbox(_ destination: InboxDestination) {
         var next = state
         next.bindings.isSearchFieldFocused = false
         next.bindings.searchQuery = ""
         next.bindings.filtersState.clearFilters()
         next.selectedSpaceFilter = nil
+        next.selectedNetwork = nil
         switch destination {
         case .folder(let folder):
             next.folder = folder
+        case .network(let network):
+            next.folder = .inbox
+            next.selectedNetwork = network
         case .filter(let filter):
             next.folder = .inbox
             next.bindings.filtersState.activateFilter(filter)
@@ -424,7 +463,6 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         if spaceFilterSubject.value != nil { spaceFilterSubject.send(nil) }
         state = next
         updateFilter()
-        if !next.inFolder { updateRooms() }
     }
     
     private func changeArchive(_ action: BeeperInboxAction, roomID: String) {
@@ -455,7 +493,9 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func updateFilter() {
-        if state.inFolder {
+        let wasUsingIndex = usingIndex
+        usingIndex = shouldUseIndex
+        if usingIndex {
             updateRooms()
             return
         }
@@ -469,6 +509,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         } else {
             roomSummaryProvider?.setFilter(.all(filters: state.bindings.filtersState.activeFilters.set))
         }
+        if wasUsingIndex { updateRooms() }
     }
     
     private func refreshIndexReadiness() {
@@ -487,7 +528,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, !state.inFolder else { return }
+                guard let self, !usingIndex else { return }
                 updateRooms()
             }
             .store(in: &cancellables)
@@ -508,7 +549,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 guard let self else { return }
                 confirmTagChanges(using: rooms)
                 refreshIndexReadiness()
-                if state.inFolder { updateRooms() }
+                if usingIndex { updateRooms() }
                 if state.rooms.isEmpty, state.roomListMode != .rooms { refreshRoomListMode() }
             }
             .store(in: &cancellables)
@@ -605,12 +646,14 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         let showAllActivity = userSettings.account.showAllRoomListActivity
         
         let summaries: [RoomSummary]
-        if state.inFolder {
+        if usingIndex {
             let source = userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value
             summaries = state.folder.rooms(in: source,
                                            labels: state.labelReadError ? [] : state.labels,
                                            archive: state.archive,
                                            drafts: draftPreviews,
+                                           networkID: state.selectedNetwork?.id,
+                                           hidesLowPriority: state.lowPriorityEnabled,
                                            filters: state.bindings.filtersState.activeFilters.set)
         } else {
             summaries = roomSummaryProvider.roomListPublisher.value
@@ -672,7 +715,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         if let provider = roomSummaryProvider as? SparseRoomSummaryProvider {
             guard hadVisibleRooms || !ids.isEmpty else { return }
             hadVisibleRooms = !ids.isEmpty
-            provider.updateVisibleRange(state.inFolder ? nil : range, visibleRoomIDs: ids.sorted())
+            provider.updateVisibleRange(usingIndex ? nil : range, visibleRoomIDs: ids.sorted())
         } else if let range {
             roomSummaryProvider.updateVisibleRange(range)
         }

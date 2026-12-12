@@ -117,7 +117,7 @@ struct RoomSummaryProviderTests {
     
     @Test("A low priority chat in the full index can be found by its local contact name")
     mutating func lowPriorityContactSearch() async throws {
-        setupProvider(isLowPriorityFilterEnabled: true, scope: .fullIndex, roomListPageSize: .max)
+        setupProvider(isLowPriorityFilterEnabled: true, scope: .fullIndex, roomListPageSize: .max, usesBeeperRoomPresentation: true)
         let index = try #require(roomSummaryProvider)
         #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters))
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
@@ -126,7 +126,8 @@ struct RoomSummaryProviderTests {
         let contact = UserProfile(userID: "@peer:test", displayName: "Bridge name")
         let roomID = "!quiet:test"
         index.configureLocalContacts(store: store, ownUserID: "@me:test")
-        index.setBeeperPresentations([roomID: .direct(contact)])
+        let network = ChatNetwork(id: "signal", name: "Signal")
+        index.setBeeperPresentations([roomID: .init(kind: .direct(contact), network: network)])
         let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
         let loaded = deferFulfillment(index.roomListPublisher) { $0.count == 1 }
         listener.onUpdate(roomEntriesUpdate: [.pushBack(value: room(id: roomID, isLowPriority: true, notificationMode: .mute))])
@@ -145,6 +146,7 @@ struct RoomSummaryProviderTests {
         let byNameOrID = RoomListEntriesDynamicFilterKind.any(filters: [byName, .identifiers(identifiers: [roomID])])
         #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [byNameOrID] + baseFilters + [.joined]))
         #expect(index.roomListPublisher.value.first?.name == "Nickname")
+        #expect(index.roomListPublisher.value.first?.network == network)
     }
     
     @Test("List diffs received during a notification refresh apply to the rebuilt list in order")
@@ -254,6 +256,38 @@ struct RoomSummaryProviderTests {
         #expect(updated["!dm:test"] == nil)
         #expect(updated["!legacy:test"] == nil)
         #expect(updated["!group:test"] == .group)
+    }
+    
+    @Test("A loaded room gains and loses its network as metadata arrives and clears")
+    mutating func networkAfterStartup() async throws {
+        setupProvider(usesBeeperRoomPresentation: true)
+        try await loadRooms(count: 1)
+        let summary = try #require(roomSummaryProvider.roomListPublisher.value.first)
+        #expect(summary.network == nil)
+        
+        let network = ChatNetwork(id: "signal", name: "Signal")
+        roomSummaryProvider.setBeeperPresentations([summary.id: .init(kind: nil, network: network)])
+        #expect(roomSummaryProvider.roomListPublisher.value.first?.network == network)
+        #expect(roomSummaryProvider.roomListPublisher.value.first?.name == summary.name)
+        
+        roomSummaryProvider.setBeeperPresentations([:])
+        let restored = try #require(roomSummaryProvider.roomListPublisher.value.first)
+        #expect(restored.network == nil)
+    }
+    
+    @Test("A provider with bridge metadata disabled ignores presentations even with local contacts enabled")
+    mutating func disabledMetadata() async throws {
+        setupProvider()
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        roomSummaryProvider.configureLocalContacts(store: LocalContactStore(file: file), ownUserID: "@me:test")
+        try await loadRooms(count: 1)
+        let summary = try #require(roomSummaryProvider.roomListPublisher.value.first)
+        #expect(summary.network == nil)
+        
+        roomSummaryProvider.setBeeperPresentations([summary.id: .init(kind: .group, network: .init(id: "signal", name: "Signal"))])
+        let updated = try #require(roomSummaryProvider.roomListPublisher.value.first)
+        #expect(updated.network == nil)
+        #expect(updated.isDM == summary.isDM)
     }
     
     @Test("Beeper people and rooms filters share the chats presentation")
@@ -494,5 +528,144 @@ struct RoomSummaryProviderTests {
         let deferred = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == count }
         listener.onUpdate(roomEntriesUpdate: [.append(values: rooms)])
         try await deferred.fulfill()
+    }
+}
+
+struct BeeperRoomMetadataTests {
+    private let signal = ChatNetwork(id: "signal", name: "Signal")
+    private var metadata = BeeperRoomMetadata()
+    
+    @Test("Dual bridge state projects the protocol independently of the DM contact and workspace")
+    mutating func directChat() throws {
+        let direct = Self.signalContent
+        let result = try apply(state: """
+        {"type":"uk.half-shot.bridge","state_key":"portal","content":\(direct)},
+        {"type":"m.bridge","state_key":"portal","content":\(direct)},
+        {"type":"m.room.member","state_key":"@me:test","content":{"membership":"join"}},
+        {"type":"m.room.member","state_key":"@bot:test","content":{"membership":"join"}},
+        {"type":"m.room.member","state_key":"@peer:test","content":{"membership":"join","displayname":"Peer"}}
+        """)
+        #expect(result?.kind == .direct(.init(userID: "@peer:test", displayName: "Peer")))
+        #expect(result?.network == signal)
+        
+        let updated = try apply(timeline: #"{"type":"m.room.member","state_key":"@peer:test","content":{"membership":"leave"}}"#)
+        #expect(updated?.kind == nil)
+        #expect(updated?.network == signal)
+    }
+    
+    @Test("Legacy group state uses the exact protocol ID and collapses spacing in the label")
+    mutating func groupChat() throws {
+        let group = try apply(state: """
+        {"type":"uk.half-shot.bridge","state_key":"","content":{
+          "bridgebot":"@bot:test","com.beeper.room_type":"dm","com.beeper.room_type.v2":"group_dm",
+          "protocol":{"id":"example.org/Chat-2","displayname":"  Example   Chat "},
+          "channel":{"id":"group","displayname":"Team"}
+        }}
+        """)
+        #expect(group?.kind == .group)
+        #expect(group?.network == ChatNetwork(id: "example.org/Chat-2", name: "Example Chat"))
+    }
+    
+    @Test("A protocol can arrive before the room type and survives unrelated updates until leave")
+    mutating func ordinaryGroup() throws {
+        let group = try apply(state: """
+        {"type":"m.bridge","state_key":"","content":{"bridgebot":"@bot:test","protocol":{"id":"signal","displayname":"Signal"},"channel":{"id":"group"}}}
+        """)
+        #expect(group?.kind == nil)
+        #expect(group?.network == signal)
+        let unchanged = try apply(timeline: #"{"type":"m.bridge","content":{}}"#)
+        #expect(unchanged?.network == signal)
+        let left = try apply(leave: true)
+        #expect(left == nil)
+        let rejoined = try apply()
+        #expect(rejoined == nil)
+    }
+    
+    @Test("Protocol replacements follow state then timeline order and clear each alias independently")
+    mutating func protocolUpdates() throws {
+        let modern = Self.bridge()
+        let legacy = Self.bridge(type: "uk.half-shot.bridge")
+        let initial = try apply(state: "\(modern),\(legacy)")
+        #expect(initial?.network == signal)
+        
+        let renamed = Self.signalContent.replacingOccurrences(of: "Signal", with: "New name")
+        let conflict = try apply(state: modern, timeline: Self.bridge(content: renamed))
+        #expect(conflict?.network == nil)
+        let updated = try apply(timeline: Self.bridge(type: "uk.half-shot.bridge", content: renamed))
+        #expect(updated?.network == ChatNetwork(id: signal.id, name: "New name"))
+        
+        let surviving = try apply(timeline: Self.bridge(content: "{}"))
+        #expect(surviving?.network == updated?.network)
+        let removed = try apply(timeline: Self.bridge(type: "uk.half-shot.bridge", content: "{}"))
+        #expect(removed == nil)
+    }
+    
+    @Test("Different bridge bots can agree on a protocol while conflicting IDs hide the network")
+    mutating func multipleBridges() throws {
+        let other = Self.signalContent.replacingOccurrences(of: "@bot:test", with: "@other:test")
+        let initial = try apply(state: "\(Self.bridge()),\(Self.bridge(key: "other", content: other))")
+        #expect(initial?.network == signal)
+        #expect(initial?.kind == nil)
+        
+        let conflict = try apply(timeline: Self.bridge(key: "other", content: other.replacingOccurrences(of: "signal", with: "different")))
+        #expect(conflict?.network == nil)
+        let resolved = try apply(timeline: Self.bridge(key: "other", content: "{}"))
+        #expect(resolved?.network == signal)
+    }
+    
+    @Test("Malformed protocol replacements hide stale labels and preserve group classification", arguments: [
+        "null", "[]", "{}", #"{"id":"signal"}"#, #"{"displayname":"Signal"}"#,
+        #"{"id":42,"displayname":"Signal"}"#, #"{"id":"signal","displayname":false}"#,
+        #"{"id":"bad id","displayname":"Signal"}"#, #"{"id":"signal","displayname":"   "}"#,
+        #"{"id":"signal","displayname":"Hidden\u202eText"}"#, #"{"id":"signal","displayname":"Line\nBreak"}"#,
+        #"{"id":"signal","displayname":"123456789012345678901234567890123"}"#
+    ])
+    mutating func malformedProtocol(value: String) throws {
+        let initial = try apply(state: Self.bridge())
+        #expect(initial?.network == signal)
+        let content = """
+        {"bridgebot":"@bot:test","com.beeper.room_type.v2":"group_dm","protocol":\(value)}
+        """
+        let updated = try apply(timeline: Self.bridge(content: content))
+        #expect(updated?.network == nil)
+        #expect(updated?.kind == .group)
+    }
+    
+    @Test("An invalid bridge cannot supply or silently confirm a network", arguments: [
+        "null", "[]", #"{"protocol":{"id":"signal","displayname":"Signal"}}"#,
+        #"{"bridgebot":"invalid","protocol":{"id":"signal","displayname":"Signal"}}"#,
+        #"{"bridgebot":"@bot:test","network":{"id":"signal","displayname":"Signal"}}"#
+    ])
+    mutating func invalidBridge(content: String) throws {
+        let initial = try apply(state: Self.bridge())
+        #expect(initial?.network == signal)
+        let invalid = try apply(timeline: Self.bridge(key: "other", content: content))
+        #expect(invalid?.network == nil)
+    }
+    
+    private static let signalContent = """
+    {
+      "bridgebot":"@bot:test","creator":"@bot:test","com.beeper.room_type":"dm","com.beeper.room_type.v2":"dm",
+      "protocol":{"id":"signal","displayname":"Signal","avatar_url":"mxc://test/icon","external_url":"https://signal.org"},
+      "network":{"id":"workspace","displayname":"Workspace"},
+      "channel":{"id":"remote","displayname":"Chat","fi.mau.receiver":"login"}
+    }
+    """
+    
+    private static func bridge(type: String = "m.bridge", key: String = "portal", content: String = signalContent) -> String {
+        """
+        {"type":"\(type)","state_key":"\(key)","content":\(content)}
+        """
+    }
+    
+    private mutating func apply(state: String = "", timeline: String = "", leave: Bool = false) throws -> BeeperRoomPresentation? {
+        let rooms = leave ? #"{"leave":{"!chat:test":{}}}"# : """
+        {"join":{"!chat:test":{"state":{"events":[\(state)]},"timeline":{"events":[\(timeline)]}}}}
+        """
+        let json = """
+        {"next_batch":"cursor","rooms":\(rooms)}
+        """
+        let response = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(json.utf8))
+        return metadata.apply(response, ownUserID: "@me:test")["!chat:test"]
     }
 }

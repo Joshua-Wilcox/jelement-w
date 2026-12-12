@@ -453,6 +453,13 @@ extension PreviewTests {
     }
 
     @Test
+    func inboxNetworkFilter() async throws {
+        for (index, preview) in InboxNetworkFilter_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func inboxPreferencesScreen() async throws {
         for (index, preview) in InboxPreferencesScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

@@ -13,6 +13,9 @@ struct RoomListFiltersView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let leadingID = "leading"
     @Binding var state: RoomListFiltersState
+    var networks: [ChatNetwork] = []
+    var selectedNetwork: ChatNetwork?
+    var setNetwork: ((ChatNetwork?) -> Void)?
     @Namespace private var namespace
     
     /// When you connect a mouse on macOS the scrollbars aren't hidden. This is some extra padding
@@ -31,10 +34,13 @@ struct RoomListFiltersView: View {
                         .id(leadingID)
                     
                     HStack(spacing: 8) {
-                        if state.isFiltering {
+                        if state.isFiltering || selectedNetwork != nil {
                             clearButton(scrollViewProxy: proxy)
                         }
                         
+                        if !networks.isEmpty || selectedNetwork != nil, let setNetwork {
+                            InboxNetworkFilter(networks: networks, selected: selectedNetwork, select: setNetwork)
+                        }
                         ForEach(state.activeFilters) { filter in
                             RoomListFilterView(filter: filter,
                                                isActive: getBinding(for: filter, scrollViewProxy: proxy))
@@ -62,6 +68,7 @@ struct RoomListFiltersView: View {
         Button {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2).disabledDuringTests()) {
                 state.clearFilters()
+                if selectedNetwork != nil { setNetwork?(nil) }
                 scrollViewProxy.scrollTo(leadingID, anchor: .leading)
             }
         } label: {

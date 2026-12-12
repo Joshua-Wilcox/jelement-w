@@ -173,6 +173,38 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
     
+    func testNetworkAndLabelIntersection() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let networks = app.buttons["Networks"].firstMatch
+        XCTAssertTrue(networks.waitForExistence(timeout: 20))
+        networks.tap()
+        app.buttons["Relay"].firstMatch.tap()
+        let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        let group = app.buttons[A11yIdentifiers.homeScreen.roomName("Theatre crew")]
+        XCTAssertTrue(finn.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(mira.exists)
+        XCTAssertTrue(group.exists)
+        attachScreen("Relay network")
+        
+        let groups = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Groups'")).firstMatch
+        XCTAssertTrue(groups.waitForExistence(timeout: Constants.timeout))
+        groups.tap()
+        XCTAssertTrue(mira.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(group.exists)
+        app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch.tap()
+        app.buttons["Weekend"].firstMatch.tap()
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        networks.tap()
+        app.buttons["Origin"].firstMatch.tap()
+        XCTAssertTrue(group.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Library")].waitForExistence(timeout: Constants.timeout))
+        attachScreen("Network within a label")
+        networks.tap()
+        app.buttons["All networks"].firstMatch.tap()
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+    }
+    
     func testInboxFoldersAndRestore() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]

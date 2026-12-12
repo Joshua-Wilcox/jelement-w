@@ -15,6 +15,7 @@ struct HomeScreenRoomCell: View {
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.redactionReasons) private var redactionReasons
     
+    @Environment(\.showsInboxNetworkBadges) private var showNetworks
     let room: HomeScreenRoom
     let isSelected: Bool
     let mediaProvider: MediaProviderProtocol!
@@ -52,6 +53,11 @@ struct HomeScreenRoomCell: View {
                             mediaProvider: mediaProvider)
                 .dynamicTypeSize(dynamicTypeSize < .accessibility1 ? dynamicTypeSize : .accessibility1)
                 .accessibilityHidden(true)
+                .overlay(alignment: .bottomTrailing) {
+                    if let network = room.network {
+                        InboxNetworkBadge(network: network, diameter: 17).offset(x: 3, y: 3)
+                    }
+                }
         }
     }
     
@@ -59,6 +65,9 @@ struct HomeScreenRoomCell: View {
         VStack(alignment: .leading, spacing: 2) {
             header
             footer
+            if dynamicTypeSize >= .accessibility3, let network = room.network, showNetworks {
+                Text(network.name).font(.compound.bodyXS).foregroundStyle(.compound.textSecondary)
+            }
         }
         // Hide the normal content for Skeletons and overlay centre aligned placeholders.
         .opacity(redactionReasons.contains(.placeholder) ? 0 : 1)

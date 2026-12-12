@@ -191,7 +191,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
     }
     
     func setBeeperPresentations(_ presentations: [String: BeeperRoomPresentation]) {
-        guard beeperPresentations != presentations else { return }
+        guard usesBeeperRoomPresentation, beeperPresentations != presentations else { return }
         beeperPresentations = presentations
         publishRooms()
     }
