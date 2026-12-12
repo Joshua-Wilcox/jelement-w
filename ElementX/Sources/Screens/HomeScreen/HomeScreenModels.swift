@@ -325,6 +325,30 @@ struct HomeScreenRoom: Identifiable, Equatable {
     }
 }
 
+struct InboxRowPresentation {
+    let room: HomeScreenRoom
+    let preferences: InboxPreferences
+    
+    enum UnreadBadge: Equatable {
+        case none
+        case dot
+        case count(UInt)
+    }
+    
+    var unreadBadge: UnreadBadge {
+        guard room.badges.isDotShown else { return .none }
+        guard !preferences.usesMinimalInbox, room.isHighlighted, room.badges.notificationCount > 0 else { return .dot }
+        return .count(room.badges.notificationCount)
+    }
+    
+    var timestamp: String? { preferences.usesMinimalInbox ? nil : room.timestamp }
+    var message: AttributedString? { preferences.usesMinimalInbox ? nil : room.displayedLastMessage }
+    
+    func showsTyping(in viewport: InboxTypingViewport?) -> Bool {
+        !preferences.usesMinimalInbox && viewport?.showsIndicator(for: room) == true
+    }
+}
+
 extension HomeScreenRoom {
     init(summary: RoomSummary,
          showAllActivity: Bool = true,

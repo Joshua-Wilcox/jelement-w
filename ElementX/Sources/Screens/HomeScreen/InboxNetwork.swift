@@ -51,12 +51,12 @@ final class InboxNetworkCatalog {
 }
 
 struct InboxNetworkBadge: View {
-    @Environment(\.showsInboxNetworkBadges) private var enabled
+    @Environment(\.inboxPreferences) private var preferences
     let network: ChatNetwork
     var diameter: CGFloat = 20
     
     var body: some View {
-        if enabled {
+        if preferences.displaysNetworkBadges {
             Text(String(network.name.prefix(1)).uppercased())
                 .font(.system(size: diameter * 0.62, weight: .heavy, design: .rounded))
                 .lineLimit(1)
@@ -72,7 +72,7 @@ struct InboxNetworkBadge: View {
 }
 
 extension EnvironmentValues {
-    @Entry var showsInboxNetworkBadges = true
+    @Entry var inboxPreferences = InboxPreferences()
 }
 
 struct InboxNetworkFilter: View {

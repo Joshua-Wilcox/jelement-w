@@ -16,7 +16,7 @@ struct HomeScreenRoomCell: View {
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.redactionReasons) private var redactionReasons
     
-    @Environment(\.showsInboxNetworkBadges) private var showNetworks
+    @Environment(\.inboxPreferences) private var preferences
     let room: HomeScreenRoom
     var checked: Bool?
     let isSelected: Bool
@@ -25,6 +25,8 @@ struct HomeScreenRoomCell: View {
     
     private let verticalInsets = JelementStyle.Inbox.rowPadding
     private let horizontalInsets = 16.0
+    
+    private var presentation: InboxRowPresentation { .init(room: room, preferences: preferences) }
     
     var body: some View {
         Button {
@@ -38,6 +40,7 @@ struct HomeScreenRoomCell: View {
                 
                 content
                     .padding(.vertical, verticalInsets)
+                    .frame(minHeight: preferences.usesMinimalInbox ? RoomAvatarSizeOnScreen.chats.value + 12 : nil)
                     .rowDivider(horizontalInsets: horizontalInsets)
             }
             .padding(.horizontal, horizontalInsets)
@@ -68,8 +71,8 @@ struct HomeScreenRoomCell: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 2) {
             header
-            footer
-            if dynamicTypeSize >= .accessibility3, let network = room.network, showNetworks {
+            if !preferences.usesMinimalInbox { footer }
+            if dynamicTypeSize >= .accessibility3, let network = room.network, preferences.displaysNetworkBadges {
                 Text(network.name).font(.compound.bodyXS).foregroundStyle(.compound.textSecondary)
             }
         }
@@ -79,7 +82,7 @@ struct HomeScreenRoomCell: View {
             if redactionReasons.contains(.placeholder) {
                 VStack(alignment: .leading, spacing: 2) {
                     header
-                    lastMessage
+                    if !preferences.usesMinimalInbox { lastMessage }
                 }
             }
         }
@@ -87,7 +90,8 @@ struct HomeScreenRoomCell: View {
     
     private var header: some View {
         let large = dynamicTypeSize.isAccessibilitySize
-        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        let alignment: VerticalAlignment = preferences.usesMinimalInbox ? .center : .firstTextBaseline
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(alignment: alignment, spacing: 8))
         return layout {
             HStack(spacing: 4) {
                 Text(room.name)
@@ -109,7 +113,9 @@ struct HomeScreenRoomCell: View {
             .foregroundColor(.compound.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
             
-            if let timestamp = room.timestamp {
+            if preferences.usesMinimalInbox {
+                InboxRoomIndicators(presentation: presentation)
+            } else if let timestamp = presentation.timestamp {
                 Text(timestamp)
                     .font(room.isHighlighted ? .compound.bodySMSemibold : .compound.bodySM)
                     .foregroundStyle(room.isHighlighted ? JelementStyle.accent : Color.compound.textSecondary)
@@ -150,7 +156,45 @@ struct HomeScreenRoomCell: View {
             
             Spacer()
             
-            HStack(spacing: 8) {
+            InboxRoomIndicators(presentation: presentation)
+        }
+    }
+    
+    @ViewBuilder
+    private var lastMessage: some View {
+        if presentation.showsTyping(in: typing) {
+            InboxTypingIndicator()
+        } else if let displayedLastMessage = presentation.message {
+            Text(displayedLastMessage)
+                .font(.compound.bodyMD)
+                .lastMessageFormatting(hasFailed: room.lastMessageState == .failed)
+        }
+    }
+}
+
+struct InboxRoomIndicators: View {
+    let presentation: InboxRowPresentation
+    
+    private var room: HomeScreenRoom { presentation.room }
+    private var minimal: Bool { presentation.preferences.usesMinimalInbox }
+    
+    var body: some View {
+        if room.badges.callBadgeType != .none || room.badges.isMentionShown || room.badges.isDotShown || (minimal && room.lastMessageState != nil) {
+            HStack(spacing: minimal ? 4 : 8) {
+                if minimal {
+                    switch room.lastMessageState {
+                    case .sending:
+                        CompoundIcon(\.time, size: .xSmall, relativeTo: .compound.bodySM)
+                            .accessibilityLabel(L10n.commonSending)
+                    case .failed:
+                        CompoundIcon(\.errorSolid, size: .xSmall, relativeTo: .compound.bodySM)
+                            .foregroundStyle(.compound.iconCriticalPrimary)
+                            .accessibilityLabel(L10n.commonMessageFailedToSend)
+                    case .none:
+                        EmptyView()
+                    }
+                }
+                
                 if room.badges.callBadgeType == .voice {
                     CompoundIcon(\.voiceCallSolid, size: .xSmall, relativeTo: .compound.bodySM)
                         .accessibilityLabel(L10n.a11yNotificationsOngoingCall)
@@ -162,38 +206,24 @@ struct HomeScreenRoomCell: View {
                 }
                 
                 if room.badges.isMentionShown {
-                    mentionIcon
+                    CompoundIcon(\.mention, size: .custom(15), relativeTo: .compound.bodyMD)
+                        .accessibilityLabel(L10n.a11yNotificationsNewMentions)
                 }
                 
-                if room.badges.isDotShown {
-                    if room.isHighlighted, room.badges.notificationCount > 0 {
-                        NotificationCountBadge(count: Int(clamping: room.badges.notificationCount))
-                            .accessibilityLabel(L10n.a11yNotificationsNewMessages)
-                            .accessibilityValue(room.badges.notificationCount.formatted())
-                    } else {
-                        Circle()
-                            .frame(width: 12, height: 12)
-                            .accessibilityLabel(L10n.a11yNotificationsNewMessages)
-                    }
+                switch presentation.unreadBadge {
+                case .count(let count):
+                    NotificationCountBadge(count: Int(clamping: count))
+                        .accessibilityLabel(L10n.a11yNotificationsNewMessages)
+                        .accessibilityValue(count.formatted())
+                case .dot:
+                    Circle()
+                        .frame(width: 12, height: 12)
+                        .accessibilityLabel(L10n.a11yNotificationsNewMessages)
+                case .none:
+                    EmptyView()
                 }
             }
-            .foregroundStyle(room.isHighlighted ? JelementStyle.accent : Color.compound.iconQuaternary)
-        }
-    }
-    
-    private var mentionIcon: some View {
-        CompoundIcon(\.mention, size: .custom(15), relativeTo: .compound.bodyMD)
-            .accessibilityLabel(L10n.a11yNotificationsNewMentions)
-    }
-    
-    @ViewBuilder
-    private var lastMessage: some View {
-        if typing?.showsIndicator(for: room) == true {
-            InboxTypingIndicator()
-        } else if let displayedLastMessage = room.displayedLastMessage {
-            Text(displayedLastMessage)
-                .font(.compound.bodyMD)
-                .lastMessageFormatting(hasFailed: room.lastMessageState == .failed)
+            .foregroundStyle(room.isHighlighted ? JelementStyle.accent : (minimal ? Color.compound.iconSecondary : Color.compound.iconQuaternary))
         }
     }
 }
@@ -240,6 +270,16 @@ struct HomeScreenRoomCell_Previews: PreviewProvider, TestablePreview {
                 .redacted(reason: .placeholder)
         }
         .previewDisplayName("Generic")
+        
+        VStack(spacing: 0) {
+            ForEach(lastMessageStateRooms + Array(notificationsStateRooms.prefix(4))) { room in
+                HomeScreenRoomCell(room: room, isSelected: false, mediaProvider: MediaProviderMock(.init())) { _ in }
+            }
+            HomeScreenRoomCell(room: .placeholder(), isSelected: false, mediaProvider: MediaProviderMock(.init())) { _ in }
+                .redacted(reason: .placeholder)
+        }
+        .environment(\.inboxPreferences, .init(usesMinimalInbox: true))
+        .previewDisplayName("Minimal inbox")
         
         VStack(spacing: 0) {
             ForEach(notificationsStateRooms) { room in

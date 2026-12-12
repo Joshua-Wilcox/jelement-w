@@ -18,6 +18,7 @@ struct HomeScreenContent: View {
     
     var body: some View {
         roomList
+            .environment(\.inboxPreferences, context.viewState.preferences)
             .sentryTrace("\(Self.self)")
     }
     
@@ -60,7 +61,6 @@ struct HomeScreenContent: View {
                                     .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
                             } else {
                                 HomeScreenRoomList(context: context)
-                                    .environment(\.showsInboxNetworkBadges, context.viewState.preferences.showsNetworkBadges)
                                     .accessibilityAddTraits(.updatesFrequently)
                             }
                         } header: {

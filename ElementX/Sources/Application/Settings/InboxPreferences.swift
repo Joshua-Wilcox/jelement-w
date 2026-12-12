@@ -24,8 +24,13 @@ nonisolated struct InboxPreferences: Codable, Equatable, Sendable {
     var allowsFullSwipe = true
     var showsPinnedChats = true
     var showsNetworkBadges = true
+    var usesMinimalInbox = false
     
-    init() { }
+    var displaysNetworkBadges: Bool { showsNetworkBadges && !usesMinimalInbox }
+    
+    init(usesMinimalInbox: Bool = false) {
+        self.usesMinimalInbox = usesMinimalInbox
+    }
     
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -33,10 +38,11 @@ nonisolated struct InboxPreferences: Codable, Equatable, Sendable {
         trailingAction = (try? container.decode(InboxSwipeAction.self, forKey: .trailingAction)) ?? .archive
         allowsFullSwipe = (try? container.decode(Bool.self, forKey: .allowsFullSwipe)) ?? true
         showsPinnedChats = (try? container.decode(Bool.self, forKey: .showsPinnedChats)) ?? true
+        usesMinimalInbox = (try? container.decode(Bool.self, forKey: .usesMinimalInbox)) ?? false
         showsNetworkBadges = (try? container.decode(Bool.self, forKey: .showsNetworkBadges)) ?? true
     }
     
     private enum CodingKeys: String, CodingKey {
-        case leadingAction, trailingAction, allowsFullSwipe, showsPinnedChats, showsNetworkBadges
+        case leadingAction, trailingAction, allowsFullSwipe, showsPinnedChats, showsNetworkBadges, usesMinimalInbox
     }
 }

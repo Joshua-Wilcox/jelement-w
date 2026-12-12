@@ -16,12 +16,14 @@ struct InboxPreferencesTests {
         let settings = AppSettings(store: store)
         #expect(settings.inboxPreferences == InboxPreferences())
         
+        settings.inboxPreferences.usesMinimalInbox = true
         settings.inboxPreferences.leadingAction = .lowPriority
         settings.inboxPreferences.trailingAction = .mute
         settings.inboxPreferences.allowsFullSwipe = false
         settings.inboxPreferences.showsPinnedChats = false
         
         let restored = AppSettings(store: store).inboxPreferences
+        #expect(restored.usesMinimalInbox)
         #expect(restored.leadingAction == .lowPriority)
         #expect(restored.trailingAction == .mute)
         #expect(!restored.allowsFullSwipe)
@@ -34,11 +36,30 @@ struct InboxPreferencesTests {
         let data = Data(#"{"leadingAction":"futureAction","trailingAction":"none","showsPinnedChats":false}"#.utf8)
         let preferences = try JSONDecoder().decode(InboxPreferences.self, from: data)
         
+        #expect(!preferences.usesMinimalInbox)
+        #expect(preferences.displaysNetworkBadges)
         #expect(preferences.leadingAction == .readState)
         #expect(preferences.trailingAction == .none)
         #expect(!preferences.showsPinnedChats)
         #expect(preferences.allowsFullSwipe)
         #expect(preferences.showsNetworkBadges)
+    }
+    
+    @Test("Minimal inbox temporarily hides badges without changing the saved choice", arguments: [true, false])
+    func minimalInbox(badges: Bool) {
+        let settings = AppSettings.volatile()
+        settings.inboxPreferences.showsNetworkBadges = badges
+        let viewModel = InboxPreferencesScreenViewModel(appSettings: settings, supportsArchive: true)
+        #expect(!viewModel.context.usesMinimalInbox)
+        #expect(viewModel.context.showsNetworkBadges == badges)
+        
+        viewModel.context.usesMinimalInbox = true
+        #expect(settings.inboxPreferences.usesMinimalInbox)
+        #expect(!viewModel.context.showsNetworkBadges)
+        #expect(settings.inboxPreferences.showsNetworkBadges == badges)
+        
+        viewModel.context.usesMinimalInbox = false
+        #expect(viewModel.context.showsNetworkBadges == badges)
     }
     
     @Test("Archive has a usable fallback on other accounts without changing the stored choice")

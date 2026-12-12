@@ -54,6 +54,8 @@
 "screen_inbox_preferences_full_swipe_ios" = "Allow full swipe";
 "screen_inbox_preferences_swipe_actions_ios" = "Swipe actions";
 "screen_inbox_preferences_swipe_footer_ios" = "Swipe a chat to reveal an action. Hold a chat to open its menu.";
+"screen_inbox_preferences_minimal_ios" = "Minimal inbox";
+"screen_inbox_preferences_minimal_footer_ios" = "Hide message and draft previews, typing indicators, times and network badges. A dot replaces unread counts.";
 "screen_inbox_preferences_show_pins_ios" = "Pinned chats at the top";
 "screen_inbox_preferences_show_network_badges_ios" = "Network badges";
 "screen_inbox_preferences_read_state_ios" = "Read or unread";

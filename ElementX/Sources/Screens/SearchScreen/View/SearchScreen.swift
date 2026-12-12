@@ -319,13 +319,14 @@ private struct SearchScreenRoomCell: View {
                 avatar
                 
                 ZStack(alignment: .leading) {
-                    SearchScreenRowHeightPlaceholder()
+                    if !room.isMinimal { SearchScreenRowHeightPlaceholder() }
                     
                     VStack(alignment: .leading, spacing: 2) {
                         Text(room.title)
                             .font(.compound.bodyLGSemibold)
                             .foregroundStyle(.compound.textPrimary)
-                            .lineLimit(1)
+                            .lineLimit(room.isMinimal && dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .multilineTextAlignment(.leading)
                         
                         if !room.description.isEmpty {
                             Text(room.description)
@@ -337,12 +338,19 @@ private struct SearchScreenRoomCell: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 
+                if room.showsUnreadDot {
+                    Circle()
+                        .fill(JelementStyle.accent)
+                        .frame(width: 12, height: 12)
+                        .accessibilityLabel(L10n.a11yNotificationsNewMessages)
+                }
+                
                 if let onRemove {
                     SearchScreenRemoveBreadcrumbButton(action: onRemove)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, room.isMinimal ? 6 : 12)
         }
         .buttonStyle(SearchScreenRoomCellButtonStyle(isSelected: isSelected))
         .accessibilityIdentifier(A11yIdentifiers.searchScreen.roomName(room.title))
@@ -642,6 +650,10 @@ struct SearchScreen_Previews: PreviewProvider, TestablePreview {
                                                       userSession: UserSessionMock(.init(clientProxy: makeClientProxy())),
                                                       userIndicatorController: UserIndicatorControllerMock(),
                                                       initialSearchQuery: "Foundation")
+    static let minimalViewModel = SearchScreenViewModel(roomSummaryProvider: RoomSummaryProviderMock(.init(state: .loaded(.mockRooms))),
+                                                        userSession: UserSessionMock(.init(clientProxy: makeClientProxy(), userSettings: makeUserSettings(breadcrumbs: [], minimal: true))),
+                                                        userIndicatorController: UserIndicatorControllerMock(),
+                                                        initialSearchQuery: "Foundation")
     static let messagesViewModel = SearchScreenViewModel(roomSummaryProvider: RoomSummaryProviderMock(.init(state: .loaded([]))),
                                                          userSession: UserSessionMock(.init(clientProxy: makeClientProxy(searchService: makeSearchService(results: .mockResults)))),
                                                          userIndicatorController: UserIndicatorControllerMock(),
@@ -684,6 +696,11 @@ struct SearchScreen_Previews: PreviewProvider, TestablePreview {
         .previewDisplayName("Rooms")
         
         ElementNavigationStack {
+            SearchScreen(context: minimalViewModel.context)
+        }
+        .previewDisplayName("Minimal chats")
+        
+        ElementNavigationStack {
             SearchScreen(context: messagesViewModel.context)
         }
         .previewDisplayName("Messages")
@@ -702,8 +719,9 @@ struct SearchScreen_Previews: PreviewProvider, TestablePreview {
         return mock
     }
     
-    private static func makeUserSettings(breadcrumbs: [SearchBreadcrumb]) -> UserSettings {
+    private static func makeUserSettings(breadcrumbs: [SearchBreadcrumb], minimal: Bool = false) -> UserSettings {
         let userSettings = UserSettings.mock()
+        userSettings.app.inboxPreferences.usesMinimalInbox = minimal
         userSettings.account.searchBreadcrumbs = breadcrumbs
         return userSettings
     }

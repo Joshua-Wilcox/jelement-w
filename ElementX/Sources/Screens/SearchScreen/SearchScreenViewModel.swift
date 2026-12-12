@@ -51,6 +51,18 @@ class SearchScreenViewModel: SearchScreenViewModelType, SearchScreenViewModelPro
             }
             .store(in: &cancellables)
         
+        userSettings.app.inboxPreferencesPublisher
+            .map(\.usesMinimalInbox)
+            .combineLatest(userSettings.account.showAllRoomListActivityPublisher)
+            .removeDuplicates { $0 == $1 }
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                applyRoomPresentation(to: self.roomSummaryProvider.roomListPublisher.value)
+            }
+            .store(in: &cancellables)
+        
         searchService.resultsPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] results in
@@ -246,7 +258,13 @@ class SearchScreenViewModel: SearchScreenViewModelType, SearchScreenViewModelPro
     private func updateRooms(with summaries: [RoomSummary]) {
         // The list has caught up with the current filter, so we're no longer waiting on results.
         state.isLoadingRooms = false
-        state.rooms = summaries.map(SearchScreenRoom.init)
+        applyRoomPresentation(to: summaries)
+    }
+    
+    private func applyRoomPresentation(to summaries: [RoomSummary]) {
+        let minimal = userSettings.app.inboxPreferences.usesMinimalInbox
+        let showAllActivity = userSettings.account.showAllRoomListActivity
+        state.rooms = summaries.map { SearchScreenRoom($0, minimal: minimal, showAllActivity: showAllActivity) }
     }
     
     /// The actual range values don't matter as long as they contain the lower

@@ -103,6 +103,7 @@ struct HomeScreenPinnedChats<Actions: View>: View {
 }
 
 private struct HomeScreenPinnedChatCell: View {
+    @Environment(\.inboxPreferences) private var preferences
     @Environment(InboxTypingViewport.self) private var typing: InboxTypingViewport?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
@@ -111,6 +112,8 @@ private struct HomeScreenPinnedChatCell: View {
     let isSelected: Bool
     let mediaProvider: MediaProviderProtocol?
     let action: () -> Void
+    
+    private var presentation: InboxRowPresentation { .init(room: room, preferences: preferences) }
     
     private var avatarDiameter: CGFloat {
         dynamicTypeSize.isAccessibilitySize ? 54 : JelementStyle.Inbox.pinnedAvatar
@@ -138,7 +141,7 @@ private struct HomeScreenPinnedChatCell: View {
                         }
                     }
                     .overlay(alignment: .topLeading) {
-                        if dynamicTypeSize <= .large {
+                        if !preferences.usesMinimalInbox, dynamicTypeSize <= .large {
                             teaser
                                 .frame(width: 100, alignment: .leading)
                                 .offset(x: -8, y: -9)
@@ -151,9 +154,15 @@ private struct HomeScreenPinnedChatCell: View {
                             .font(.compound.bodySMSemibold)
                             .foregroundStyle(.compound.textPrimary)
                             .lineLimit(large ? nil : 2)
-                        indicators
+                        if !preferences.usesMinimalInbox { indicators }
                     }
-                    if dynamicTypeSize > .large {
+                    if preferences.usesMinimalInbox {
+                        HStack(spacing: 4) {
+                            InboxRoomIndicators(presentation: presentation)
+                            muteIcon
+                        }
+                    }
+                    if !preferences.usesMinimalInbox, dynamicTypeSize > .large {
                         teaser
                     }
                 }
@@ -175,13 +184,13 @@ private struct HomeScreenPinnedChatCell: View {
     
     @ViewBuilder
     private var teaser: some View {
-        if typing?.showsIndicator(for: room) == true {
+        if presentation.showsTyping(in: typing) {
             InboxTypingIndicator(compact: true)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 8)
                 .background(.regularMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-        } else if room.badges.isDotShown || room.draft != nil, let message = room.displayedLastMessage, !message.characters.isEmpty {
+        } else if room.badges.isDotShown || room.draft != nil, let message = presentation.message, !message.characters.isEmpty {
             Text(String(message.characters.prefix(80)))
                 .font(dynamicTypeSize <= .large ? .compound.bodyXS : .compound.bodySM)
                 .foregroundStyle(.compound.textPrimary)
@@ -212,12 +221,17 @@ private struct HomeScreenPinnedChatCell: View {
                         .accessibilityLabel(L10n.a11yNotificationsNewMentions)
                 }
                 unreadBadge
-                if room.badges.isMuteShown {
-                    CompoundIcon(\.notificationsOffSolid, size: .xSmall, relativeTo: .compound.bodySM)
-                        .foregroundStyle(.compound.iconSecondary)
-                        .accessibilityLabel(L10n.a11yNotificationsMuted)
-                }
+                muteIcon
             }
+        }
+    }
+    
+    @ViewBuilder
+    private var muteIcon: some View {
+        if room.badges.isMuteShown {
+            CompoundIcon(\.notificationsOffSolid, size: .xSmall, relativeTo: .compound.bodySM)
+                .foregroundStyle(.compound.iconSecondary)
+                .accessibilityLabel(L10n.a11yNotificationsMuted)
         }
     }
     
@@ -244,6 +258,9 @@ struct HomeScreenPinnedChats_Previews: PreviewProvider, TestablePreview {
     static var previews: some View {
         content
             .previewDisplayName("Pinned chats")
+        content
+            .environment(\.inboxPreferences, .init(usesMinimalInbox: true))
+            .previewDisplayName("Minimal pins")
         content
             .frame(width: 320)
             .previewDisplayName("Narrow phone")

@@ -85,9 +85,14 @@ struct SearchScreenRoom: Identifiable, Equatable {
     let description: String
     let avatar: RoomAvatar
     
-    init(_ summary: RoomSummary) {
+    let isMinimal: Bool
+    let showsUnreadDot: Bool
+    
+    init(_ summary: RoomSummary, minimal: Bool = false, showAllActivity: Bool = true) {
+        isMinimal = minimal
+        showsUnreadDot = minimal && summary.showsUnreadIndicator(showAllActivity: showAllActivity)
         let identifier = if summary.isDirect {
-            summary.heroes.first?.id ?? summary.canonicalAlias
+            minimal ? nil : (summary.heroes.first?.id ?? summary.canonicalAlias)
         } else {
             summary.canonicalAlias
         }

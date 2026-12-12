@@ -38,8 +38,13 @@ struct InboxPreferencesScreenViewStateBindings {
         set { appSettings.inboxPreferences.showsPinnedChats = newValue }
     }
     
+    var usesMinimalInbox: Bool {
+        get { appSettings.inboxPreferences.usesMinimalInbox }
+        set { appSettings.inboxPreferences.usesMinimalInbox = newValue }
+    }
+    
     var showsNetworkBadges: Bool {
-        get { appSettings.inboxPreferences.showsNetworkBadges }
+        get { appSettings.inboxPreferences.displaysNetworkBadges }
         set { appSettings.inboxPreferences.showsNetworkBadges = newValue }
     }
     

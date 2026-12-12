@@ -115,6 +115,7 @@ enum A11yIdentifiers {
     }
     
     struct HomeScreen {
+        let minimalInbox = "home_screen-minimal_inbox"
         let inboxPreferences = "home_screen-inbox_preferences"
         let folderMenu = "home_screen-folder_menu"
         let labelName = "home_screen-label_name"

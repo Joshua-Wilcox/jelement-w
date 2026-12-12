@@ -17,6 +17,15 @@ struct InboxPreferencesScreen: View {
     var body: some View {
         Form {
             Section {
+                ListRow(label: .plain(title: UntranslatedL10n.screenInboxPreferencesMinimalIos),
+                        kind: .toggle($context.usesMinimalInbox))
+                    .accessibilityIdentifier(A11yIdentifiers.homeScreen.minimalInbox)
+            } footer: {
+                Text(UntranslatedL10n.screenInboxPreferencesMinimalFooterIos)
+                    .compoundListSectionFooter()
+            }
+            
+            Section {
                 let left = UntranslatedL10n.screenInboxPreferencesSwipeLeftIos
                 let right = UntranslatedL10n.screenInboxPreferencesSwipeRightIos
                 directionPicker(layoutDirection == .leftToRight ? right : left, selection: $context.leadingAction)
@@ -36,6 +45,7 @@ struct InboxPreferencesScreen: View {
                         kind: .toggle($context.showsPinnedChats))
                 ListRow(label: .plain(title: UntranslatedL10n.screenInboxPreferencesShowNetworkBadgesIos),
                         kind: .toggle($context.showsNetworkBadges))
+                    .disabled(context.usesMinimalInbox)
             } footer: {
                 Text(UntranslatedL10n.screenInboxPreferencesDeviceFooterIos)
                     .compoundListSectionFooter()
@@ -103,6 +113,8 @@ struct InboxPreferencesScreen_Previews: PreviewProvider, TestablePreview {
     static var previews: some View {
         content(supportsArchive: true)
             .previewDisplayName("Inbox preferences")
+        content(supportsArchive: true, minimal: true)
+            .previewDisplayName("Minimal inbox")
         content(supportsArchive: false)
             .preferredColorScheme(.dark)
             .previewDisplayName("Inbox preferences without archive")
@@ -111,8 +123,10 @@ struct InboxPreferencesScreen_Previews: PreviewProvider, TestablePreview {
             .previewDisplayName("Inbox preferences large text")
     }
     
-    private static func content(supportsArchive: Bool) -> some View {
-        let viewModel = InboxPreferencesScreenViewModel(appSettings: .volatile(), supportsArchive: supportsArchive)
+    private static func content(supportsArchive: Bool, minimal: Bool = false) -> some View {
+        let settings = AppSettings.volatile()
+        settings.inboxPreferences.usesMinimalInbox = minimal
+        let viewModel = InboxPreferencesScreenViewModel(appSettings: settings, supportsArchive: supportsArchive)
         return ElementNavigationStack {
             InboxPreferencesScreen(context: viewModel.context)
         }
