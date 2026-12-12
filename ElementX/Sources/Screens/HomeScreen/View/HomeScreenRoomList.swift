@@ -11,6 +11,7 @@ import SwiftUI
 struct HomeScreenRoomList: View {
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     
+    @State private var openRoomID: String?
     @ObservedObject var context: HomeScreenViewModel.Context
     
     var body: some View {
@@ -55,6 +56,8 @@ struct HomeScreenRoomList: View {
         case .room:
             let isSelected = context.viewState.selectedRoomID == room.id
             
+            let state = context.viewState
+            let pending = state.pendingRoomActions.contains(room.id) || state.pendingTagRoomIDs.contains(room.id) || state.archive.busyRoomIDs.contains(room.id)
             HomeScreenRoomCell(room: room,
                                isSelected: isSelected,
                                mediaProvider: context.mediaProvider,
@@ -64,18 +67,63 @@ struct HomeScreenRoomList: View {
                 })
                 .contextMenu { actions(room) }
                 .accessibilityActions { actions(room) }
+                .modifier(InboxRowSwipeActions(openRoomID: $openRoomID,
+                                               roomID: room.id,
+                                               leading: swipeAction(state.preferences.leadingAction, room: room),
+                                               trailing: swipeAction(state.preferences.trailingAction, room: room),
+                                               allowsFullSwipe: state.preferences.allowsFullSwipe,
+                                               isEnabled: !pending))
+        }
+    }
+    
+    private func swipeAction(_ preference: InboxSwipeAction, room: HomeScreenRoom) -> InboxRowAction? {
+        let state = context.viewState
+        switch preference.availableAction(supportsArchive: state.supportsArchive) {
+        case .none:
+            return nil
+        case .readState:
+            let read = room.badges.isDotShown
+            return .init(title: read ? L10n.screenRoomlistMarkAsRead : L10n.screenRoomlistMarkAsUnread,
+                         icon: read ? \.markAsRead : \.markAsUnread, tint: JelementStyle.accentFill) {
+                context.send(viewAction: read ? .markRoomAsRead(roomIdentifier: room.id) : .markRoomAsUnread(roomIdentifier: room.id))
+            }
+        case .favourite:
+            return .init(title: room.isFavourite ? L10n.actionUnpin : L10n.actionPin,
+                         icon: room.isFavourite ? \.unpin : \.pin, tint: .indigo) {
+                context.send(viewAction: .markRoomAsFavourite(roomIdentifier: room.id, isFavourite: !room.isFavourite))
+            }
+        case .lowPriority:
+            guard state.lowPriorityEnabled else { return nil }
+            return .init(title: room.isLowPriority ? UntranslatedL10n.screenRoomlistMoveToInbox : UntranslatedL10n.screenRoomlistMoveToLowPriority,
+                         icon: room.isLowPriority ? \.arrowUp : \.arrowDown, tint: .gray) {
+                context.send(viewAction: .setLowPriority(roomID: room.id, isLowPriority: !room.isLowPriority))
+            }
+        case .mute:
+            return .init(title: room.badges.isMuteShown ? L10n.commonUnmute : L10n.commonMute,
+                         icon: room.badges.isMuteShown ? \.notifications : \.notificationsOff, tint: .indigo) {
+                context.send(viewAction: .setMuted(roomID: room.id, muted: !room.badges.isMuteShown))
+            }
+        case .archive:
+            let restore = state.archive.archivedRoomIDs.contains(room.id)
+            return .init(title: restore ? UntranslatedL10n.screenRoomlistRestoreIos : UntranslatedL10n.screenRoomlistArchiveIos,
+                         icon: restore ? \.arrowUp : \.folder, tint: JelementStyle.accentFill) {
+                context.send(viewAction: .archive(roomID: room.id, restore: restore))
+            }
+        }
+    }
+    
+    private func actionButton(_ action: InboxRowAction) -> some View {
+        Button(action: action.perform) {
+            Label(action.title, icon: action.icon)
         }
     }
     
     @ViewBuilder
     private func actions(_ room: HomeScreenRoom) -> some View {
-        Button {
-            context.send(viewAction: room.badges.isDotShown ? .markRoomAsRead(roomIdentifier: room.id) : .markRoomAsUnread(roomIdentifier: room.id))
-        } label: {
-            Label(room.badges.isDotShown ? L10n.screenRoomlistMarkAsRead : L10n.screenRoomlistMarkAsUnread,
-                  icon: room.badges.isDotShown ? \.markAsRead : \.markAsUnread)
+        if let read = swipeAction(.readState, room: room) {
+            actionButton(read)
+                .disabled(context.viewState.pendingRoomActions.contains(room.id))
         }
-        .disabled(context.viewState.pendingRoomActions.contains(room.id))
         
         if context.viewState.supportsArchive {
             let archived = context.viewState.archive.archivedRoomIDs.contains(room.id)
@@ -87,6 +135,10 @@ struct HomeScreenRoomList: View {
             }
             .disabled(context.viewState.pendingRoomActions.contains(room.id) || context.viewState.pendingTagRoomIDs.contains(room.id) ||
                 context.viewState.archive.busyRoomIDs.contains(room.id))
+        }
+        if let mute = swipeAction(.mute, room: room) {
+            actionButton(mute)
+                .disabled(context.viewState.pendingRoomActions.contains(room.id))
         }
         if !room.isTombstoned, !context.viewState.labelReadError {
             Menu {
@@ -116,20 +168,11 @@ struct HomeScreenRoomList: View {
         }
         
         Group {
-            Button {
-                context.send(viewAction: .markRoomAsFavourite(roomIdentifier: room.id, isFavourite: !room.isFavourite))
-            } label: {
-                Label(room.isFavourite ? L10n.actionUnpin : L10n.actionPin,
-                      icon: room.isFavourite ? \.unpin : \.pin)
+            if let pin = swipeAction(.favourite, room: room) {
+                actionButton(pin)
             }
-            
-            if context.viewState.lowPriorityEnabled {
-                Button {
-                    context.send(viewAction: .setLowPriority(roomID: room.id, isLowPriority: !room.isLowPriority))
-                } label: {
-                    Label(room.isLowPriority ? UntranslatedL10n.screenRoomlistMoveToInbox : UntranslatedL10n.screenRoomlistMoveToLowPriority,
-                          icon: room.isLowPriority ? \.arrowUp : \.arrowDown)
-                }
+            if let priority = swipeAction(.lowPriority, room: room) {
+                actionButton(priority)
             }
         }
         .disabled(context.viewState.pendingRoomActions.contains(room.id) || context.viewState.pendingTagRoomIDs.contains(room.id))

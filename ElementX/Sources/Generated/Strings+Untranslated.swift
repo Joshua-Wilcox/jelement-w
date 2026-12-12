@@ -182,6 +182,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistArchivePermissionIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_permission_ios") }
   /// Too many changes. Please try again in a moment.
   internal static var screenRoomlistArchiveRateLimitIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_rate_limit_ios") }
+  /// Muting would replace this chat’s custom notification settings. You can change them in chat settings.
+  internal static var screenRoomlistCustomNotificationsDetailIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_custom_notifications_detail_ios") }
+  /// Custom notifications
+  internal static var screenRoomlistCustomNotificationsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_custom_notifications_ios") }
   /// Draft:
   internal static var screenRoomlistDraftPrefixIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_draft_prefix_ios") }
   /// Touch and hold a chat and choose Archive to move it here.

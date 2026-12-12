@@ -267,6 +267,12 @@ struct SettingsScreen: View {
                     kind: .picker(selection: $context.appAppearance,
                                   items: AppAppearance.allCases.map { (title: $0.name, tag: $0) }))
             
+            ListRow(label: .default(title: UntranslatedL10n.screenInboxPreferencesTitleIos, icon: \.chat),
+                    kind: .navigationLink {
+                        context.send(viewAction: .inboxPreferences)
+                    })
+                    .accessibilityIdentifier(A11yIdentifiers.homeScreen.inboxPreferences)
+            
             ListRow(label: .default(title: L10n.commonMediaUploadQuality,
                                     icon: \.image),
                     kind: .navigationLink {

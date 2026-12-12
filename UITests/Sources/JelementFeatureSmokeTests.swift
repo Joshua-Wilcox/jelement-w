@@ -173,6 +173,55 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
     
+    func testInboxSwipeAndMute() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")]
+        XCTAssertTrue(chat.waitForExistence(timeout: 20))
+        chat.swipeRight()
+        chat.press(forDuration: 1)
+        let unread = app.buttons["Mark as read"].firstMatch
+        XCTAssertTrue(unread.waitForExistence(timeout: Constants.timeout))
+        let mute = app.buttons["Mute"].firstMatch
+        XCTAssertTrue(mute.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Mute from Inbox")
+        mute.tap()
+        chat.press(forDuration: 1)
+        let unmute = app.buttons["Unmute"].firstMatch
+        XCTAssertTrue(unmute.waitForExistence(timeout: Constants.timeout))
+        unmute.tap()
+        chat.swipeLeft()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        let title = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        title.tap()
+        app.buttons["Archive"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        chat.swipeLeft()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        title.tap()
+        app.buttons["Inbox"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testInboxPreferencesNavigation() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let profile = app.buttons[A11yIdentifiers.homeScreen.userAvatar].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let settings = app.buttons[A11yIdentifiers.homeScreen.inboxPreferences].firstMatch
+        scrollToElement(settings, in: app)
+        settings.tap()
+        let pins = app.switches["Pinned chats at the top"].firstMatch
+        XCTAssertTrue(pins.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Inbox preferences")
+        pins.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons[A11yIdentifiers.settingsScreen.done].firstMatch.tap()
+        let first = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let second = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        XCTAssertTrue(first.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThanOrEqual(second.frame.minY, first.frame.maxY - 1)
+    }
+    
     func testNetworkAndLabelIntersection() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let networks = app.buttons["Networks"].firstMatch

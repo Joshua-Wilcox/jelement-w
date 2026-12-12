@@ -50,7 +50,7 @@ nonisolated struct RoomSummary {
     let unreadMessagesCount: UInt
     let unreadMentionsCount: UInt
     let unreadNotificationsCount: UInt
-    let notificationMode: RoomNotificationModeProxy?
+    var notificationMode: RoomNotificationModeProxy?
     let canonicalAlias: String?
     let alternativeAliases: Set<String>
     

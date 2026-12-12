@@ -56,6 +56,19 @@ struct InboxPreferencesTests {
         #expect(settings.inboxPreferences.trailingAction.availableAction(supportsArchive: true) == .archive)
     }
     
+    @Test("An unavailable Low Priority action is hidden without losing the saved preference")
+    func lowPriorityDisabled() {
+        let settings = AppSettings.volatile()
+        settings.inboxPreferences.leadingAction = .lowPriority
+        settings.lowPriorityFilterEnabled = false
+        let viewModel = InboxPreferencesScreenViewModel(appSettings: settings, supportsArchive: true)
+        #expect(!viewModel.context.viewState.availableActions.contains(.lowPriority))
+        #expect(viewModel.context.leadingAction == .none)
+        #expect(settings.inboxPreferences.leadingAction == .lowPriority)
+        settings.lowPriorityFilterEnabled = true
+        #expect(viewModel.context.leadingAction == .lowPriority)
+    }
+    
     @Test("Inbox controls update the stored preferences and can turn off either swipe")
     func preferenceBindings() {
         let settings = AppSettings.volatile()

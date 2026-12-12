@@ -10,7 +10,7 @@ struct InboxPreferencesScreenViewState: BindableState {
     var bindings: InboxPreferencesScreenViewStateBindings
     
     var availableActions: [InboxSwipeAction] {
-        InboxSwipeAction.allCases.filter { supportsArchive || $0 != .archive }
+        InboxSwipeAction.allCases.filter { bindings.available($0) == $0 }
     }
 }
 
@@ -19,12 +19,12 @@ struct InboxPreferencesScreenViewStateBindings {
     let supportsArchive: Bool
     
     var leadingAction: InboxSwipeAction {
-        get { appSettings.inboxPreferences.leadingAction.availableAction(supportsArchive: supportsArchive) }
+        get { available(appSettings.inboxPreferences.leadingAction) }
         set { appSettings.inboxPreferences.leadingAction = newValue }
     }
     
     var trailingAction: InboxSwipeAction {
-        get { appSettings.inboxPreferences.trailingAction.availableAction(supportsArchive: supportsArchive) }
+        get { available(appSettings.inboxPreferences.trailingAction) }
         set { appSettings.inboxPreferences.trailingAction = newValue }
     }
     
@@ -41,6 +41,11 @@ struct InboxPreferencesScreenViewStateBindings {
     var showsNetworkBadges: Bool {
         get { appSettings.inboxPreferences.showsNetworkBadges }
         set { appSettings.inboxPreferences.showsNetworkBadges = newValue }
+    }
+    
+    func available(_ action: InboxSwipeAction) -> InboxSwipeAction {
+        guard action != .lowPriority || appSettings.lowPriorityFilterEnabled else { return .none }
+        return action.availableAction(supportsArchive: supportsArchive)
     }
 }
 

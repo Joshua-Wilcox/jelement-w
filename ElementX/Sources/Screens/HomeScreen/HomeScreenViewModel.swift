@@ -311,6 +311,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 try await room.flagAsFavourite(isFavourite).get()
                 self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuFavouriteToggle)
             }
+        case .setMuted(let roomID, let muted):
+            setMuted(muted, roomID: roomID)
         case .setLowPriority(let roomID, let isLowPriority):
             performRoomAction(roomID, expectedTags: .lowPriority(isLowPriority)) { room in
                 try await room.setLowPriority(isLowPriority).get()
@@ -724,6 +726,33 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             provider.updateVisibleRange(usingIndex ? nil : range, visibleRoomIDs: ids.sorted())
         } else if let range {
             roomSummaryProvider.updateVisibleRange(range)
+        }
+    }
+    
+    private func setMuted(_ muted: Bool, roomID: String) {
+        performRoomAction(roomID) { [self] room in
+            let settings = userSession.clientProxy.notificationSettings
+            let info = room.infoPublisher.value
+            let encrypted = info.isEncrypted
+            let direct = info.activeMembersCount == 2
+            let current = try await settings.getNotificationSettings(roomId: roomID, isEncrypted: encrypted, isOneToOne: direct)
+            try Task.checkCancellation()
+            guard (current.mode == .mute) != muted else { return }
+            if muted, !current.isDefault {
+                state.bindings.alertInfo = .init(id: UUID(),
+                                                 title: UntranslatedL10n.screenRoomlistCustomNotificationsIos,
+                                                 message: UntranslatedL10n.screenRoomlistCustomNotificationsDetailIos,
+                                                 primaryButton: .init(title: L10n.commonSettings) { [weak self] in
+                                                     self?.actionsSubject.send(.presentRoomDetails(roomIdentifier: roomID))
+                                                 },
+                                                 secondaryButton: .init(title: L10n.actionCancel, role: .cancel, action: nil))
+                return
+            }
+            if muted {
+                try await settings.setNotificationMode(roomId: roomID, mode: .mute)
+            } else {
+                try await settings.unmuteRoom(roomId: roomID, isEncrypted: encrypted, isOneToOne: direct)
+            }
         }
     }
     
