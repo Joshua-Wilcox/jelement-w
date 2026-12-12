@@ -21,7 +21,10 @@ enum ReplyHistorySmokeFixture {
     static func makeFixture(appSettings: AppSettings, analytics: AnalyticsServiceProtocol) -> FeatureSmokeFixture {
         let userID = RoomMemberProxyMock.mockMe.userID
         let userSettings = appSettings.userSettings(for: userID)
-        let userSession = UserSessionMock(.init(userSettings: userSettings,
+        let client = ClientProxyMock(.init())
+        client.ignoredUsersPublisher = .init([])
+        let userSession = UserSessionMock(.init(clientProxy: client,
+                                                userSettings: userSettings,
                                                 contentScannerService: ContentScannerServiceMock(.init(scanResult: false))))
         let roomProxy = JoinedRoomProxyMock(.init(id: "smoke-reply-history",
                                                   name: "Weekend plans",

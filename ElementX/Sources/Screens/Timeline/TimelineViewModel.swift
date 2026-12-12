@@ -123,6 +123,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
             showFocusLoadingIndicator()
         }
         
+        refreshReplyHistoryVisibility()
         setupSubscriptions()
         setupDirectRoomSubscriptionsIfNeeded()
         
@@ -240,7 +241,13 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
             Task { await stopLiveLocationSharing() }
         case .showReplyHistory(let eventID):
             guard !state.messageSelection.isActive, state.timelineKind != .pinned else { return }
-            state.bindings.replyHistory = ReplyHistory(startID: eventID, room: roomProxy)
+            state.bindings.replyHistory = ReplyHistory(startID: eventID, room: roomProxy) { [weak self] history in
+                guard let self, state.bindings.replyHistory === history else { return nil }
+                var index = state.replyHistoryIndex
+                index.threadFocus = timelineController.timelineKind.isThread
+                index.ignoredUserIDs = ignoredUserIDsForReplyHistory()
+                return index
+            }
         case .focusOnEventID(let eventID):
             state.bindings.replyHistory = nil
             Task { await focusOnEvent(eventID: eventID) }
@@ -427,6 +434,16 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         }
     }
     
+    private func refreshReplyHistoryVisibility() {
+        state.replyHistoryIndex.ignoredUserIDs = ignoredUserIDsForReplyHistory()
+    }
+    
+    private func ignoredUserIDsForReplyHistory() -> Set<String>? {
+        userSession.clientProxy.ignoredUsersPublisher.value.map { ids in
+            Set(ids).union(roomProxy.membersPublisher.value.lazy.filter(\.isIgnored).map(\.userID))
+        }
+    }
+    
     private func updateMembers(_ members: [RoomMemberProxyProtocol]) {
         state.members = members.reduce(into: [String: RoomMemberState]()) { dictionary, member in
             dictionary[member.userID] = RoomMemberState(displayName: member.displayName,
@@ -472,6 +489,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
                         state.timelineState.paginationState = paginationState
                     }
                 case .isLive(let isLive):
+                    state.replyHistoryIndex.threadFocus = timelineController.timelineKind.isThread
                     if state.timelineState.isLive != isLive {
                         state.timelineState.isLive = isLive
                         
@@ -499,7 +517,15 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         
         roomProxy.membersPublisher
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.updateMembers($0) }
+            .sink { [weak self] in
+                self?.refreshReplyHistoryVisibility()
+                self?.updateMembers($0)
+            }
+            .store(in: &cancellables)
+        
+        userSession.clientProxy.ignoredUsersPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshReplyHistoryVisibility() }
             .store(in: &cancellables)
         
         roomProxy.typingMembersPublisher
@@ -957,7 +983,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         
         state.replyHistoryIndex = ReplyHistoryIndex(timelineItems,
                                                     preserving: state.replyHistoryIndex,
-                                                    threadFocus: state.timelineKind.isThread,
+                                                    threadFocus: timelineController.timelineKind.isThread,
                                                     composerReplyID: composerReplyID)
         state.timelineState.itemsDictionary = timelineItemsDictionary
         state.timelineState.recomputeReadMarkerUniqueID()
@@ -1401,8 +1427,10 @@ extension TimelineViewModel {
                      timelineController: TimelineControllerMock? = nil,
                      hasPredecessor: Bool = false,
                      contentScannerService: ContentScannerServiceProtocol? = nil,
-                     roomProxy: JoinedRoomProxyProtocol? = nil) -> TimelineViewModel {
+                     roomProxy: JoinedRoomProxyProtocol? = nil,
+                     ignoredUsersPublisher: CurrentValuePublisher<[String]?, Never> = .init([])) -> TimelineViewModel {
         let clientProxyMock = ClientProxyMock(.init())
+        clientProxyMock.ignoredUsersPublisher = ignoredUsersPublisher
         clientProxyMock.roomSummaryForAliasReturnValue = .mock(id: "!room:matrix.org", name: "Room")
         clientProxyMock.roomSummaryForIdentifierReturnValue = .mock(id: "!room:matrix.org", name: "Room", canonicalAlias: "#room:matrix.org")
         let roomProxy = roomProxy ?? JoinedRoomProxyMock(.init(name: "Preview room", predecessor: hasPredecessor ? .init(roomId: UUID().uuidString) : nil))

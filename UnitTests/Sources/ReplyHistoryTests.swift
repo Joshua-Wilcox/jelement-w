@@ -98,6 +98,25 @@ struct ReplyHistoryTests {
         #expect(room.loadOrFetchEventDetailsForCallsCount == 1)
     }
     
+    @Test("A mismatched response consumes a request without poisoning the expected event")
+    func mismatchedEvent() async throws {
+        let history = ReplyHistory(startID: "1", room: room)
+        let index = ReplyHistoryIndex()
+        let lookup = try #require(history.chain(in: index).lookup)
+        room.loadOrFetchEventDetailsForReturnValue = .success(Self.event("2", parent: "3"))
+        await history.load(lookup)
+        let chain = history.chain(in: index)
+        #expect(chain.entries.isEmpty)
+        #expect(!chain.unavailable)
+        let retry = try #require(chain.lookup)
+        #expect(retry.id == lookup.id)
+        #expect(retry != lookup)
+        room.loadOrFetchEventDetailsForReturnValue = .success(Self.event("1", parent: nil))
+        await history.load(retry)
+        #expect(history.chain(in: index).entries.map(\.id) == ["1"])
+        #expect(room.loadOrFetchEventDetailsForCallsCount == 2)
+    }
+    
     @Test("A fetched reply bridges a gap without displaying an unedited raw body")
     func offWindow() async throws {
         let history = ReplyHistory(startID: "$order", room: room)
@@ -170,6 +189,39 @@ struct ReplyHistoryTests {
         #expect(room.loadOrFetchEventDetailsForReceivedInvocations == ["1", "2", "3", "4", "4"])
     }
     
+    @Test("Cancelled requests exhaust the lookup budget even when no rows were added")
+    func cancelledPages() async throws {
+        let history = ReplyHistory(startID: "1", room: room)
+        let index = ReplyHistoryIndex()
+        room.loadOrFetchEventDetailsForClosure = { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return .failure(.eventNotFound)
+        }
+        #expect(!room.loadOrFetchEventDetailsForCalled)
+        for number in 1...32 {
+            let lookup = try #require(history.chain(in: index).lookup)
+            #expect(lookup.id == "1")
+            await Task { await history.load(lookup) }.value
+            await history.load(lookup)
+            #expect(room.loadOrFetchEventDetailsForCallsCount == number)
+            if number.isMultiple(of: 4), number < 32 {
+                let paused = history.chain(in: index)
+                #expect(paused.lookup == nil)
+                let page = try #require(paused.nextPage)
+                history.loadMore(page)
+                history.loadMore(page)
+            }
+        }
+        history.loadMore(32)
+        await history.load(.init(id: "1", generation: 32))
+        let exhausted = history.chain(in: index)
+        #expect(exhausted.truncated)
+        #expect(exhausted.entries.isEmpty)
+        #expect(exhausted.lookup == nil)
+        #expect(exhausted.nextPage == nil)
+        #expect(room.loadOrFetchEventDetailsForCallsCount == 32)
+    }
+    
     @Test("An off-window cycle stops without offering another page")
     func pagedCycle() async throws {
         let history = ReplyHistory(startID: "1", room: room)
@@ -231,6 +283,32 @@ struct ReplyHistoryTests {
         #expect(chain.entries.first?.body == L10n.errorMessageNotFound)
         #expect(chain.unavailable)
         #expect(chain.lookup == nil)
+    }
+    
+    @Test("Ignoring a loaded sender hides edited and redacted quotes across window changes")
+    func ignoredEdits() throws {
+        var items = messages
+        items[2].properties.isEdited = true
+        let quote = try #require(items[3].properties.replyDetails)
+        let history = ReplyHistory(startID: "$coffee", room: room)
+        var index = ReplyHistoryIndex(items)
+        let edited = try #require(history.chain(in: index).entries.dropFirst().first)
+        #expect(edited.edited)
+        #expect(edited.senderID == items[2].sender.id)
+        #expect(edited.sender != edited.senderID)
+        index.ignoredUserIDs = [items[2].sender.id]
+        let detached = ReplyHistoryIndex([items[3]], preserving: index, composerReplyID: "$platform")
+        items[3].properties.replyDetails = .loaded(sender: items[2].sender, eventID: "$platform", eventContent: .redacted)
+        let redacted = ReplyHistoryIndex([items[3]], preserving: detached)
+        for current in [index, detached, redacted] {
+            let chain = history.chain(in: current)
+            #expect(chain.entries.map(\.id) == ["$coffee"])
+            #expect(chain.unavailable)
+            #expect(chain.lookup == nil)
+            #expect(current.loadedCount(from: "$coffee") == nil)
+            #expect(!current.canExpand("$platform"))
+            #expect(current.currentQuote(quote) == .error(eventID: "$platform", message: L10n.errorMessageNotFound))
+        }
     }
     
     @Test("A fetched threaded event never supplies a fallback parent")
@@ -337,7 +415,7 @@ struct ReplyHistoryTests {
         return history.chain(in: index)
     }
     
-    private static func event(_ id: String, parent: String?) -> TimelineEventSDKMock {
+    fileprivate static func event(_ id: String, parent: String?) -> TimelineEventSDKMock {
         let event = TimelineEventSDKMock()
         event.eventIdReturnValue = id
         event.senderIdReturnValue = "@alice:matrix.org"
@@ -349,6 +427,102 @@ struct ReplyHistoryTests {
 }
 
 extension TimelineViewModelTests {
+    @Test("Account updates hide cached metadata and block stale requests before members arrive")
+    func accountIgnoreChange() async throws {
+        let ignored = CurrentValueSubject<[String]?, Never>(nil)
+        let room = JoinedRoomProxyMock(.init(members: []))
+        let timeline = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: [])),
+                                              roomProxy: room, ignoredUsersPublisher: ignored.asCurrentValuePublisher())
+        timeline.context.send(viewAction: .showReplyHistory("1"))
+        let history = try #require(timeline.context.replyHistory)
+        #expect(history.chain(in: timeline.state.replyHistoryIndex).lookup == nil)
+        let ready = deferFulfillment(timeline.context.$viewState) { $0.replyHistoryIndex.canExpand("1") }
+        ignored.send([])
+        try await ready.fulfill()
+        let lookup = try #require(history.chain(in: timeline.state.replyHistoryIndex).lookup)
+        room.loadOrFetchEventDetailsForReturnValue = .success(ReplyHistoryTests.event("1", parent: "2"))
+        await history.load(lookup)
+        let visible = history.chain(in: timeline.state.replyHistoryIndex)
+        #expect(visible.entries.first?.senderID == "@alice:matrix.org")
+        let stale = try #require(visible.lookup)
+        let hidden = deferFulfillment(timeline.context.$viewState) { $0.replyHistoryIndex.ignoredUserIDs == ["@alice:matrix.org"] }
+        ignored.send(["@alice:matrix.org"])
+        try await hidden.fulfill()
+        let chain = history.chain(in: timeline.state.replyHistoryIndex)
+        #expect(chain.entries.isEmpty)
+        #expect(chain.lookup == nil)
+        #expect(chain.unavailable)
+        await history.load(stale)
+        #expect(room.loadOrFetchEventDetailsForCallsCount == 1)
+        let restored = deferFulfillment(timeline.context.$viewState) { $0.replyHistoryIndex.ignoredUserIDs == [] }
+        ignored.send([])
+        try await restored.fulfill()
+        let retry = try #require(history.chain(in: timeline.state.replyHistoryIndex).lookup)
+        room.loadOrFetchEventDetailsForReturnValue = .success(ReplyHistoryTests.event("2", parent: nil))
+        await history.load(retry)
+        #expect(history.chain(in: timeline.state.replyHistoryIndex).entries.map(\.id) == ["1", "2"])
+    }
+    
+    @Test("A room member becoming ignored hides loaded ancestors with an empty account list")
+    func memberIgnoreChange() async throws {
+        let items = ReplyHistorySmokeFixture.messages
+        let room = JoinedRoomProxyMock(.init(members: []))
+        let members = CurrentValueSubject<[RoomMemberProxyProtocol], Never>([])
+        room.membersPublisher = members.asCurrentValuePublisher()
+        let timeline = TimelineViewModel.mock(timelineController: .init(.init(timelineItems: items)), roomProxy: room)
+        timeline.context.send(viewAction: .showReplyHistory("$coffee"))
+        let history = try #require(timeline.context.replyHistory)
+        #expect(history.chain(in: timeline.state.replyHistoryIndex).entries.count == 4)
+        let hidden = deferFulfillment(timeline.context.$viewState) { !$0.replyHistoryIndex.canExpand("$platform") }
+        members.send([RoomMemberProxyMock(with: .init(userID: items[2].sender.id, membership: .join, isIgnored: true))])
+        try await hidden.fulfill()
+        let chain = history.chain(in: timeline.state.replyHistoryIndex)
+        #expect(chain.entries.map(\.id) == ["$coffee"])
+        #expect(chain.unavailable)
+        #expect(chain.lookup == nil)
+    }
+    
+    @Test("A lookup invalidated by a focus change can be retried on returning to its thread")
+    func staleThreadLookup() async throws {
+        var item = ReplyHistorySmokeFixture.messages[2]
+        item.properties.isThreaded = true
+        let room = JoinedRoomProxyMock(.init())
+        let controller = TimelineControllerMock(.init(timelineKind: .thread(rootEventID: "$station"), timelineItems: [item]))
+        let timeline = TimelineViewModel.mock(timelineController: controller, roomProxy: room)
+        timeline.context.send(viewAction: .showReplyHistory("$platform"))
+        let history = try #require(timeline.context.replyHistory)
+        let lookup = try #require(history.chain(in: timeline.state.replyHistoryIndex).lookup)
+        room.loadOrFetchEventDetailsForClosure = { _ in
+            await MainActor.run { controller.timelineKind = .detached }
+            return .failure(.eventNotFound)
+        }
+        await history.load(lookup)
+        controller.timelineKind = .thread(rootEventID: "$station")
+        let retry = try #require(history.chain(in: timeline.state.replyHistoryIndex).lookup)
+        #expect(retry.id == lookup.id)
+        #expect(retry != lookup)
+        room.loadOrFetchEventDetailsForClosure = nil
+        room.loadOrFetchEventDetailsForReturnValue = .success(ReplyHistoryTests.event("$time", parent: nil))
+        await history.load(retry)
+        #expect(history.chain(in: timeline.state.replyHistoryIndex).entries.last?.isMetadataOnly == true)
+        #expect(room.loadOrFetchEventDetailsForCallsCount == 2)
+    }
+    
+    @Test("A detached window opened from a thread stops at threaded links")
+    func detachedThreadHistory() async throws {
+        var items = ReplyHistorySmokeFixture.messages
+        items[2].properties.isThreaded = true
+        let controller = TimelineControllerMock(.init(timelineKind: .thread(rootEventID: "$station"), timelineItems: items))
+        let timeline = TimelineViewModel.mock(timelineController: controller)
+        #expect(timeline.state.replyHistoryIndex.loadedCount(from: "$order") == 5)
+        let detached = deferFulfillment(timeline.context.$viewState) { $0.replyHistoryIndex.loadedCount(from: "$order") == 3 }
+        controller.timelineKind = .detached
+        controller.callbacks.send(.updatedTimelineItems(timelineItems: items, isSwitchingTimelines: true))
+        try await detached.fulfill()
+        #expect(!timeline.state.replyHistoryIndex.canExpand("$platform", fromThreadedMessage: true))
+        #expect(timeline.state.replyHistoryIndex.entry(for: "$platform")?.parent == nil)
+    }
+    
     @Test("Jumping to an older ancestor closes history and preserves the composer reply and text")
     func replyHistoryJump() async throws {
         let items = ReplyHistorySmokeFixture.messages
