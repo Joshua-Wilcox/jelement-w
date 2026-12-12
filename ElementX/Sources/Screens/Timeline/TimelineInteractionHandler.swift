@@ -649,38 +649,48 @@ class TimelineInteractionHandler {
     // MARK: Other
     
     func displayEmojiPicker(for itemID: TimelineItemIdentifier) {
-        guard let timelineItem = timelineController.timelineItems.firstUsingStableID(itemID),
-              timelineItem.isReactable,
-              let eventTimelineItem = timelineItem as? EventBasedTimelineItemProtocol,
-              case .event = itemID else {
-            return
-        }
+        guard let eventTimelineItem = reactionTarget(for: itemID),
+              roomProxy.infoPublisher.value.powerLevels?.canOwnUser(sendMessage: .reaction) == true else { return }
         let selectedEmojis = Set(eventTimelineItem.properties.reactions.compactMap { $0.isHighlighted ? $0.key : nil })
         
         let (stream, continuation) = AsyncStream<EmojiPickerItem>.makeStream()
         actionsSubject.send(.displayEmojiPicker(selectedEmojis: selectedEmojis, continuation: continuation))
         
         emojiPickerCancellable = Task { [weak self] in
+            var currentID = eventTimelineItem.id
             for await item in stream {
                 guard let self, !Task.isCancelled,
-                      let current = timelineController.timelineItems.firstUsingStableID(itemID),
-                      current.id == itemID, current.isReactable else { return }
-                await toggleReaction(item.key, on: itemID)
+                      let current = reactionTarget(for: currentID),
+                      current.sender.id == eventTimelineItem.sender.id else { return }
+                currentID = current.id
+                await toggleReaction(item.key, on: currentID)
             }
         }
         .asCancellable()
     }
     
     func toggleReaction(_ key: String, on itemID: TimelineItemIdentifier) async {
-        guard case let .event(_, eventOrTransactionID) = itemID else { fatalError() }
+        guard let item = reactionTarget(for: itemID),
+              let eventOrTransactionID = item.id.eventOrTransactionID,
+              let powerLevels = roomProxy.infoPublisher.value.powerLevels else { return }
         
-        // Checked before toggling, the local echo would otherwise make an added reaction look like a removed one.
-        let item = timelineController.timelineItems.firstUsingStableID(itemID) as? EventBasedTimelineItemProtocol
-        if item?.properties.reactions.contains(where: { $0.key == key && $0.isHighlighted }) != true {
-            actionsSubject.send(.willAddReaction(key: key, itemID: itemID))
+        // Check before toggling, as the local echo would make an addition look like a removal.
+        if item.properties.reactions.contains(where: { $0.key == key && $0.isHighlighted }) {
+            guard powerLevels.canOwnUserRedactOwn() else { return }
+        } else {
+            guard powerLevels.canOwnUser(sendMessage: .reaction) else { return }
+            actionsSubject.send(.willAddReaction(key: key, itemID: item.id))
         }
         
         await timelineController.toggleReaction(key, to: eventOrTransactionID)
+    }
+    
+    private func reactionTarget(for itemID: TimelineItemIdentifier) -> EventBasedTimelineItemProtocol? {
+        let kind = timelineController.timelineKind
+        guard kind == .live || kind == .detached || kind.isThread,
+              let item = itemID.currentMenuItem(in: timelineController.timelineItems),
+              item.isReactable, !(item is StateRoomTimelineItem), !(item is EncryptedRoomTimelineItem) else { return nil }
+        return item
     }
     
     func processItemTap(_ itemID: TimelineItemIdentifier) async -> TimelineControllerAction {

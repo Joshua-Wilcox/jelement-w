@@ -11,6 +11,7 @@ import Foundation
 struct TimelineItemMenuActionProvider {
     let timelineItem: RoomTimelineItemProtocol
     let canCurrentUserSendMessage: Bool
+    var canCurrentUserReact = false
     let canCurrentUserRedactSelf: Bool
     let canCurrentUserRedactOthers: Bool
     let canCurrentUserPin: Bool
@@ -99,7 +100,7 @@ struct TimelineItemMenuActionProvider {
             actions.append(.copyCaption)
         }
         
-        if item.isEditable, item.hasMediaCaption {
+        if item.isEditable, canCurrentUserSendMessage, item.hasMediaCaption {
             actions.append(.removeCaption)
         }
         
@@ -142,9 +143,21 @@ struct TimelineItemMenuActionProvider {
             secondaryActions = secondaryActions.filter(\.canAppearInRedacted)
         }
         
+        return makeMenu(for: item, actions: actions, secondaryActions: secondaryActions)
+    }
+    
+    private func makeMenu(for item: EventBasedTimelineItemProtocol,
+                          actions: [TimelineItemMenuAction],
+                          secondaryActions: [TimelineItemMenuAction]) -> TimelineItemMenuActions? {
         let isReactable = timelineKind == .live || timelineKind == .detached || timelineKind.isThread ? item.isReactable : false
         
-        return .init(isReactable: isReactable, actions: actions, secondaryActions: secondaryActions, emojiProvider: emojiProvider)
+        let ownReactions = item.properties.reactions.filter(\.isHighlighted).map(\.key)
+        return .init(isReactable: isReactable && canCurrentUserReact,
+                     ownReactions: isReactable ? ownReactions : [],
+                     canRemoveReaction: canCurrentUserRedactSelf,
+                     actions: actions,
+                     secondaryActions: secondaryActions,
+                     emojiProvider: emojiProvider)
     }
     
     private func makeEncryptedItemActions() -> TimelineItemMenuActions? {

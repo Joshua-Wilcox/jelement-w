@@ -25,8 +25,8 @@ struct TimelineMenuPresentation: ViewModifier {
     }
     
     private var menu: some View {
-        TimelineMenuContent(context: context) { selection, id in
-            pendingAction = .performMenuSelection(selection, itemID: id)
+        TimelineMenuContent(context: context) { selection, target in
+            pendingAction = .performMenuSelection(selection, target: target)
         }
     }
     
@@ -48,12 +48,12 @@ struct TimelineMenuPresentation: ViewModifier {
 
 private struct TimelineMenuContent: View {
     @ObservedObject var context: TimelineViewModel.Context
-    let select: (TimelineMenuSelection, TimelineItemIdentifier) -> Void
+    let select: (TimelineMenuSelection, TimelineMenuTarget) -> Void
     
     var body: some View {
         if let info = context.actionMenuInfo, let actions = context.viewState.menuActions(for: info.item) {
             TimelineItemMenu(item: info.item, actions: actions, anchor: info.anchor) { selection in
-                select(selection, info.id)
+                select(selection, TimelineMenuTarget(info.item))
                 context.actionMenuInfo = nil
             }
             .environmentObject(context)

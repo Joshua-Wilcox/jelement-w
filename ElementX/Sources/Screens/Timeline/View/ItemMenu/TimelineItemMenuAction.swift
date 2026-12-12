@@ -12,16 +12,17 @@ import SwiftUI
 
 struct TimelineItemMenuActions {
     let reactions: [TimelineItemMenuReaction]
+    let canShowReactionPicker: Bool
     let actions: [TimelineItemMenuAction]
     let secondaryActions: [TimelineItemMenuAction]
     
     init?(isReactable: Bool,
+          ownReactions: [String] = [],
+          canRemoveReaction: Bool = false,
           actions: [TimelineItemMenuAction],
           secondaryActions: [TimelineItemMenuAction],
           emojiProvider: EmojiProviderProtocol) {
-        if !isReactable, actions.isEmpty, secondaryActions.isEmpty {
-            return nil
-        }
+        canShowReactionPicker = isReactable
         
         self.actions = actions
         self.secondaryActions = secondaryActions
@@ -37,10 +38,13 @@ struct TimelineItemMenuActions {
         frequentlyUsed.append(contentsOf: emojiProvider.frequentlyUsedSystemEmojis().filter { !$0.hasPrefix("mxc://") }.map { TimelineItemMenuReaction(key: $0, symbol: .heart) })
         
         reactions = if isReactable {
-            Array(frequentlyUsed.elements.prefix(10))
+            Array(frequentlyUsed.elements.filter { canRemoveReaction || !ownReactions.contains($0.key) }.prefix(10))
+        } else if canRemoveReaction {
+            ownReactions.filter { !$0.hasPrefix("mxc://") }.map { TimelineItemMenuReaction(key: $0, symbol: .heart) }
         } else {
             []
         }
+        if reactions.isEmpty, !canShowReactionPicker, actions.isEmpty, secondaryActions.isEmpty { return nil }
     }
 }
 

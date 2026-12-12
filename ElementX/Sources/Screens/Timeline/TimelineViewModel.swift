@@ -204,8 +204,8 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .displayTimelineItemMenu(let itemID, let anchor):
             guard !state.messageSelection.isActive else { return }
             timelineInteractionHandler.displayTimelineItemActionMenu(for: itemID, anchor: anchor)
-        case .performMenuSelection(let selection, let itemID):
-            performMenuSelection(selection, itemID: itemID)
+        case .performMenuSelection(let selection, let target):
+            performMenuSelection(selection, target: target)
         case .handleTimelineItemMenuAction(let itemID, .forward) where state.canSelectMessages:
             startSelection(itemID: itemID)
         case .handleTimelineItemMenuAction(let itemID, let action):
@@ -331,10 +331,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     // MARK: - Private
     
-    private func performMenuSelection(_ selection: TimelineMenuSelection, itemID: TimelineItemIdentifier) {
+    private func performMenuSelection(_ selection: TimelineMenuSelection, target: TimelineMenuTarget) {
+        updateRoomInfo(roomProxy.infoPublisher.value)
         guard !state.messageSelection.isActive,
-              let item = timelineController.timelineItems.firstUsingStableID(itemID) as? EventBasedTimelineItemProtocol,
-              item.id == itemID,
+              let item = target.resolve(in: timelineController.timelineItems),
               let actions = state.menuActions(for: item),
               let action = selection.viewAction(for: item, actions: actions) else { return }
         process(viewAction: action)
@@ -454,6 +454,8 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         state.pinnedEventIDs = roomInfo.pinnedEventIDs
         state.isDM = roomInfo.isDM
         
+        // The SDK sends m.reaction in plaintext even in encrypted rooms.
+        state.canCurrentUserReact = roomInfo.powerLevels?.canOwnUser(sendMessage: .reaction) == true
         if let powerLevels = roomInfo.powerLevels {
             state.canCurrentUserSendMessage = powerLevels.canOwnUserSendMessage(isEncrypted: roomInfo.isEncrypted)
             state.canCurrentUserRedactOthers = powerLevels.canOwnUserRedactOther()

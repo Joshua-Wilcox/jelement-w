@@ -65,7 +65,7 @@ enum TimelineViewAction {
     case markAllAsRead
     
     case displayTimelineItemMenu(itemID: TimelineItemIdentifier, anchor: CGRect? = nil)
-    case performMenuSelection(TimelineMenuSelection, itemID: TimelineItemIdentifier)
+    case performMenuSelection(TimelineMenuSelection, target: TimelineMenuTarget)
     case handleTimelineItemMenuAction(itemID: TimelineItemIdentifier, action: TimelineItemMenuAction)
     /// The user has confirmed the removal of an item, optionally giving a reason.
     case redactConfirmed(itemID: TimelineItemIdentifier, reason: String?)
@@ -127,6 +127,7 @@ struct TimelineViewState: BindableState {
     
     var ownUserID: String
     var canCurrentUserSendMessage = false
+    var canCurrentUserReact = false
     var canCurrentUserRedactOthers = false
     var canCurrentUserRedactSelf = false
     var canCurrentUserPin = false

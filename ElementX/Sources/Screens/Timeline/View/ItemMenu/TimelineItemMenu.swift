@@ -65,7 +65,7 @@ struct TimelineItemMenu: View {
             .keyboardShortcut(.cancelAction)
             
             VStack(alignment: item.isOutgoing ? .trailing : .leading, spacing: 10) {
-                if !actions.reactions.isEmpty {
+                if actions.canShowReactionPicker || !actions.reactions.isEmpty {
                     reactionsSection
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(6)
@@ -129,28 +129,25 @@ struct TimelineItemMenu: View {
     }
     
     private var sheet: some View {
-        VStack(spacing: 8) {
-            messagePreview
-                .padding(.horizontal, 16)
-                .padding(.top, 32.0)
-                .padding(.bottom, 4.0)
-                .frame(idealWidth: 300.0)
-            
-            Divider()
-                .background(Color.compound.bgSubtlePrimary)
-            
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0.0) {
-                    if !actions.reactions.isEmpty {
-                        reactionsSection
-                            .padding(.bottom, 8.0)
-                        
-                        Divider()
-                            .background(Color.compound.bgSubtlePrimary)
-                    }
+        ScrollView {
+            VStack(spacing: 8) {
+                messagePreview
+                    .padding(.horizontal, 16)
+                    .padding(.top, 32.0)
+                    .padding(.bottom, 4.0)
+                    .frame(idealWidth: 300.0)
+                
+                Divider()
+                    .background(Color.compound.bgSubtlePrimary)
+                
+                if actions.canShowReactionPicker || !actions.reactions.isEmpty {
+                    reactionsSection
                     
-                    actionRows
+                    Divider()
+                        .background(Color.compound.bgSubtlePrimary)
                 }
+                
+                actionRows
             }
         }
         .accessibilityIdentifier(A11yIdentifiers.roomScreen.timelineItemActionMenu)
@@ -246,15 +243,17 @@ struct TimelineItemMenu: View {
                 }
             }
             
-            Button {
-                select(.picker)
-            } label: {
-                CompoundIcon(\.reactionAdd, size: .medium, relativeTo: .compound.headingLG)
-                    .foregroundColor(.compound.iconSecondary)
-                    .padding(10)
+            if actions.canShowReactionPicker {
+                Button {
+                    select(.picker)
+                } label: {
+                    CompoundIcon(\.reactionAdd, size: .medium, relativeTo: .compound.headingLG)
+                        .foregroundColor(.compound.iconSecondary)
+                        .padding(10)
+                }
+                .accessibilityLabel(L10n.actionReact)
+                .accessibilityIdentifier("timeline-menu-picker")
             }
-            .accessibilityLabel(L10n.actionReact)
-            .accessibilityIdentifier("timeline-menu-picker")
         }
     }
     
@@ -438,6 +437,7 @@ struct TimelineItemMenu_Previews: PreviewProvider, TestablePreview {
         guard var item = makeItem(itemType: itemType) else { return nil }
         let provider = TimelineItemMenuActionProvider(timelineItem: item,
                                                       canCurrentUserSendMessage: true,
+                                                      canCurrentUserReact: true,
                                                       canCurrentUserRedactSelf: true,
                                                       canCurrentUserRedactOthers: false,
                                                       canCurrentUserPin: true,

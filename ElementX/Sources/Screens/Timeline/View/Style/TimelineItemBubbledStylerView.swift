@@ -287,6 +287,7 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
     private var macContextMenu: some View {
         let provider = TimelineItemMenuActionProvider(timelineItem: timelineItem,
                                                       canCurrentUserSendMessage: context.viewState.canCurrentUserSendMessage,
+                                                      canCurrentUserReact: context.viewState.canCurrentUserReact,
                                                       canCurrentUserRedactSelf: context.viewState.canCurrentUserRedactSelf,
                                                       canCurrentUserRedactOthers: context.viewState.canCurrentUserRedactOthers,
                                                       canCurrentUserPin: context.viewState.canCurrentUserPin,
@@ -296,7 +297,12 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
                                                       timelineKind: context.viewState.timelineKind,
                                                       emojiProvider: context.viewState.emojiProvider)
         TimelineItemMacContextMenu(item: timelineItem, actionProvider: provider) { action in
-            context.send(viewAction: .handleTimelineItemMenuAction(itemID: timelineItem.id, action: action))
+            let selection: TimelineMenuSelection = switch action {
+            case .react: .picker
+            case .toggleReaction(let key): .reaction(key)
+            default: .action(action)
+            }
+            context.send(viewAction: .performMenuSelection(selection, target: TimelineMenuTarget(timelineItem)))
         }
     }
     

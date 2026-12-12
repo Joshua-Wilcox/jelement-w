@@ -20,7 +20,7 @@ struct TimelineItemMacContextMenu: View {
         if ProcessInfo.processInfo.isiOSAppOnMac {
             if let menuActions = actionProvider.makeActions() {
                 Section {
-                    if !menuActions.reactions.isEmpty {
+                    if menuActions.canShowReactionPicker || !menuActions.reactions.isEmpty {
                         let reactions = (item as? EventBasedTimelineItemProtocol)?.properties.reactions ?? []
                         ControlGroup {
                             ForEach(menuActions.reactions, id: \.key) {
@@ -29,8 +29,10 @@ struct TimelineItemMacContextMenu: View {
                                 }
                             }
                             
-                            Button { send(.react) } label: {
-                                CompoundIcon(\.reactionAdd)
+                            if menuActions.canShowReactionPicker {
+                                Button { send(.react) } label: {
+                                    CompoundIcon(\.reactionAdd)
+                                }
                             }
                         }
                         .controlGroupStyle(.palette)
