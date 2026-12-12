@@ -2,7 +2,11 @@
 
 Pilot run on 11 December 2026 (UTC) in `t3/beeper-worktree-pilot`. The app baseline was `fc4e64a8f132b2b7283094c818635a000603162b` from `maintenance/beeper-media-compatibility`. The integration branch is `beeper-ux/integration`.
 
-## Recipe for a T3 child on this Mac
+## Current storage policy
+
+Use the [space check and cleanup checklist](../beeper-parity.md#workspace-storage) before every wave or build. The commands below adapt the pilot setup for reuse. Reuse the serial build directory and caches for later work. Do not create one DerivedData or package copy per delegate. The historical result bundles were removed after verification. Their paths below identify the original runs.
+
+## Serial build recipe on this Mac
 
 Run from the child checkout. Confirm the expected base with `git rev-parse HEAD` and inspect `git status --short --branch` before moving anything or running generators. Read `AGENTS.md`, `.gitmodules`, recursive submodule status and available `CONTRIBUTING.md` files. `Enterprise` was the only app submodule and was uninitialized at `c7e2f8686eed61f1451677c10831b54a4a437bc3`. The separately provisioned T3 SDK checkout had its own `CONTRIBUTING.md` and no submodules. Read `.agents/skills/tests/SKILL.md` for fixture work.
 
@@ -12,8 +16,11 @@ Use Bash for the commands below. The source SDK is the parent checkout’s verif
 
 ```bash
 set -euo pipefail
-pilot=$(mktemp -d /private/tmp/jelement-beeper-worktree-pilot.XXXXXXXX)
-sdk=/Users/joshwilcox/Documents/Programming/jelement-w/.sdk-build/matrix-rust-sdk
+shared=/private/tmp/jelement-beeper-worktree-pilot.zsM1Xcq5
+python3 Tools/Scripts/check_disk_space.py --growth-gib 12 "$shared"
+[[ -d "$shared" && -O "$shared" && ! -L "$shared" ]] || shared=$(mktemp -d /private/tmp/jelement-beeper-worktree-pilot.XXXXXXXX)
+pilot=$(mktemp -d "$shared/check.XXXXXXXX")
+sdk=$(cd /Users/joshwilcox/Documents/Programming/jelement-w/matrix-rust-components-swift && pwd -P)
 helper=Tools/SDKPatches/BeeperFLOE/prepare_sdk.py
 export GIT_OPTIONAL_LOCKS=0
 
@@ -39,13 +46,15 @@ The T3-prepared SDK directory was clean at `e80ca8e8f2e1d3de4908219f6a0e34d33fa3
 
 ```bash
 warm=/Users/joshwilcox/Library/Developer/Xcode/DerivedData/ElementX-cycaxkxbthndogbovehuxueaxwap/SourcePackages
-/usr/bin/time -p cp -cR "$warm" "$pilot/SourcePackages" > "$pilot/cache-seed.log" 2>&1
+if [[ ! -e "$shared/SourcePackages" ]]; then
+  /usr/bin/time -p cp -cR "$warm" "$shared/SourcePackages" > "$pilot/cache-seed.log" 2>&1
+fi
 /usr/bin/time -p xcodegen generate --spec project.yml > "$pilot/xcodegen.log" 2>&1
 plutil -lint ElementX.xcodeproj/project.pbxproj
 git status --short
 ```
 
-Give each child its own package copy, package cache, DerivedData and result paths. Use the warm package directory as a seed when no other process is updating it. The APFS copy took 4.69 seconds and reported 2.5 GiB in `du`. The pilot used fresh DerivedData in its artifact directory. `/private/tmp/jelement-upstream-build` holds the parent’s build output. Serialise builds on this host unless disk and memory capacity have been checked. Use one dedicated device per active simulator job or serialise work on a reused device. Reserve the device UUID explicitly, especially for install, test and screenshot calls.
+Only seed a cache when no shared copy exists and the source is idle. The original APFS copy took 4.69 seconds and reported 2.5 GiB in `du`. The pilot used fresh DerivedData. The former parent output in `/private/tmp/jelement-upstream-build` has since been retired. Serialise later jobs in the shared directory, using unique result and log paths. Reserve the simulator UUID explicitly for install, test and screenshot calls.
 
 ### Compile and launch
 
@@ -56,18 +65,24 @@ Use the simulator CLI through the approved unsandboxed path on this harness. The
 ```bash
 xcrun simctl list devices available
 xcrun simctl list runtimes
-xcrun simctl create 'Jelement Beeper Worktree Pilot' \
-  com.apple.CoreSimulator.SimDeviceType.iPhone-17 \
-  com.apple.CoreSimulator.SimRuntime.iOS-27-0 > "$pilot/sim-uuid.txt"
-device=$(cat "$pilot/sim-uuid.txt")
+if [[ -s "$shared/sim-uuid.txt" ]]; then
+  device=$(cat "$shared/sim-uuid.txt")
+  xcrun simctl list devices available | grep -F "Jelement Beeper Worktree Pilot ($device)" || exit 1
+else
+  device=$(xcrun simctl create 'Jelement Beeper Worktree Pilot' \
+    com.apple.CoreSimulator.SimDeviceType.iPhone-17 \
+    com.apple.CoreSimulator.SimRuntime.iOS-27-0)
+  printf '%s\n' "$device" > "$shared/sim-uuid.txt"
+fi
 xcrun simctl bootstatus "$device" -b > "$pilot/sim-boot.log" 2>&1
 
 build_args=(-project ElementX.xcodeproj -scheme UITests -configuration Debug
-  -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$pilot/DerivedData"
-  -clonedSourcePackagesDirPath "$pilot/SourcePackages" -packageCachePath "$pilot/PackageCache"
+  -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$shared/DerivedData"
+  -clonedSourcePackagesDirPath "$shared/SourcePackages" -packageCachePath "$shared/PackageCache"
   -disableAutomaticPackageResolution -skipPackageUpdates
   -parallel-testing-enabled NO -enableCodeCoverage NO -jobs 4)
 
+python3 Tools/Scripts/check_disk_space.py --growth-gib 10 "$shared"
 /usr/bin/time -p xcodebuild build-for-testing "${build_args[@]}" \
   -resultBundlePath "$pilot/build.xcresult" > "$pilot/build.log" 2>&1
 ```
@@ -75,7 +90,7 @@ build_args=(-project ElementX.xcodeproj -scheme UITests -configuration Debug
 Install the built app and launch it with the mock session selected. Inspect the screenshot for the Chats screen to verify that the fixture rendered. The Debug fixture launch uses a fresh device and requires no account. The other fork smoke fixture names are `jelementSmokeUserProfile`, `jelementSmokeVoiceTimeline`, `jelementSmokeVoiceSummaryTimeline`, `jelementSmokeMediaFilesVoice` and `jelementSmokeVoiceComposer`.
 
 ```bash
-app="$pilot/DerivedData/Build/Products/Debug-iphonesimulator/ElementX.app"
+app="$shared/DerivedData/Build/Products/Debug-iphonesimulator/ElementX.app"
 bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
 /usr/bin/time -p xcrun simctl install "$device" "$app" > "$pilot/direct-install.log" 2>&1
 /usr/bin/time -p env SIMCTL_CHILD_UI_TESTS_SCREEN=jelementSmokeSession \
@@ -88,9 +103,10 @@ bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.pl
 Use the `.xctestrun` emitted above and a separate result bundle for each invocation. The profile case below passed after the direct install and launch. The first invocation also selected `UITests/JelementFeatureSmokeTests/testChatBackgroundSelectionPersistenceAndCancel`, which covers the mock session’s room navigation and chat background settings.
 
 ```bash
-test_runs=("$pilot/DerivedData/Build/Products"/UITests*.xctestrun)
+test_runs=("$shared/DerivedData/Build/Products"/UITests*.xctestrun)
 [[ ${#test_runs[@]} -eq 1 && -f ${test_runs[0]} ]] || exit 1
 test_status=0
+python3 Tools/Scripts/check_disk_space.py --growth-gib 2 "$shared"
 /usr/bin/time -p xcodebuild test-without-building -xctestrun "${test_runs[0]}" \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -only-testing:UITests/JelementFeatureSmokeTests/testLocalContactOverrideFromUserProfile \
@@ -112,6 +128,8 @@ if [[ -d .sdk-build/t3-sdk-worktree-pilot ]]; then
 fi
 xcrun simctl shutdown "$device"
 ```
+
+Extract and inspect the attachments. Record the checks and copy reviewed evidence into the feature documentation. Remove only verified, superseded outputs from this run’s `$pilot` directory. Keep the shared packages, DerivedData, simulator reservation and active SDK. Apply the [worktree checks](../beeper-parity.md#workspace-storage) to each completed, failed or cancelled task.
 
 ## Pilot evidence
 
