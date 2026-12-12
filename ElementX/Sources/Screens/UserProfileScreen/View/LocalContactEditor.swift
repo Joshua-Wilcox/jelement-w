@@ -18,7 +18,10 @@ struct LocalContactEditor: View {
     let store: LocalContactStore
     let mediaProvider: MediaProviderProtocol?
     
-    init(profile: UserProfile, store: LocalContactStore, mediaProvider: MediaProviderProtocol?) {
+    private let isCurrent: () -> Bool
+    
+    init(profile: UserProfile, store: LocalContactStore, mediaProvider: MediaProviderProtocol?, isCurrent: @escaping () -> Bool = { true }) {
+        self.isCurrent = isCurrent
         self.profile = profile
         self.store = store
         self.mediaProvider = mediaProvider
@@ -85,6 +88,10 @@ struct LocalContactEditor: View {
     }
     
     private func save() {
+        guard isCurrent() else {
+            dismiss()
+            return
+        }
         do {
             try store.save(name: name, photo: photo, for: profile.id)
             dismiss()
@@ -106,35 +113,14 @@ struct LocalContactRow: View {
     let profile: UserProfile
     let store: LocalContactStore
     let mediaProvider: MediaProviderProtocol?
+    var isCurrent: () -> Bool = { true }
     @State private var isEditing = false
     
     var body: some View {
         ListRow(label: .plain(title: UntranslatedL10n.actionEditLocalContactIos),
                 kind: .button { isEditing = true })
             .sheet(isPresented: $isEditing) {
-                LocalContactEditor(profile: profile, store: store, mediaProvider: mediaProvider)
+                LocalContactEditor(profile: profile, store: store, mediaProvider: mediaProvider, isCurrent: isCurrent)
             }
-    }
-}
-
-struct RoomLocalContactRow: View {
-    let store: LocalContactStore
-    let roomID: String
-    let ownUserID: String
-    let summaries: CurrentValuePublisher<[RoomSummary], Never>
-    let mediaProvider: MediaProviderProtocol?
-    @State private var profile: UserProfile?
-    
-    var body: some View {
-        Group {
-            if let profile {
-                Section {
-                    LocalContactRow(profile: profile, store: store, mediaProvider: mediaProvider)
-                }
-            }
-        }
-        .onReceive(summaries) { rooms in
-            profile = rooms.first { $0.id == roomID }?.contact(ownUserID: ownUserID)
-        }
     }
 }

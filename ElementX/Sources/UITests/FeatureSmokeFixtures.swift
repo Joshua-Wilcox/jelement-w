@@ -33,7 +33,7 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo:
+        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo, .jelementSmokeBridgeDirect:
             makeSmokeSession(id: id,
                              windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
@@ -86,7 +86,11 @@ enum FeatureSmokeFixtures {
         }
         let chatBackgroundStore = makeIsolatedChatBackgroundStore()
         
-        let baseRooms = inbox ? InboxSmokeFixture.rooms() : makeSmokeRooms()
+        let baseRooms = switch id {
+        case .jelementSmokeBridgeDirect: InboxSmokeFixture.bridgeRooms(ownUserID: userID)
+        case .jelementSmokeSession: makeSmokeRooms()
+        default: InboxSmokeFixture.rooms()
+        }
         let summaryBridge = SmokeRoomSummaryBridge(baseRooms: baseRooms,
                                                    ownUserID: userID,
                                                    localContactStore: localContactStore)
@@ -168,8 +172,8 @@ enum FeatureSmokeFixtures {
     
     private static func makeSmokeRooms() -> [RoomSummary] {
         let bridgedContact = UserProfile(userID: Constants.bridgedContactID, displayName: Constants.bridgedContactName)
-        let bridgedRoom = RoomSummary.mock(id: Constants.bridgedRoomID, name: "Raw Bridge Room")
-            .applying(.direct(bridgedContact))
+        let bridgedRoom = RoomSummary.mock(id: Constants.bridgedRoomID, name: "Raw Bridge Room", activeMembersCount: 3)
+            .applying(.direct(bridgedContact, joinedIDs: [Constants.ownUserID, "@signalbot:beeper.local", Constants.bridgedContactID]))
         
         return [
             .mock(id: "smoke-room-1", name: "Foundation 🔭🪐🌌"),
@@ -178,6 +182,14 @@ enum FeatureSmokeFixtures {
             bridgedRoom,
             .mock(id: "smoke-quiet", name: "Weekend reading", isLowPriority: true)
         ]
+    }
+    
+    private static func members(for summary: RoomSummary) -> [RoomMemberProxyMock] {
+        guard let contact = summary.bridgedContact,
+              let botID = summary.bridgeRoster?.joinedIDs.subtracting([Constants.ownUserID, contact.id]).first else { return .allMembersAsAdmin }
+        return [.mockMe,
+                .init(with: .init(userID: botID, displayName: "Relay Bridge Bot", membership: .join)),
+                .init(with: .init(userID: contact.id, displayName: contact.displayName, membership: .join))]
     }
     
     private static func makeSmokeClientProxy(userID: String,
@@ -212,10 +224,11 @@ enum FeatureSmokeFixtures {
             guard let summary = summaryBridge?.roomSummary(for: identifier) else {
                 return nil
             }
+            let legacy = summary.id == "smoke-inbox-legacy"
             let roomProxy = JoinedRoomProxyMock(.init(id: summary.id,
-                                                      name: summary.name,
+                                                      name: legacy ? "Mira Stone + 2 others" : summary.name,
                                                       isSpace: summary.isSpace,
-                                                      members: .allMembersAsAdmin,
+                                                      members: members(for: summary),
                                                       ownUserID: userID))
             roomProxy.pinnedEventsTimelineReturnValue = .success(TimelineProxyMock(.init(timelineStartReached: true)))
             let details = roomProxy.infoPublisher.value

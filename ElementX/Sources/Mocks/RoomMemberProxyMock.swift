@@ -33,6 +33,7 @@ extension RoomMemberProxyMock {
         
         membership = configuration.membership
         isIgnored = configuration.isIgnored
+        isServiceMember = false
         
         powerLevel = configuration.powerLevel
     }

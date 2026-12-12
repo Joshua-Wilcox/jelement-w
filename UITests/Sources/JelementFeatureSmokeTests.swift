@@ -76,6 +76,74 @@ final class JelementFeatureSmokeTests: XCTestCase {
         attachScreen("Oldest pinned message revealed")
     }
     
+    func testBridgeDirectChats() {
+        let app = Application.launchForSmokeTest(.jelementSmokeBridgeDirect)
+        let first = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira Stone")]
+        let second = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn Lee")]
+        let group = app.buttons[A11yIdentifiers.homeScreen.roomName("Weekend plans")]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(group.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(app.buttons[A11yIdentifiers.homeScreen.roomName("Mira Stone + 2 others")].exists)
+        attachScreen("Bridge inbox")
+        tapFilter("DMs", in: app)
+        XCTAssertTrue(group.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(first.exists)
+        XCTAssertTrue(second.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Bridge direct chats")
+        first.tap(.center)
+        let header = app.buttons[A11yIdentifiers.roomScreen.name]
+        XCTAssertTrue(header.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons["Mira Stone"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(app.buttons["Mira Stone + 2 others"].firstMatch.exists)
+        attachScreen("Bridge conversation")
+        header.tap(.center)
+        XCTAssertTrue(app.buttons["roomDetails.search"].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(element(containing: "Mira Stone", in: app).waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(element(containing: "Mira Stone + 2 others", in: app).exists)
+        attachScreen("Bridge chat info")
+        let people = app.buttons[A11yIdentifiers.roomDetailsScreen.people]
+        scrollToElement(people, in: app)
+        people.tap(.center)
+        for memberID in ["@mira:portal.test", "@bot:portal.test"] {
+            let member = app.buttons[A11yIdentifiers.roomMembersListScreen.member(memberID)]
+            XCTAssertTrue(member.waitForExistence(timeout: Constants.timeout))
+        }
+        attachScreen("Bridge participants")
+    }
+    
+    func testBridgeMenuFilters() {
+        let app = Application.launchForSmokeTest(.jelementSmokeBridgeDirect)
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        let direct = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira Stone")]
+        let group = app.buttons[A11yIdentifiers.homeScreen.roomName("Weekend plans")]
+        XCTAssertTrue(direct.waitForExistence(timeout: 20))
+        XCTAssertTrue(group.waitForExistence(timeout: Constants.timeout))
+        for title in ["Group chats", "Direct chats"] {
+            // Scrolling in Menu can leave the native tab bar minimised after the destination changes.
+            if !menu.exists {
+                let chats = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.chats, "Chats")).firstMatch
+                if chats.exists {
+                    chats.tap(.center)
+                } else {
+                    app.swipeDown()
+                }
+            }
+            guard menu.waitForExistence(timeout: Constants.timeout) else {
+                attachScreen("Collapsed chat tab")
+                XCTFail("Cannot return to the inbox Menu")
+                return
+            }
+            menu.tap(.center)
+            let filter = app.buttons[title].firstMatch
+            scrollToElement(filter, in: app)
+            filter.tap(.center)
+            let showsGroup = title == "Group chats"
+            XCTAssertTrue((showsGroup ? group : direct).waitForExistence(timeout: Constants.timeout))
+            XCTAssertTrue((showsGroup ? direct : group).waitForNonExistence(timeout: Constants.timeout))
+            attachScreen("Menu " + title)
+        }
+    }
+    
     func testSessionNavigationRoomDetailsAndMemberProfile() {
         let app = Application.launchForSmokeTest(.jelementSmokeSession)
         

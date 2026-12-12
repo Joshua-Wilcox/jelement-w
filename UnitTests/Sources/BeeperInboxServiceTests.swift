@@ -29,7 +29,7 @@ struct BeeperInboxServiceTests {
         let object = try JSONSerialization.jsonObject(with: Data(filter.utf8))
         let root = try #require(object as? [String: Any])
         let room = try #require(root["room"] as? [String: Any])
-        let types = ["m.bridge", "uk.half-shot.bridge", "io.element.functional_members", "m.room.member"]
+        let types = ["m.bridge", "uk.half-shot.bridge", "io.element.functional_members", "m.member_hints", "m.room.member"]
         #expect((root["account_data"] as? [String: [String]])?["types"] == ["m.direct"])
         #expect((room["account_data"] as? [String: [String]])?["types"] == [])
         for section in ["state", "timeline"] {
@@ -141,7 +141,7 @@ struct BeeperInboxServiceTests {
         #expect(server.requests.isEmpty)
         for token in ["A", "B", "C", "D"] {
             await sync(service, token) { presentations = $0 }
-            #expect((presentations["!a"] == contact) == ["B", "D"].contains(token))
+            #expect((presentations["!a"]?.kind == contact.kind) == ["B", "D"].contains(token))
         }
     }
     
@@ -270,7 +270,7 @@ struct BeeperInboxServiceTests {
         await sync(service, "C") {
             if let presentation = $0["!a"] { published.append(presentation) }
         }
-        #expect(published.last == .direct(.init(userID: "@new:test", displayName: "Contact")))
+        #expect(published.last?.kind == .direct(.init(userID: "@new:test", displayName: "Contact")))
         #expect(!published.contains(contact))
         #expect(!service.snapshotPublisher.value.isCatchingUp)
         #expect(server.requests.suffix(2).map { query($0, "since") } == [nil, "B"])
@@ -1006,7 +1006,9 @@ struct BeeperInboxServiceTests {
         request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == key }?.value
     }
     
-    private var contact: BeeperRoomPresentation { .direct(.init(userID: "@contact:test", displayName: "Contact")) }
+    private var contact: BeeperRoomPresentation {
+        .direct(.init(userID: "@contact:test", displayName: "Contact"), joinedIDs: ["@me:test", "@bot:test", "@contact:test"])
+    }
     
     private func bridgeSync(_ token: String, bot: String = "join") -> String {
         """

@@ -54,6 +54,7 @@ nonisolated struct RoomSummary {
     var isDM: Bool?
     var network: ChatNetwork?
     private(set) var bridgedContact: UserProfile?
+    private(set) var bridgeRoster: BeeperRoomPresentation.Roster?
     private(set) var localContact: UserProfile?
     
     let id: String
@@ -68,6 +69,7 @@ nonisolated struct RoomSummary {
     
     var heroes: [UserProfile]
     let activeMembersCount: UInt
+    var joinedMembersCount: UInt?
     
     let lastMessage: AttributedString?
     let lastMessageDate: Date?
@@ -215,18 +217,51 @@ nonisolated extension RoomSummary {
         isTombstoned = false
     }
     
-    /// This doesn't have to work properly for DM invites, the heroes are always empty
+    enum ContactIdentity: Equatable {
+        case local(String)
+        case bridged(String, BeeperRoomPresentation.Roster?)
+        
+        func matches(_ room: RoomInfoProxyProtocol, members: [RoomMemberProxyProtocol], ownID: String) -> Bool {
+            guard room.membership == .joined, !room.isSpace, room.successor == nil else { return false }
+            switch self {
+            case .bridged(let id, let roster):
+                guard roster?.matches(room, members: members) != false else { return false }
+                return !members.contains { $0.userID == id && $0.isServiceMember }
+            case .local(let id):
+                guard room.isDM else { return false }
+                guard !members.isEmpty else { return true }
+                let peers = members.filter { $0.userID != ownID && $0.isActive }
+                let people = peers.filter { !$0.isServiceMember }
+                return room.activeMembersCount <= peers.count + 1 && people.count == 1 && people.first?.userID == id
+            }
+        }
+    }
+    
+    var contactIdentity: ContactIdentity? {
+        if let bridgedContact { return .bridged(bridgedContact.id, bridgeRoster) }
+        return localContact.map { .local($0.id) }
+    }
+    
+    /// Applies the current bridge identity to the SDK’s room summary.
     func applying(_ presentation: BeeperRoomPresentation?) -> RoomSummary {
         var result = self
         result.network = presentation?.network
-        switch presentation?.kind {
-        case nil:
-            break
-        case .group:
+        guard let presentation else { return result }
+        switch presentation.kind {
+        case nil, .group:
             result.isDM = false
             result.isDirect = false
         case .direct(let contact):
+            // The SDK can observe a fourth participant or a departure before the bridge state reader.
+            guard isJoined, joinRequestType == nil, !isSpace, !isTombstoned,
+                  activeMembersCount == UInt(presentation.roster?.joinedIDs.count ?? 3),
+                  joinedMembersCount == nil || joinedMembersCount == activeMembersCount else {
+                result.isDM = false
+                result.isDirect = false
+                return result
+            }
             result.bridgedContact = contact
+            result.bridgeRoster = presentation.roster
             result.isDM = true
             result.isDirect = true
             result.name = contact.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? contact.id

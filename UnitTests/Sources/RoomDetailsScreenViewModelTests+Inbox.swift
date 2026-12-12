@@ -15,6 +15,7 @@ extension RoomDetailsScreenViewModelTests {
         private let room = JoinedRoomProxyMock(.init(id: "chat"))
         private let settings = UserSettings.mock()
         private let info = CurrentValueSubject<RoomInfoProxyProtocol, Never>(RoomInfoProxyMock(JoinedRoomProxyMockConfiguration(id: "chat")))
+        private let membersSubject = CurrentValueSubject<[RoomMemberProxyProtocol], Never>([])
         private let summaryList = CurrentValueSubject<[RoomSummary], Never>([])
         private let timeout = Timeout()
         private let notifications = NotificationSettingsProxyMock(with: .init())
@@ -239,7 +240,7 @@ extension RoomDetailsScreenViewModelTests {
             let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: rawDM, members: members))
             initial.isDM = rawDM
             info.send(initial)
-            let chat = RoomSummary.mock(id: "chat", name: "Relay")
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3)
             setupViewModel(summaries: [chat.applying(.direct(.init(userID: peer.userID, displayName: "Contact")))], members: members)
             #expect(context.viewState.contactName == "Contact")
             #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
@@ -280,13 +281,68 @@ extension RoomDetailsScreenViewModelTests {
             #expect(actions.count == 2)
         }
         
+        @Test("Chat Info drops a contact and any pending block action when the bridge member is replaced")
+        mutating func changedBridgeMember() async throws {
+            let members: [RoomMemberProxyMock] = [.mockMe, .mockBob, .mockDan]
+            let peer = try #require(members.last)
+            let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
+            initial.isDM = true
+            info.send(initial)
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3)
+            let identity = BeeperRoomPresentation.direct(.init(member: peer), joinedIDs: Set(members.map(\.userID)))
+            setupViewModel(summaries: [chat.applying(identity)], members: members)
+            #expect(context.viewState.contactName == peer.displayName)
+            #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
+            #expect(context.viewState.editableContact?.id == peer.userID)
+            context.send(viewAction: .processTapIgnore)
+            #expect(context.ignoreUserRoomAlertItem != nil)
+            
+            let updated = deferFulfillment(context.observe(\.viewState.dmRecipientInfo?.member.id)) { $0 == nil }
+            membersSubject.send([RoomMemberProxyMock.mockMe, RoomMemberProxyMock.mockAlice, peer])
+            try await updated.fulfill()
+            #expect(context.viewState.contactName == nil)
+            #expect(context.viewState.contactAvatar == nil)
+            #expect(context.viewState.editableContact == nil)
+            #expect(context.ignoreUserRoomAlertItem == nil)
+            #expect(context.viewState.showsPeople)
+        }
+        
+        @Test("The editor and actions cannot follow an old nickname to a new human peer", arguments: [false, true])
+        mutating func contactBecameService(bridged: Bool) async throws {
+            let peer = RoomMemberProxyMock.mockDan
+            let second = RoomMemberProxyMock.mockBob
+            let members: [RoomMemberProxyMock] = bridged ? [.mockMe, peer, second] : [.mockMe, peer]
+            let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
+            initial.isDM = true
+            info.send(initial)
+            var chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: UInt(members.count))
+            chat.isDM = true
+            let profile = ElementX.UserProfile(member: peer)
+            chat.heroes = [profile]
+            if bridged {
+                chat = chat.applying(.direct(profile, joinedIDs: Set(members.map(\.userID))))
+            }
+            setupViewModel(summaries: [chat.applying(.init(name: "Nickname"), to: profile)], members: members)
+            #expect(context.viewState.contactName == "Nickname")
+            #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
+            #expect(context.viewState.editableContact?.id == peer.userID)
+            let updated = deferFulfillment(context.observe(\.viewState.editableContact?.id)) { $0 == nil }
+            peer.isServiceMember = true
+            membersSubject.send([RoomMemberProxyMock.mockMe, peer, second])
+            try await updated.fulfill()
+            #expect(context.viewState.contactName == nil)
+            #expect(context.viewState.contactAvatar == nil)
+            #expect(context.viewState.dmRecipientInfo == nil)
+            #expect(context.viewState.showsPeople)
+        }
+        
         @Test("An unresolved bridge contact never falls back to the only other member")
         mutating func unresolvedBridge() {
             let members: [RoomMemberProxyMock] = [.mockMe, .mockBob]
             let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
             initial.isDM = true
             info.send(initial)
-            let chat = RoomSummary.mock(id: "chat", name: "Relay")
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3)
             setupViewModel(summaries: [chat.applying(.direct(.init(member: RoomMemberProxyMock.mockDan)))], members: members)
             #expect(context.viewState.dmRecipientInfo == nil)
             #expect(context.viewState.contactName == "Dan")
@@ -310,6 +366,23 @@ extension RoomDetailsScreenViewModelTests {
             info.send(initial)
             setupViewModel(members: members)
             #expect(context.viewState.dmRecipientInfo?.member.id == (ambiguous ? nil : RoomMemberProxyMock.mockDan.userID))
+        }
+        
+        @Test("A native Matrix direct chat with a service user keeps the human recipient and member access", arguments: [true, false])
+        mutating func nativeServiceMember(serviceFirst: Bool) {
+            let service = RoomMemberProxyMock.mockBob
+            service.isServiceMember = true
+            let peer = RoomMemberProxyMock.mockDan
+            let members: [RoomMemberProxyMock] = serviceFirst ? [.mockMe, service, peer] : [.mockMe, peer, service]
+            let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
+            initial.isDM = true
+            info.send(initial)
+            var chat = RoomSummary.mock(id: "chat", name: "Native", activeMembersCount: 3)
+            chat.isDM = true
+            chat.heroes = [.init(member: service), .init(member: peer)]
+            setupViewModel(summaries: [chat], members: members)
+            #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
+            #expect(context.viewState.showsPeople)
         }
         
         @Test("A missing confirmation leaves Archive available and a failed retry can be retried until sync")
@@ -411,7 +484,8 @@ extension RoomDetailsScreenViewModelTests {
         private mutating func setupViewModel(service: BeeperInboxServiceMock? = nil, summaries: [RoomSummary] = [], labels: InboxLabelStore = .inMemory(),
                                              lowPriorityEnabled: Bool = true,
                                              members: [RoomMemberProxyMock] = []) {
-            room.membersPublisher = CurrentValueSubject<[RoomMemberProxyProtocol], Never>(members).asCurrentValuePublisher()
+            membersSubject.send(members)
+            room.membersPublisher = membersSubject.asCurrentValuePublisher()
             room.infoPublisher = info.asCurrentValuePublisher()
             settings.app.lowPriorityFilterEnabled = lowPriorityEnabled
             client = ClientProxyMock(.init(beeperInbox: service))
