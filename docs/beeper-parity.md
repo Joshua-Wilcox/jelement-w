@@ -119,6 +119,7 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | Read/unread/unread filter | O/H S01/S03 | Home VM and SDK flags or receipts, counts or dot, activation from the row menu and leading swipe. | Confirm manual unread and private receipts on the real account. S/P0 |
 | Configurable swipes | O/H S02 | Device preferences for both directions, full swipe and no action. Native iOS 27 stack interaction plus iOS 18.5–26 directional fallback. | Exercise both directions on hardware and validate older supported versions. M/P0 |
 | Unread/DM/group filters | O/H S03 mobile section | Home exposes Unread, DMs, Groups, Pinned, Invites and Low Priority. Indexed conversations include direct overrides and manual unread. | Check badge policy and bridge-specific state after receipt sync. S/P0 |
+| Remembered filters | O/H S40 for filter and Space. Local mapping inferred | AccountSettings.inboxSelection restores folder, network and compatible filter IDs. [Acceptance](beeper-research/inbox-restoration.md) | Verify account relaunch with real delayed sync. No remote preference format established. S/P1 |
 | Network/account filters | O/H S02/S03/S04 | Menu and the Home chip use [protocol IDs](beeper-research/bridge-network.md). The chip combines with folders, type and read state. | A receiver/login is not proven by this field. Account filtering requires a verified mapping. L/P1 |
 | Drafts/Unanswered filters | O/H S03 and S04 shortcut | #30 and #33 show confirmed main-room drafts in Home and a folder. [Unanswered](beeper-research/unanswered.md) uses the latest confirmed incoming DM independently of read state. | S40 confirms the iOS control and Note to Self exclusion. DM-only follows S41 as an inference. Verify V2 and FLOE peer IDs and ambiguous activity. M/P0 |
 | Group preview/media icons | O/H S04/S34 | RoomMessageEventStringBuilder + HomeScreenRoom sender/media formatting | Refine density/type icon and preserve redaction/decryption/unsupported fallbacks. S/P0 |
@@ -252,9 +253,9 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Networks | [#34](https://github.com/Joshua-Wilcox/jelement-w/pull/34) merged `49518a050`, head `16156221c` | [Bridge identity and limitations](beeper-research/bridge-network.md). 291 unit tests across 23 suites, plus network intersection, menu and pin-order UI flows. The screenshots cover light, dark and large text. No inferred accounts. |
 | Reply history | Active | Follow explicit reply ancestry only. Protect redactions and skip inferred thread parents. |
 | Composer polish | [#36](https://github.com/Joshua-Wilcox/jelement-w/pull/36) merged `131a51086`, head `f8a71fddb` | [Composer and iPad acceptance](beeper-research/appearance-review.md). 475 tests three times. Direct initial scrubbing and explicit send isolation passed in all three iPhone variants. |
-| Unanswered | Ready for integration | Real sender direction, filter intersections and retry on label-load errors. [Evidence and captures](beeper-research/unanswered.md). |
+| Unanswered | [#37](https://github.com/Joshua-Wilcox/jelement-w/pull/37) merged `eef5aabfc`, head `aa20c1f19` | [Evidence](beeper-research/unanswered.md). 483 cases in 34 suites, four light UI flows and Unanswered in dark and accessibility text. Real bridge peers still need device confirmation. |
 | Chat header | Candidate `12f593f88` | Centred room title and accessible pinned-message preview. |
-| Remember selections | Active | Account-local restoration with delayed labels and network choices. |
+| Remember selections | Verified locally | [Folder, network and filter restoration](beeper-research/inbox-restoration.md). 494 cases across 34 suites and three UI cases, light, dark and accessibility text. |
 | Select Chats | Implementation in review | Explicit selection, add to label and serial actions with confirmation. |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
@@ -272,6 +273,7 @@ Use actual SDK-provider mocks for independent search/paging/static-index cases; 
 
 ## Decisions log
 
+- 12 December. Persist the chosen inbox scope per account. Suspend temporarily unavailable filters until they become available or the user chooses a new scope. Treat search and native Matrix Spaces as temporary. Beeper Spaces and Matrix Spaces have different meanings.
 - 12 December. Unanswered is a separate filter from Unread. Use observable direction, writable peer membership and the full index. Keep unread dots independent of this classification. A label read failure takes precedence over a filter empty state.
 - 12 December. Use a full swipe to mark read or unread on the leading edge. The trailing action archives or restores a chat on the Beeper session. Matrix sessions without the archive service use pin or unpin there. Both edges, full swipe, pin layout and network badges use local device preferences. Preserve the stored choice when switching accounts or disabling Low Priority.
 - 12 December. Use the advertised protocol ID only when matching bridge metadata agrees. Hide ambiguous badges. The globe scopes the current folder. Selecting another folder clears the network and the title always names the folder. Manual marks, mute policy and the all-activity preference determine which dots appear in the indexed unread results.
@@ -302,6 +304,7 @@ No credential is currently required for independent implementation. Keep unanswe
 - Validate archive/pin/priority/read/mute **both directions** alongside Beeper apps, including sent/received/reaction/manual-unread returns, backfill, equal/zero/missing order, explicit restore and errors. Confirm current hosted feature behavior; public versions alone insufficient.
 - Check ordinary muted messages, intentional mentions, replies and calls on WhatsApp/Signal/Telegram/etc separately; Silent vs mute, timed expiry, notification counts and native receipt/delivered semantics vary by network.
 - Confirm incognito global/row submenu inheritance, explicit read/reply effects, typing-off expiry and read-on-preview privacy. A private receipt is not 'remain unread'.
+- Select a label and network, quit and reopen, then switch accounts. Verify the original account recovers its selection after sync and that a deliberate return to Inbox clears it.
 - For Unanswered, compare an incoming DM before and after reading it, a sent reply, a reaction, a failed send, a service event and a chat with yourself across iOS and this fork. Test known bridged peers and group membership changes.
 - Exercise real FLOE thumbnails/full media and ordinary Matrix media, voice transcription/model availability/summary boundaries, record pause->resume->preview->send/delete, permission failures and earpiece routing.
 - Check local names/photos reset independently, original/override searches across excluded folders, backgrounds/contrast/relaunch and account isolation; no claim of synced custom override until adapter exists.

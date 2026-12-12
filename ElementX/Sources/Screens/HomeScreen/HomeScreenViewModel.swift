@@ -44,6 +44,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private var indexedPins: [HomeScreenRoom] = []
     private var hadVisibleRooms = false
     
+    private var applyingSelection = false
     private var usingIndex = false
     private var shouldUseIndex: Bool {
         if state.inFolder { return true }
@@ -140,7 +141,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 if let selectedSpaceFilter = spaceFilterSubject.value,
                    !filters.contains(selectedSpaceFilter) {
                     // Clear the spaces filter if the space has been left.
-                    spaceFilterSubject.send(nil)
+                    selectSpace(nil)
                 }
             }
             .store(in: &cancellables)
@@ -169,11 +170,6 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .weakAssign(to: \.state.hideInviteAvatars, on: self)
-            .store(in: &cancellables)
-        
-        spaceFilterSubject
-            .receive(on: DispatchQueue.main)
-            .weakAssign(to: \.state.selectedSpaceFilter, on: self)
             .store(in: &cancellables)
         
         bugReportService.lastCrashEventIDSubject
@@ -212,8 +208,10 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 self?.state.showsPinnedChats = preferences.showsPinnedChats
             }
             .store(in: &cancellables)
-        observeNetworks()
         observeFolders()
+        if userSettings.account.inboxSelection != nil { restoreInbox() }
+        observeNetworks()
+        observeFilterSelection()
         setupRoomListSubscriptions()
         
         updateRooms()
@@ -347,7 +345,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     
     private func toggleSpaceFilters() {
         if spaceFilterSubject.value != nil {
-            spaceFilterSubject.send(nil)
+            selectSpace(nil)
         } else {
             state.bindings.spaceFiltersViewModel = ChatsSpaceFiltersScreenViewModel(spaceService: userSession.clientProxy.spaceService,
                                                                                     mediaProvider: userSession.mediaProvider)
@@ -357,7 +355,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 
                 switch action {
                 case .confirm(let spaceServiceFilter):
-                    spaceFilterSubject.send(spaceServiceFilter)
+                    selectSpace(spaceServiceFilter)
                     state.bindings.spaceFiltersViewModel = nil
                 case .cancel:
                     state.bindings.spaceFiltersViewModel = nil
@@ -368,15 +366,23 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func observeActivityPreferences() {
+        state.lowPriorityEnabled = userSettings.app.lowPriorityFilterEnabled
         userSettings.app.lowPriorityFilterEnabledPublisher
             .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] isEnabled in
                 guard let self else { return }
                 state.lowPriorityEnabled = isEnabled
-                if !isEnabled {
-                    state.bindings.filtersState.deactivateFilter(.lowPriority)
+                if !isEnabled, state.bindings.filtersState.isFilterActive(.lowPriority) {
+                    var next = state
+                    next.bindings.filtersState.deactivateFilter(.lowPriority)
+                    applySelection(next)
+                } else if isEnabled, state.selectedSpaceFilter == nil,
+                          userSettings.account.inboxSelection?.filters.contains(RoomListFilter.lowPriority.rawValue) == true {
+                    restoreInbox()
+                } else if usingIndex {
+                    updateRooms()
                 }
-                if usingIndex { updateRooms() }
             }
             .store(in: &cancellables)
         
@@ -388,14 +394,88 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .store(in: &cancellables)
     }
     
+    private func selectSpace(_ space: SpaceServiceFilter?) {
+        spaceFilterSubject.send(space)
+        if let space {
+            var next = state
+            next.selectedSpaceFilter = space
+            next.folder = .inbox
+            next.selectedNetwork = nil
+            next.bindings.filtersState.joinedOnly = false
+            next.bindings.filtersState.clearFilters()
+            applySelection(next)
+        } else {
+            restoreInbox()
+        }
+    }
+    
+    private func restoreInbox() {
+        let selection = userSettings.account.inboxSelection ?? SavedInboxFilters()
+        var next = state
+        next.selectedSpaceFilter = nil
+        next.folder = selection.folder
+        if next.folder == .archive, !next.supportsArchive { next.folder = .inbox }
+        if case .label(let id) = next.folder, !next.labelReadError, !next.labels.contains(where: { $0.id == id }) {
+            showInbox(.folder(.inbox))
+            return
+        }
+        
+        next.selectedNetwork = userSession.inboxNetworks.publisher.value.first { $0.id == selection.networkID }
+        var filters = next.bindings.filtersState
+        filters.clearFilters()
+        filters.joinedOnly = next.folder != .inbox || next.selectedNetwork != nil
+        if userSettings.app.prominentInvitesFilterEnabled {
+            filters.hasInvites = userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value.contains { $0.joinRequestType?.isInvite == true }
+        }
+        for key in selection.filters {
+            if let filter = RoomListFilter(rawValue: key), filters.availableFilters.contains(filter),
+               filter != .invites || selection.networkID == nil {
+                filters.activateFilter(filter)
+            }
+        }
+        next.bindings.filtersState = filters
+        applySelection(next)
+    }
+    
+    private func observeFilterSelection() {
+        // Pill taps mutate the binding directly. Ignore changes from restoring or replacing the whole selection.
+        context.$viewState
+            .removeDuplicates { $0.bindings.filtersState.activeFilters == $1.bindings.filtersState.activeFilters }
+            .dropFirst()
+            .sink { [weak self] next in
+                guard let self, !applyingSelection, next.selectedSpaceFilter == nil, !next.bindings.isSearchFieldFocused else { return }
+                saveSelection(next)
+            }
+            .store(in: &cancellables)
+    }
+    
+    private func saveSelection(_ next: HomeScreenViewState) {
+        userSettings.account.inboxSelection = SavedInboxFilters(folder: next.folder,
+                                                                networkID: next.selectedNetwork?.id,
+                                                                filters: next.bindings.filtersState.activeFilters.map(\.rawValue))
+    }
+    
+    private func applySelection(_ next: HomeScreenViewState) {
+        applyingSelection = true
+        state = next
+        applyingSelection = false
+        updateFilter()
+    }
+    
     private func observeNetworks() {
         userSession.inboxNetworks.publisher
             .sink { [weak self] networks in
                 guard let self else { return }
                 state.networks = networks
-                if let current = state.selectedNetwork, let latest = networks.first(where: { $0.id == current.id }) {
-                    state.selectedNetwork = latest
-                }
+                // A partial catalog cannot disprove a saved ID. Recheck intent after every explicit choice.
+                guard state.selectedSpaceFilter == nil,
+                      let id = state.selectedNetwork?.id ?? userSettings.account.inboxSelection?.networkID,
+                      let network = networks.first(where: { $0.id == id }),
+                      network != state.selectedNetwork else { return }
+                var next = state
+                next.selectedNetwork = network
+                next.bindings.filtersState.joinedOnly = true
+                applySelection(next)
             }
             .store(in: &cancellables)
     }
@@ -443,12 +523,13 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func setNetwork(_ network: ChatNetwork?) {
+        guard state.selectedSpaceFilter == nil else { return }
         var next = state
         next.selectedNetwork = network
-        next.bindings.filtersState.joinedOnly = next.inFolder
+        next.bindings.filtersState.joinedOnly = next.folder != .inbox || network != nil
         next.bindings.filtersState.deactivateFilter(.invites)
-        state = next
-        updateFilter()
+        saveSelection(next)
+        applySelection(next)
     }
     
     private func showInbox(_ destination: InboxDestination) {
@@ -470,8 +551,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         }
         next.bindings.filtersState.joinedOnly = next.inFolder
         if spaceFilterSubject.value != nil { spaceFilterSubject.send(nil) }
-        state = next
-        updateFilter()
+        saveSelection(next)
+        applySelection(next)
     }
     
     private func changeArchive(_ action: BeeperInboxAction, roomID: String) {
@@ -605,7 +686,14 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .weakAssign(to: \.state.bindings.filtersState.hasInvites, on: self)
+            .sink { [weak self] hasInvites in
+                guard let self else { return }
+                state.bindings.filtersState.hasInvites = hasInvites
+                guard hasInvites != false, state.selectedSpaceFilter == nil, !state.bindings.filtersState.isFiltering,
+                      let saved = userSettings.account.inboxSelection, saved.folder == .inbox, saved.networkID == nil,
+                      saved.filters.contains(RoomListFilter.invites.rawValue) else { return }
+                restoreInbox()
+            }
             .store(in: &cancellables)
     }
     

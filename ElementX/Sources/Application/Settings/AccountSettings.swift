@@ -44,6 +44,9 @@ final nonisolated class AccountSettings: @unchecked Sendable {
     @UserPreference(defaultValue: [String]())
     var pinnedRoomOrder: [String]
     
+    @UserPreference
+    var inboxSelection: SavedInboxFilters?
+    
     // MARK: Visible Preferences
     
     @UserPreference(defaultValue: true)
@@ -90,4 +93,17 @@ final nonisolated class AccountSettings: @unchecked Sendable {
         MXLog.warning("Resetting AccountSettings for \(userID).")
         store.reset()
     }
+}
+
+nonisolated struct SavedInboxFilters: Codable, Equatable {
+    var folder: InboxFolder = .inbox
+    var networkID: String?
+    var filters: [String] = []
+}
+
+nonisolated enum InboxFolder: Codable, Equatable {
+    case inbox
+    case archive
+    case drafts
+    case label(UUID)
 }

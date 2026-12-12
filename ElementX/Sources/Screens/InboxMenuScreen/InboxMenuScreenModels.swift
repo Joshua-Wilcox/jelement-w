@@ -7,12 +7,7 @@
 
 import Foundation
 
-enum InboxFolder: Equatable {
-    case inbox
-    case archive
-    case drafts
-    case label(UUID)
-    
+extension InboxFolder {
     func rooms(in index: [RoomSummary],
                labels: [InboxLabel],
                archive: BeeperInboxSnapshot,
