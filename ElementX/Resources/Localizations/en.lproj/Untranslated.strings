@@ -82,6 +82,12 @@
 "screen_label_local_ios" = "Labels are saved only on this device for this account.";
 "screen_label_empty_ios" = "Join a chat to add it to a label.";
 "screen_label_delete_ios" = "Delete label";
+/* Localazy: change %1$@ -> %1$s */
+"screen_label_delete_title_ios" = "Delete “%1$@”?";
+"screen_label_error_change_ios" = "Couldn’t save the label changes. Check your labels and try again.";
+"screen_inbox_menu_reorder_ios" = "Reorder";
+"a11y_move_label_up_ios" = "Move label up";
+"a11y_move_label_down_ios" = "Move label down";
 "screen_label_delete_message_ios" = "This removes the label from this device. Your chats and contacts will stay unchanged.";
 "screen_label_error_load_ios" = "This label is unavailable. Close the editor and try again.";
 "screen_label_error_save_ios" = "Couldn’t save your changes. The label may have changed elsewhere. Reopen the editor and try again.";

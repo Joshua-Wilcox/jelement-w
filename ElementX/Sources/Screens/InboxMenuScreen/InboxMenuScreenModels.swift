@@ -76,6 +76,26 @@ struct InboxMenuScreenViewState: BindableState {
     var labelReadError = false
     var supportsArchive = false
     var lowPriorityEnabled = false
+    var isReordering = false
+    var bindings = InboxMenuScreenBindings()
+}
+
+struct InboxMenuScreenBindings {
+    var alertInfo: AlertInfo<UUID>?
+}
+
+extension AlertInfo where T == UUID {
+    static func deleteLabel(_ label: InboxLabel, confirm: @escaping () -> Void) -> Self {
+        .init(id: UUID(),
+              title: UntranslatedL10n.screenLabelDeleteTitleIos(label.name),
+              message: UntranslatedL10n.screenLabelDeleteMessageIos,
+              primaryButton: .init(title: L10n.actionDelete, role: .destructive, action: confirm),
+              secondaryButton: .init(title: L10n.actionCancel, role: .cancel, action: nil))
+    }
+    
+    static var labelChangeFailed: Self {
+        .init(id: UUID(), title: L10n.commonError, message: UntranslatedL10n.screenLabelErrorChangeIos)
+    }
 }
 
 enum InboxMenuScreenViewAction {
@@ -84,6 +104,9 @@ enum InboxMenuScreenViewAction {
     case spaces
     case settings
     case appeared
+    case setReordering(Bool)
+    case moveLabels(IndexSet, to: Int, in: [UUID])
+    case confirmDeleteLabel(UUID)
 }
 
 enum InboxMenuScreenCoordinatorAction {

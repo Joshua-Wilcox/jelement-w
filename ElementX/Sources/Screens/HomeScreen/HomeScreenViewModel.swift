@@ -280,6 +280,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             userSettings.app.hasSeenMultiAccountAnnouncement = true
         case .dismissMultiAccountAnnouncement:
             state.bindings.isPresentingMultiAccountAnnouncement = false
+        case .confirmDeleteLabel(let id):
+            confirmDeleteLabel(id)
         case .reloadLabels:
             userSession.inboxLabels.retryLoading()
         case .showInbox(let destination):
@@ -556,6 +558,9 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func showInbox(_ destination: InboxDestination) {
+        if case .folder(.label(let id)) = destination {
+            guard !state.labelReadError, state.labels.contains(where: { $0.id == id }) else { return }
+        }
         cancelSelection()
         var next = state
         next.bindings.isSearchFieldFocused = false
@@ -1125,6 +1130,19 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
 // MARK: - Inbox layout and labels
 
 private extension HomeScreenViewModel {
+    func confirmDeleteLabel(_ id: UUID) {
+        guard state.folder == .label(id), !state.labelReadError, let label = state.labels.first(where: { $0.id == id }) else { return }
+        state.bindings.alertInfo = .deleteLabel(label) { [weak self] in
+            guard let self, self.state.folder == .label(id) else { return }
+            do {
+                try self.userSession.inboxLabels.delete(label)
+            } catch {
+                self.userSession.inboxLabels.reload()
+                Task { self.state.bindings.alertInfo = .labelChangeFailed }
+            }
+        }
+    }
+    
     func toggleLabel(_ roomID: String, labelID: UUID) {
         do {
             try userSession.inboxLabels.toggle(roomID: roomID, labelID: labelID)

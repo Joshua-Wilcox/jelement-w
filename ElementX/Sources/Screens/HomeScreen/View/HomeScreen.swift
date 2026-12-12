@@ -109,6 +109,12 @@ struct HomeScreen: View {
             } label: {
                 Label(UntranslatedL10n.screenLabelEditIos, systemImage: "pencil")
             }
+            Button(role: .destructive) {
+                context.send(viewAction: .confirmDeleteLabel(id))
+            } label: {
+                Label(UntranslatedL10n.screenLabelDeleteIos, icon: \.delete)
+            }
+            .accessibilityIdentifier("home.deleteLabel")
             Divider()
         }
         folderButton(.inbox, symbol: "tray")
@@ -291,6 +297,14 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
     static let emptyViewModel = viewModel(.empty)
     static let loadedViewModel = viewModel(.rooms)
     
+    static let deleteLabelViewModel: HomeScreenViewModel = {
+        let label = InboxLabel(name: "Trips", roomIDs: ["trip"])
+        let model = Self.viewModel(.rooms, rooms: [.mock(id: "trip", name: "Travel plans")], label: label)
+        model.context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        model.context.send(viewAction: .confirmDeleteLabel(label.id))
+        return model
+    }()
+    
     static let lowPriorityViewModel: HomeScreenViewModel = {
         let viewModel = Self.viewModel(.rooms, rooms: [.mock(id: "quiet", name: "Weekend reading", isLowPriority: true)])
         viewModel.context.filtersState.activateFilter(.lowPriority)
@@ -327,9 +341,14 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
         }
         .snapshotPreferences(expect: lowPriorityViewModel.context.$viewState.map { $0.rooms.first?.isLowPriority == true })
         .previewDisplayName("Low Priority")
+        
+        ElementNavigationStack {
+            HomeScreen(context: deleteLabelViewModel.context)
+        }
+        .previewDisplayName("Delete label")
     }
     
-    static func viewModel(_ mode: HomeScreenRoomListMode, rooms: [RoomSummary] = .mockRooms) -> HomeScreenViewModel {
+    static func viewModel(_ mode: HomeScreenRoomListMode, rooms: [RoomSummary] = .mockRooms, label: InboxLabel? = nil) -> HomeScreenViewModel {
         let userID = "@alice:example.com"
         
         let roomSummaryProviderState: RoomSummaryProviderMockConfigurationState = switch mode {
@@ -345,6 +364,10 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
                                                 roomSummaryProvider: RoomSummaryProviderMock(.init(state: roomSummaryProviderState))))
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy))
+        if let label {
+            clientProxy.staticRoomSummaryProvider = RoomSummaryProviderMock(.init(state: roomSummaryProviderState))
+            try? userSession.inboxLabels.save(label)
+        }
         
         return HomeScreenViewModel(userSession: userSession,
                                    availableSessionsPublisher: .init([.init(userSession: userSession)]),

@@ -3,7 +3,7 @@
 // Please see LICENSE files in the repository root for full details.
 
 import Combine
-import Foundation
+import SwiftUI
 
 struct InboxLabel: Identifiable, Codable, Equatable {
     enum Icon: String, Codable, CaseIterable { case tag, chat, person, pin, home, folder }
@@ -69,6 +69,16 @@ final class InboxLabelStore {
         try commit(id: original.id, original: original, replacement: nil)
     }
     
+    func move(from offsets: IndexSet, to destination: Int, in order: [UUID]) throws {
+        guard !hasLoadError else { throw Failure.unavailable }
+        var labels = subject.value
+        guard labels.map(\.id) == order, !offsets.isEmpty,
+              offsets.allSatisfy(labels.indices.contains), (0...labels.count).contains(destination) else { throw Failure.stale }
+        labels.move(fromOffsets: offsets, toOffset: destination)
+        guard labels != subject.value else { return }
+        try persist(labels)
+    }
+    
     private func commit(id: UUID, original: InboxLabel?, replacement: InboxLabel?) throws {
         guard !hasLoadError else { throw Failure.unavailable }
         var labels = subject.value
@@ -76,7 +86,10 @@ final class InboxLabelStore {
         guard index.map({ labels[$0] }) == original else { throw Failure.stale }
         if let index { labels.remove(at: index) }
         if let replacement { labels.insert(replacement, at: index ?? labels.endIndex) }
-        
+        try persist(labels)
+    }
+    
+    private func persist(_ labels: [InboxLabel]) throws {
         if let file {
             guard try read(file) == subject.value else { throw Failure.stale }
             try PropertyListEncoder().encode(labels).write(to: file, options: [.atomic, .completeFileProtection])
