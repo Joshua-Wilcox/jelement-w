@@ -25,6 +25,13 @@ nonisolated struct RoomSummary {
     
     enum LastMessageState { case sending, failed }
     
+    struct MediaPreview: Equatable {
+        enum Kind { case image, video, gallery, file, voice, audio, sticker, location }
+        
+        let kind: Kind
+        var caption: AttributedString?
+    }
+    
     enum MessageDirection: Equatable {
         case incoming(senderID: String)
         case outgoing
@@ -70,6 +77,7 @@ nonisolated struct RoomSummary {
     let activeMembersCount: UInt
     
     let lastMessage: AttributedString?
+    var mediaPreview: MediaPreview?
     let lastMessageDate: Date?
     let lastMessageState: LastMessageState?
     var latestMessageDirection: MessageDirection?

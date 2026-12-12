@@ -280,6 +280,12 @@ struct HomeScreenRoom: Identifiable, Equatable {
     let timestamp: String?
     
     let lastMessage: AttributedString?
+    var mediaPreview: RoomSummary.MediaPreview?
+    
+    var displayedMediaPreview: RoomSummary.MediaPreview? {
+        guard isSelectable, !isTombstoned, lastMessageState == nil, draft == nil, lastMessage?.characters.isEmpty == false else { return nil }
+        return mediaPreview
+    }
     
     enum LastMessageState { case sending, failed }
     let lastMessageState: LastMessageState?
@@ -368,6 +374,7 @@ extension HomeScreenRoom {
                   network: summary.network,
                   timestamp: summary.lastMessageDate?.formattedMinimal(),
                   lastMessage: summary.lastMessage,
+                  mediaPreview: summary.mediaPreview,
                   lastMessageState: summary.homeScreenLastMessageState,
                   avatar: summary.avatar,
                   statusEmoji: summary.statusEmoji,

@@ -79,8 +79,24 @@ enum InboxSmokeFixture {
         ]
     }
     
+    static func mediaRooms() -> [RoomSummary] {
+        [
+            room("mira", "Mira", "Mira: Image - West gate", pin: true, count: 2, media: .init(kind: .image, caption: AttributedString("Mira: West gate"))),
+            room("garden", "Garden club", "Nia: Voice message", pin: true, group: true, mention: true, media: .init(kind: .voice)),
+            room("finn", "Finn", "Finn: Video", pin: true, unread: true, media: .init(kind: .video)),
+            room("grace", "Grace Morgan", "Grace: File - Sunday timetable", count: 3, media: .init(kind: .file, caption: AttributedString("Grace: Sunday timetable"))),
+            room("theatre", "Theatre crew", "Omar: Gallery - Opening night", group: true, count: 8, mention: true, media: .init(kind: .gallery, caption: AttributedString("Omar: Opening night"))),
+            room("alex", "Alex Rivera", "You: Audio", media: .init(kind: .audio)),
+            room("ava", "Ava", "Ava: Sticker", media: .init(kind: .sticker)),
+            room("eli", "Eli", "Eli: Shared location", media: .init(kind: .location)),
+            room("jo", "Jo Taylor", "Jo: Voice message", media: .init(kind: .voice)),
+            room("library", "Library", "Voice message")
+        ]
+    }
+    
     private static func room(_ id: String, _ name: String, _ preview: String, minutes: Int = 1, pin: Bool = false, group: Bool = false,
-                             count: UInt = 0, mention: Bool = false, muted: Bool = false, unread: Bool = false, quiet: Bool = false) -> RoomSummary {
+                             count: UInt = 0, mention: Bool = false, muted: Bool = false, unread: Bool = false, quiet: Bool = false,
+                             media: RoomSummary.MediaPreview? = nil) -> RoomSummary {
         var summary = RoomSummary(room: RoomSDKMock(.init()),
                                   id: "smoke-inbox-\(id)",
                                   joinRequestType: nil,
@@ -92,6 +108,7 @@ enum InboxSmokeFixture {
                                   heroes: [],
                                   activeMembersCount: group ? 5 : 2,
                                   lastMessage: AttributedString(preview),
+                                  mediaPreview: media,
                                   lastMessageDate: .now.addingTimeInterval(-60 * Double(minutes)),
                                   lastMessageState: nil,
                                   unreadMessagesCount: count,

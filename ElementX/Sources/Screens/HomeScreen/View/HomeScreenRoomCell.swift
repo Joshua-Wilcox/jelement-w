@@ -191,9 +191,46 @@ struct HomeScreenRoomCell: View {
         if typing?.showsIndicator(for: room) == true {
             InboxTypingIndicator()
         } else if let displayedLastMessage = room.displayedLastMessage {
-            Text(displayedLastMessage)
+            InboxMessagePreview(message: displayedLastMessage, media: room.displayedMediaPreview)
                 .font(.compound.bodyMD)
                 .lastMessageFormatting(hasFailed: room.lastMessageState == .failed)
+        }
+    }
+}
+
+struct InboxMessagePreview: View {
+    @Environment(\.redactionReasons) private var redactionReasons
+    
+    let message: AttributedString
+    let media: RoomSummary.MediaPreview?
+    var compact = false
+    
+    var body: some View {
+        if let media, redactionReasons.isEmpty {
+            Text("\(Image(systemName: media.kind.symbol))\u{00A0}\(text(media.caption ?? message))")
+                .imageScale(.small)
+                .accessibilityLabel(text(message))
+        } else {
+            text(message)
+        }
+    }
+    
+    private func text(_ value: AttributedString) -> Text {
+        compact ? Text(verbatim: String(value.characters.prefix(80))) : Text(value)
+    }
+}
+
+private extension RoomSummary.MediaPreview.Kind {
+    var symbol: String {
+        switch self {
+        case .image: "photo"
+        case .video: "video"
+        case .gallery: "photo.stack"
+        case .file: "doc"
+        case .voice: "waveform"
+        case .audio: "music.note"
+        case .sticker: "face.smiling"
+        case .location: "mappin"
         }
     }
 }
@@ -264,6 +301,22 @@ struct HomeScreenRoomCell_Previews: PreviewProvider, TestablePreview {
         }
         .previewLayout(.sizeThatFits)
         .previewDisplayName("Room Heroes")
+        
+        mediaRows
+            .preferredColorScheme(.dark)
+            .previewDisplayName("Media previews")
+        mediaRows
+            .environment(\.dynamicTypeSize, .accessibility2)
+            .previewDisplayName("Large media previews")
+    }
+    
+    private static var mediaRows: some View {
+        VStack(spacing: 0) {
+            ForEach(InboxSmokeFixture.mediaRooms().prefix(5), id: \.id) { summary in
+                HomeScreenRoomCell(room: HomeScreenRoom(summary: summary), isSelected: false, mediaProvider: MediaProviderMock(.init())) { _ in }
+            }
+        }
+        .previewLayout(.sizeThatFits)
     }
     
     static func mockRoom(summary: RoomSummary) -> HomeScreenRoom? {

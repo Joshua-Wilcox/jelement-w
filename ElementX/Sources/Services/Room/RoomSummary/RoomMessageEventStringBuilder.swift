@@ -118,7 +118,7 @@ nonisolated struct RoomMessageEventStringBuilder {
         }
     }
     
-    private func prefix(_ eventSummary: AttributedString, with textToBold: String) -> AttributedString {
+    func prefix(_ eventSummary: AttributedString, with textToBold: String) -> AttributedString {
         let attributedEventSummary = AttributedString(eventSummary.string.trimmingCharacters(in: .whitespacesAndNewlines))
         
         var attributedPrefix = AttributedString(textToBold + ":")

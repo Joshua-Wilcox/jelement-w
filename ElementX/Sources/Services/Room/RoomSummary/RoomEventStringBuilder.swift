@@ -87,6 +87,32 @@ nonisolated struct RoomEventStringBuilder {
         }
     }
     
+    func mediaPreview(for content: TimelineItemContent, sender: TimelineItemSender, isOutgoing: Bool) -> RoomSummary.MediaPreview? {
+        guard case .msgLike(let item) = content else { return nil }
+        switch item.kind {
+        case .sticker: return .init(kind: .sticker)
+        case .liveLocation: return .init(kind: .location)
+        case .message(let message):
+            let kind: RoomSummary.MediaPreview.Kind
+            let caption: String?
+            switch message.msgType {
+            case .image(let image): (kind, caption) = (.image, image.caption)
+            case .video(let video): (kind, caption) = (.video, video.caption)
+            case .gallery(let gallery): (kind, caption) = (.gallery, gallery.body)
+            case .file(let file): (kind, caption) = (.file, file.caption)
+            case .audio(let audio): return .init(kind: audio.voice == nil ? .audio : .voice)
+            case .location: return .init(kind: .location)
+            default: return nil
+            }
+            
+            guard let caption, !caption.isBlank else { return .init(kind: kind) }
+            let name = isOutgoing ? L10n.commonYou : sender.disambiguatedDisplayName ?? sender.id
+            let text = AttributedString(caption)
+            return .init(kind: kind, caption: shouldPrefixSenderName ? messageEventStringBuilder.prefix(text, with: name) : text)
+        default: return nil
+        }
+    }
+    
     private func prefix(_ eventSummary: String, with senderDisplayName: String, isOutgoing: Bool) -> AttributedString {
         guard shouldPrefixSenderName else {
             return AttributedString(eventSummary)

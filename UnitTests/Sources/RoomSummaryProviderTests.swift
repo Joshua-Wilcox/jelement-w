@@ -351,6 +351,69 @@ struct RoomSummaryProviderTests {
         #expect(roomSummaryProvider.roomListPublisher.value.first?.latestMessageDirection == nil)
     }
     
+    @Test("The inbox identifies media from message content and preserves the full preview for accessibility")
+    mutating func mediaPreviews() async throws {
+        setupProvider()
+        let source = try MediaSource.fromUrl(url: "mxc://example.org/media")
+        let image = ImageInfo(height: nil, width: nil, mimetype: nil, size: nil, thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil)
+        let cases: [(MsgLikeKind, RoomSummary.MediaPreview.Kind?)] = [
+            (message(.image(content: .init(filename: "x", caption: "West gate", formattedCaption: nil, source: source, info: nil))), .image),
+            (message(.video(content: .init(filename: "x", caption: " ", formattedCaption: nil, source: source, info: nil))), .video),
+            (message(.file(content: .init(filename: "x", caption: nil, formattedCaption: nil, source: source, info: nil))), .file),
+            (message(.gallery(content: .init(body: "Album", formatted: nil, itemtypes: []))), .gallery),
+            (message(.audio(content: .init(filename: "x", caption: nil, formattedCaption: nil, source: source, info: nil, audio: nil, voice: .init()))), .voice),
+            (message(.audio(content: .init(filename: "x", caption: nil, formattedCaption: nil, source: source, info: nil, audio: nil, voice: nil))), .audio),
+            (message(.location(content: .init(body: "", geoUri: "geo:0,0", description: nil, zoomLevel: nil, asset: .sender))), .location),
+            (.sticker(body: "", info: image, source: source), .sticker),
+            (message(.text(content: .init(body: L10n.commonVoiceMessage, formatted: nil))), nil),
+            (message(.notice(content: .init(body: L10n.commonImage, formatted: nil))), nil),
+            (.redacted, nil),
+            (.unableToDecrypt(msg: .unknown), nil)
+        ]
+        let rooms = cases.enumerated().map { index, entry in
+            let mock = room(id: "!room\(index):test", isDM: true)
+            mock.latestEventReturnValue = .remote(timestamp: 1, sender: "Sam", isOwn: false, profile: .unavailable, content: content(entry.0))
+            return mock
+        }
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let populated = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == rooms.count }
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: rooms)])
+        try await populated.fulfill()
+        
+        let summaries = roomSummaryProvider.roomListPublisher.value
+        #expect(summaries.map { $0.mediaPreview?.kind } == cases.map(\.1))
+        #expect(summaries[0].isUnanswered)
+        #expect(summaries[1].mediaPreview?.caption == nil)
+        var first = HomeScreenRoom(summary: summaries[0])
+        #expect(first.displayedLastMessage?.string == "Sam: \(L10n.commonImage) - West gate")
+        #expect(first.displayedMediaPreview?.caption?.string == "Sam: West gate")
+        first.draft = .init(plainText: "Later", kind: .message)
+        #expect(first.displayedMediaPreview == nil)
+        first.draft = nil
+        #expect(first.displayedMediaPreview?.kind == .image)
+    }
+    
+    @Test("A local media glyph appears only once sending has succeeded")
+    mutating func localMedia() async throws {
+        setupProvider()
+        let gallery = content(message(.gallery(content: .init(body: "Album", formatted: nil, itemtypes: []))))
+        let states: [LatestEventValueLocalState] = [.isSending, .cannotBeSent, .hasBeenSent]
+        let rooms = states.enumerated().map { index, state in
+            let mock = room(id: "!room\(index):test")
+            mock.latestEventReturnValue = .local(timestamp: 1, sender: "me", profile: .unavailable, content: gallery, state: state)
+            return mock
+        }
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let populated = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == rooms.count }
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: rooms)])
+        try await populated.fulfill()
+        
+        let rows = roomSummaryProvider.roomListPublisher.value.map { HomeScreenRoom(summary: $0) }
+        #expect(rows.map(\.lastMessageState) == [.sending, .failed, nil])
+        #expect(rows.map { $0.displayedMediaPreview?.kind } == [nil, nil, .gallery])
+        #expect(rows[2].displayedMediaPreview?.caption?.string == "\(L10n.commonYou): Album")
+    }
+    
     @Test("Reaching the bottom with an empty end range requests the next page once")
     mutating func reachingTheBottom() async throws {
         // Given a provider showing its first page of rooms.
@@ -454,6 +517,14 @@ struct RoomSummaryProviderTests {
     
     private enum TestError: Error {
         case missingRoomInfo
+    }
+    
+    private func message(_ type: MessageType) -> MsgLikeKind {
+        .message(content: .init(msgType: type, body: "", isEdited: false, mentions: nil))
+    }
+    
+    private func content(_ kind: MsgLikeKind) -> TimelineItemContent {
+        .msgLike(content: .init(kind: kind, inReplyTo: nil, threadRoot: nil, threadSummary: nil))
     }
     
     private func apply(_ json: String, to metadata: inout BeeperRoomMetadata) throws -> [String: BeeperRoomPresentation] {

@@ -455,6 +455,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
         }
         
         var attributedLastMessage: AttributedString?
+        var mediaPreview: RoomSummary.MediaPreview?
         var lastMessageDate: Date?
         var lastMessageState: RoomSummary.LastMessageState?
         
@@ -471,11 +472,12 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
                 case .cannotBeSent:
                     lastMessageState = .failed
                 case .hasBeenSent:
-                    lastMessageState = nil
+                    mediaPreview = eventStringBuilder.mediaPreview(for: content, sender: sender, isOutgoing: true)
                 }
             case .remote(let timestamp, let senderID, let isOwn, let profile, let content):
                 let sender = TimelineItemSender(senderID: senderID, senderProfile: profile)
                 attributedLastMessage = eventStringBuilder.buildAttributedString(for: content, sender: sender, isOutgoing: isOwn)
+                mediaPreview = eventStringBuilder.mediaPreview(for: content, sender: sender, isOutgoing: isOwn)
                 lastMessageDate = Date(timeIntervalSince1970: TimeInterval(timestamp / 1000))
             case .remoteInvite(let senderID, let profile):
                 if let senderID {
@@ -527,6 +529,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
                            heroes: roomInfo.heroes.map(UserProfile.init),
                            activeMembersCount: UInt(roomInfo.activeMembersCount),
                            lastMessage: attributedLastMessage,
+                           mediaPreview: mediaPreview,
                            lastMessageDate: lastMessageDate,
                            lastMessageState: lastMessageState,
                            latestMessageDirection: direction,

@@ -182,7 +182,7 @@ private struct HomeScreenPinnedChatCell: View {
                 .background(.regularMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         } else if room.badges.isDotShown || room.draft != nil, let message = room.displayedLastMessage, !message.characters.isEmpty {
-            Text(String(message.characters.prefix(80)))
+            InboxMessagePreview(message: message, media: room.displayedMediaPreview, compact: true)
                 .font(dynamicTypeSize <= .large ? .compound.bodyXS : .compound.bodySM)
                 .foregroundStyle(.compound.textPrimary)
                 .multilineTextAlignment(.leading)
@@ -242,23 +242,27 @@ private struct HomeScreenPinnedChatCell: View {
 
 struct HomeScreenPinnedChats_Previews: PreviewProvider, TestablePreview {
     static var previews: some View {
-        content
+        content(rooms)
             .previewDisplayName("Pinned chats")
-        content
+        content(rooms)
             .frame(width: 320)
             .previewDisplayName("Narrow phone")
-        content
+        content(rooms)
             .frame(width: 768)
             .previewDisplayName("Tablet")
-        content
+        content(rooms)
             .preferredColorScheme(.dark)
             .previewDisplayName("Pinned chats dark")
-        content
+        content(rooms)
             .environment(\.dynamicTypeSize, .accessibility3)
             .previewDisplayName("Pinned chats large text")
+        content(InboxSmokeFixture.mediaRooms().filter(\.isFavourite).map { HomeScreenRoom(summary: $0) })
+            .frame(width: 320)
+            .environment(\.layoutDirection, .rightToLeft)
+            .previewDisplayName("Media pins RTL")
     }
     
-    private static var content: some View {
+    private static func content(_ rooms: [HomeScreenRoom]) -> some View {
         ScrollView {
             HomeScreenPinnedChats(rooms: rooms,
                                   selectedRoomID: rooms.first?.id,
