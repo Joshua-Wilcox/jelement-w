@@ -10,7 +10,11 @@ import Combine
 import Foundation
 import MatrixRustSDK
 
-class RoomSummaryProvider: RoomSummaryProviderProtocol {
+protocol SparseRoomSummaryProvider {
+    func updateVisibleRange(_ range: Range<Int>?, visibleRoomIDs: [String])
+}
+
+class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvider {
     enum Scope {
         case inbox
         case joinedRooms
@@ -42,10 +46,16 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     /// Remember how many rooms we had on the previous requests so we can deduplicate
     private var roomCountOnLastPageAddRequest = -1
     
-    private let visibleItemRangePublisher = CurrentValueSubject<Range<Int>, Never>(0..<0)
+    private struct Viewport {
+        let range: Range<Int>?
+        let roomIDs: [String]?
+    }
+    
+    private let viewportPublisher = PassthroughSubject<Viewport, Never>()
     
     // periphery:ignore - retaining purpose
     private var roomList: RoomListProtocol?
+    private var subscriptionTask: Task<Void, Never>?
     
     private var cancellables = Set<AnyCancellable>()
     private var listUpdatesSubscriptionResult: RoomListEntriesWithDynamicAdaptersResult?
@@ -187,7 +197,12 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     }
     
     func updateVisibleRange(_ range: Range<Int>) {
-        visibleItemRangePublisher.send(range)
+        viewportPublisher.send(Viewport(range: range, roomIDs: nil))
+    }
+    
+    func updateVisibleRange(_ range: Range<Int>?, visibleRoomIDs: [String]) {
+        guard roomListPageSize != .max || shouldUpdateVisibleRange else { return }
+        viewportPublisher.send(Viewport(range: range, roomIDs: visibleRoomIDs))
     }
     
     func configureLocalContacts(store: LocalContactStore, ownUserID: String, searchIndex: RoomSummaryProvider? = nil) {
@@ -311,7 +326,8 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     
     private func setupVisibleRangeObservers() {
         // Unthrottled to add another page half way through the last one
-        visibleItemRangePublisher
+        viewportPublisher
+            .compactMap(\.range)
             .sink { [weak self] range in
                 guard let self,
                       // Pickers send an empty `count..<count` range when reaching the bottom, so only ignore `0..<0` (the initial value or the top).
@@ -329,11 +345,17 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             }
             .store(in: &cancellables)
         
-        visibleItemRangePublisher
+        viewportPublisher
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
+            .map { [weak self] viewport -> Range<Int>? in
+                guard let self, let range = viewport.range else { return nil }
+                // Don't reset a sparse first screen that already needs the next page.
+                if viewport.roomIDs != nil, range.upperBound >= Int(roomListPageSize) / 2 { return nil }
+                return range
+            }
             .removeDuplicates()
             .sink { [weak self] range in
-                guard let self else { return }
+                guard let self, let range else { return }
                 
                 MXLog.info("\(self.name): Updating visible range: \(range)")
                 
@@ -344,26 +366,19 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             }
             .store(in: &cancellables)
         
-        visibleItemRangePublisher
+        viewportPublisher
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
-            .filter { [weak self] range in
-                guard let self else { return false }
-                return !range.isEmpty && shouldUpdateVisibleRange
-            }
-            .compactMap { [weak self] (range: Range) -> [String]? in
-                guard let self else { return nil }
-                
-                // The scroll view content size based visible range calculations might create large ranges
-                // This is just a safety check to not overload the backend
-                var range = range
-                if range.upperBound - range.lowerBound > SlidingSyncConstants.maximumVisibleRangeSize {
-                    let upperBound = range.lowerBound + SlidingSyncConstants.maximumVisibleRangeSize
-                    range = range.lowerBound..<upperBound
+            .compactMap { [weak self] viewport -> [String]? in
+                guard let self, shouldUpdateVisibleRange else { return nil }
+                let limit = SlidingSyncConstants.maximumVisibleRangeSize
+                // Pins can be thousands of positions apart, even outside the current page.
+                if let ids = viewport.roomIDs {
+                    return Array(ids.prefix(limit))
                 }
-                
+                guard let range = viewport.range, !range.isEmpty else { return nil }
                 MXLog.info("\(self.name): Subscribing to rooms in range: \(range)")
                 
-                return range
+                return range.prefix(limit)
                     .filter { $0 < self.rooms.count }
                     .map { self.rooms[$0].id }
             }
@@ -371,11 +386,13 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             .sink { [weak self] roomIDs in
                 guard let self else { return }
                 
-                Task { [weak self] in
+                // A slow clear must finish before a restored viewport replaces it.
+                subscriptionTask = Task { [weak self, previous = subscriptionTask] in
+                    await previous?.value
                     do {
                         try await self?.roomListService.setRoomSubscriptions(roomIds: roomIDs)
                     } catch {
-                        MXLog.error("Failed subscribing to rooms with error: \(error)")
+                        MXLog.error("Failed to update room subscriptions")
                     }
                 }
             }

@@ -40,6 +40,10 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private let userIndicatorController: UserIndicatorControllerProtocol
     
     private let roomSummaryProvider: RoomSummaryProviderProtocol?
+    private var indexedPins: [HomeScreenRoom] = []
+    private var hadVisibleRooms = false
+    private var visiblePins = Set<String>()
+    private var visibleRows = Set<String>()
     private var pendingTags: [String: PendingTagChange] = [:]
     
     private var actionsSubject: PassthroughSubject<HomeScreenViewModelAction, Never> = .init()
@@ -142,6 +146,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         
         userSettings.account.showAllRoomListActivityPublisher
             .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] _ in
                 self?.updateRooms()
             }
@@ -149,6 +154,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         
         userSettings.account.seenInvitesPublisher
             .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] _ in
                 self?.updateRooms()
             }
@@ -202,19 +208,15 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             }
             .store(in: &cancellables)
         
-        setupRoomListSubscriptions()
-        
-        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] rooms in self?.confirmTagChanges(using: rooms) }
+        userSettings.app.inboxPreferencesPublisher
+            .map(\.showsPinnedChats)
+            .removeDuplicates()
+            .sink { [weak self] in self?.state.showsPinnedChats = $0 }
             .store(in: &cancellables)
         
-        updateRooms()
+        setupRoomListSubscriptions()
         
-        if let roomSummaryProvider {
-            updateRoomListMode(with: roomSummaryProvider.statePublisher.value,
-                               hasRooms: !roomSummaryProvider.roomListPublisher.value.isEmpty)
-        }
+        updateRooms()
         
         // Fall back to the skeletons if the cached rooms take too long to publish.
         Task { [weak self] in
@@ -261,8 +263,13 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         case .addAccount:
             state.bindings.isPresentingMultiAccountAnnouncement = false
             actionsSubject.send(.addAccount)
-        case .updateVisibleItemRange(let range):
-            roomSummaryProvider?.updateVisibleRange(range)
+        case .roomVisibilityChanged(let id, let pinned, let visible):
+            if pinned {
+                if visible { visiblePins.insert(id) } else { visiblePins.remove(id) }
+            } else if visible { visibleRows.insert(id) } else { visibleRows.remove(id) }
+            updateViewport()
+        case .movePin(let source, let destination):
+            movePin(source, to: destination)
         case .startChat:
             actionsSubject.send(.presentStartChatScreen)
         case .spaceFilters:
@@ -351,22 +358,56 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             return
         }
         
-        // Combined so that the mode and the rooms are always updated from the same pair of
-        // values: the state can report loaded before the first summaries have published and
-        // flipping to .rooms then would flash an empty list.
-        roomSummaryProvider.statePublisher
-            .combineLatest(roomSummaryProvider.roomListPublisher,
-                           userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
-                               .map { $0.contains(where: \.isLowPriority) }
-                               .removeDuplicates())
+        roomSummaryProvider.roomListPublisher
+            .dropFirst()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] state, rooms, hasLowPriorityRooms in
+            .sink { [weak self] _ in self?.updateRooms() }
+            .store(in: &cancellables)
+        
+        roomSummaryProvider.statePublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshRoomListMode() }
+            .store(in: &cancellables)
+        
+        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] rooms in
                 guard let self else { return }
-                
-                updateRooms()
-                updateRoomListMode(with: state, hasRooms: !rooms.isEmpty || (self.state.lowPriorityEnabled && hasLowPriorityRooms))
+                confirmTagChanges(using: rooms)
+                if state.rooms.isEmpty, state.roomListMode != .rooms { refreshRoomListMode() }
             }
             .store(in: &cancellables)
+        
+        let index = userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+        context.$viewState
+            .map { ($0.usesPinGrid, $0.lowPriorityEnabled) }
+            .removeDuplicates { $0 == $1 }
+            .combineLatest(userSettings.account.showAllRoomListActivityPublisher.removeDuplicates())
+            .map { options, showAllActivity in
+                InboxPinProjection.publisher(index: index, enabled: options.0, hidesLowPriority: options.1, showAllActivity: showAllActivity)
+            }
+            .switchToLatest()
+            .sink { [weak self] pins in
+                guard let self else { return }
+                indexedPins = pins
+                updateSections()
+            }
+            .store(in: &cancellables)
+        
+        context.$viewState
+            .map { ($0.shouldHideRoomList, $0.usesPinGrid) }
+            .removeDuplicates { $0 == $1 }
+            .dropFirst()
+            .sink { [weak self] hidden, usesGrid in self?.updateViewport(hidden: hidden, usesGrid: usesGrid) }
+            .store(in: &cancellables)
+    }
+    
+    private func refreshRoomListMode() {
+        guard let roomSummaryProvider else { return }
+        let hasRooms = !state.rooms.isEmpty || (state.usesPinGrid && !state.sections.pinned.isEmpty)
+        let hasLowPriorityRooms = !hasRooms && state.lowPriorityEnabled &&
+            userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value.contains(where: \.isLowPriority)
+        updateRoomListMode(with: roomSummaryProvider.statePublisher.value, hasRooms: hasRooms || hasLowPriorityRooms)
     }
     
     private func setupInvitesSubscription() {
@@ -375,9 +416,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .combineLatest(userSettings.app.prominentInvitesFilterEnabledPublisher, spaceFilterSubject)
             .map { rooms, isEnabled, spaceFilter -> Bool? in
                 guard isEnabled else { return nil }
-                return rooms
-                    .filter { $0.joinRequestType?.isInvite == true }
-                    .contains { spaceFilter?.descendants.contains($0.id) ?? true }
+                return rooms.contains { $0.joinRequestType?.isInvite == true && (spaceFilter?.descendants.contains($0.id) ?? true) }
             }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -425,17 +464,60 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             return
         }
         
-        var rooms = [HomeScreenRoom]()
         let seenInvites = userSettings.account.seenInvites
+        let showAllActivity = userSettings.account.showAllRoomListActivity
         
-        for summary in roomSummaryProvider.roomListPublisher.value {
-            let room = HomeScreenRoom(summary: summary,
-                                      showAllActivity: userSettings.account.showAllRoomListActivity,
-                                      seenInvites: seenInvites)
-            rooms.append(room)
+        let rooms = roomSummaryProvider.roomListPublisher.value.map {
+            HomeScreenRoom(summary: $0, showAllActivity: showAllActivity, seenInvites: seenInvites)
         }
         
-        state.rooms = rooms
+        updateSections(rooms: rooms)
+    }
+    
+    private func updateSections(rooms: [HomeScreenRoom]? = nil) {
+        let usesGrid = state.usesPinGrid
+        let saved = usesGrid ? userSettings.account.pinnedRoomOrder : []
+        var next = state
+        let extraPins = usesGrid ? indexedPins : []
+        if let rooms {
+            next.rooms = rooms
+            next.sections = InboxRoomSections(rooms, additionalPins: extraPins, order: saved) {
+                $0.type == .room && $0.isFavourite
+            }
+            state = next
+        } else {
+            next.sections.updatePins(extraPins, order: saved)
+            if next.sections.pinned != state.sections.pinned { state = next }
+        }
+        if usesGrid, !next.sections.pinned.isEmpty {
+            let order = InboxPinOrder(saved: saved, current: next.sections.pinned.map(\.id))
+            if order.ids != saved { userSettings.account.pinnedRoomOrder = order.ids }
+        }
+        refreshRoomListMode()
+        updateViewport()
+    }
+    
+    private func movePin(_ source: String, to destination: String) {
+        let pins = state.sections.pinned.map(\.id)
+        guard state.usesPinGrid, pins.contains(source), pins.contains(destination),
+              state.pendingRoomActions.union(state.pendingTagRoomIDs).isDisjoint(with: [source, destination]) else { return }
+        var order = InboxPinOrder(saved: userSettings.account.pinnedRoomOrder, current: pins)
+        order.move(source, to: destination)
+        userSettings.account.pinnedRoomOrder = order.ids
+        updateSections()
+    }
+    
+    private func updateViewport(hidden: Bool? = nil, usesGrid: Bool? = nil) {
+        guard let roomSummaryProvider else { return }
+        let isHidden = hidden ?? state.shouldHideRoomList
+        let (range, ids) = state.sections.viewport(rows: isHidden ? [] : visibleRows, pins: isHidden ? [] : visiblePins, usesGrid: usesGrid ?? state.usesPinGrid)
+        if let provider = roomSummaryProvider as? SparseRoomSummaryProvider {
+            guard hadVisibleRooms || !ids.isEmpty else { return }
+            hadVisibleRooms = !ids.isEmpty
+            provider.updateVisibleRange(range, visibleRoomIDs: ids.sorted())
+        } else if let range {
+            roomSummaryProvider.updateVisibleRange(range)
+        }
     }
     
     private func performRoomAction(_ roomID: String,
@@ -482,7 +564,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     
     private func confirmTagChanges(using rooms: [RoomSummary]) {
         guard !pendingTags.isEmpty else { return }
-        let roomsByID = Dictionary(rooms.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let roomsByID = Dictionary(rooms.map { ($0.id, $0) }) { first, _ in first }
         let confirmed = pendingTags.compactMap { roomID, pending in
             roomsByID[roomID].map { pending.expected.matches($0) } == true ? roomID : nil
         }

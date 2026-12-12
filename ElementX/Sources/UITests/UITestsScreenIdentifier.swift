@@ -57,6 +57,7 @@ enum UITestsScreenIdentifier: String {
     case userSessionSpacesFlow
     case autoUpdatingTimeline
     case jelementSmokeSession
+    case jelementSmokeInbox
     case jelementSmokeUserProfile
     case jelementSmokeVoiceTimeline
     case jelementSmokeVoiceSummaryTimeline

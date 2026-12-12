@@ -33,8 +33,9 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession:
-            makeSmokeSession(windowManager: windowManager,
+        case .jelementSmokeSession, .jelementSmokeInbox:
+            makeSmokeSession(inbox: id == .jelementSmokeInbox,
+                             windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
                              appSettings: appSettings,
                              analytics: analytics)
@@ -57,7 +58,8 @@ enum FeatureSmokeFixtures {
     
     // MARK: - Session Smoke Fixture
     
-    private static func makeSmokeSession(windowManager: SecureWindowManagerProtocol,
+    private static func makeSmokeSession(inbox: Bool,
+                                         windowManager: SecureWindowManagerProtocol,
                                          navigationRootCoordinator: NavigationRootCoordinator,
                                          appSettings: AppSettings,
                                          analytics: AnalyticsServiceProtocol) -> FeatureSmokeFixture {
@@ -66,7 +68,7 @@ enum FeatureSmokeFixtures {
         let localContactStore = makeIsolatedLocalContactStore()
         let chatBackgroundStore = makeIsolatedChatBackgroundStore()
         
-        let baseRooms = makeSmokeRooms()
+        let baseRooms = inbox ? InboxSmokeFixture.rooms() : makeSmokeRooms()
         let summaryBridge = SmokeRoomSummaryBridge(baseRooms: baseRooms,
                                                    ownUserID: userID,
                                                    localContactStore: localContactStore)

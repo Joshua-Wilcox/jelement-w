@@ -11,6 +11,16 @@ enum JelementStyle {
     static let minimumHitSize: CGFloat = 44
     static let accent = adaptiveColor(light: 0x2456BE, dark: 0x9AB8FF)
     
+    static let accentFill = adaptiveColor(light: 0x2456BE, dark: 0x305EBF)
+    
+    enum Inbox {
+        static let filterSurface = adaptiveColor(light: 0xF1F2F6, dark: 0x292B31)
+        static let composeIcon = Image(systemName: "square.and.pencil")
+        static let rowGutter: CGFloat = 12
+        static let rowPadding: CGFloat = 9
+        static let pinnedAvatar: CGFloat = 80
+    }
+    
     enum Conversation {
         static let bubbleRadius: CGFloat = 18
         static let joinedBubbleRadius: CGFloat = 6

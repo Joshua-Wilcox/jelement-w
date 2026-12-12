@@ -21,9 +21,9 @@ struct RoomListFiltersEmptyStateView: View {
             case .people:
                 return L10n.screenRoomlistFilterPeopleEmptyStateTitle
             case .rooms:
-                return L10n.screenRoomlistFilterRoomsEmptyStateTitle
+                return UntranslatedL10n.screenRoomlistEmptyGroupsIos
             case .favourites:
-                return L10n.screenRoomlistFilterFavouritesEmptyStateTitle
+                return UntranslatedL10n.screenRoomlistEmptyPinsIos
             case .invites:
                 return L10n.screenRoomlistFilterInvitesEmptyStateTitle
             case .lowPriority:
@@ -35,7 +35,7 @@ struct RoomListFiltersEmptyStateView: View {
     
     private var emptyStateSubtitle: String {
         if state.activeFilters.first == .favourites {
-            return L10n.screenRoomlistFilterFavouritesEmptyStateSubtitle
+            return UntranslatedL10n.screenRoomlistPinHintIos
         }
         return L10n.screenRoomlistFilterMixedEmptyStateSubtitle
     }

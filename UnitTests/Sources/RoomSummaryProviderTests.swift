@@ -334,6 +334,54 @@ struct RoomSummaryProviderTests {
         #expect(dynamicEntriesController.addOnePageCallsCount == 0)
     }
     
+    @Test("Clearing and restoring exact subscriptions leaves paging untouched")
+    mutating func emptyViewport() async throws {
+        let service = RoomListServiceSDKMock()
+        setupProvider(subscriptionService: service)
+        try await loadRooms(count: 100)
+        #expect(!service.setRoomSubscriptionsRoomIdsCalled)
+        let ids = ["!late:test"]
+        for expected in [ids, [], ids] {
+            await waitForConfirmation { confirm in
+                service.setRoomSubscriptionsRoomIdsClosure = { received in
+                    #expect(received == expected)
+                    confirm()
+                }
+                roomSummaryProvider.updateVisibleRange(nil, visibleRoomIDs: expected)
+            }
+        }
+        #expect(dynamicEntriesController.addOnePageCallsCount == 0)
+        #expect(dynamicEntriesController.resetToOnePageCallsCount == 0)
+    }
+    
+    @Test("Measured subscriptions use bounded visible IDs without filling the intervening range", arguments: [true, false])
+    mutating func sparseSubscriptions(pinsOnly: Bool) async throws {
+        let service = RoomListServiceSDKMock()
+        setupProvider(subscriptionService: service)
+        try await loadRooms(count: 100)
+        #expect(!service.setRoomSubscriptionsRoomIdsCalled)
+        let ids = pinsOnly ? ["!late:test"] : ["!late:test", "!room0:matrix.org"] + (1...40).map { "!pin\($0):test" }
+        let expected = Array(ids.prefix(SlidingSyncConstants.maximumVisibleRangeSize))
+        await waitForConfirmation { confirm in
+            service.setRoomSubscriptionsRoomIdsClosure = { received in
+                #expect(received == expected)
+                confirm()
+            }
+            roomSummaryProvider.updateVisibleRange(pinsOnly ? nil : 0..<1, visibleRoomIDs: ids)
+        }
+        #expect(dynamicEntriesController.addOnePageCallsCount == 0)
+        if pinsOnly { #expect(dynamicEntriesController.resetToOnePageCallsCount == 0) }
+    }
+    
+    @Test("Classic sync leaves the complete inbox loaded when the viewport changes")
+    mutating func completeInbox() async throws {
+        setupProvider(roomListPageSize: .max)
+        try await loadRooms(count: 10)
+        roomSummaryProvider.updateVisibleRange(0..<3, visibleRoomIDs: ["!room0:matrix.org"])
+        #expect(dynamicEntriesController.addOnePageCallsCount == 0)
+        #expect(dynamicEntriesController.resetToOnePageCallsCount == 0)
+    }
+    
     // MARK: - Helpers
     
     private enum TestError: Error {
@@ -395,6 +443,7 @@ struct RoomSummaryProviderTests {
     private mutating func setupProvider(isLowPriorityFilterEnabled: Bool = false,
                                         scope: RoomSummaryProvider.Scope = .inbox,
                                         roomListPageSize: UInt32 = 100,
+                                        subscriptionService: RoomListServiceSDKMock? = nil,
                                         setsRoomList: Bool = true,
                                         usesBeeperRoomPresentation: Bool = false,
                                         notificationSettings: NotificationSettingsProxyMockConfiguration = .init()) {
@@ -408,10 +457,11 @@ struct RoomSummaryProviderTests {
                                                                                                                  style: .senderPrefixed),
                                                         shouldPrefixSenderName: true)
         
-        roomSummaryProvider = RoomSummaryProvider(roomListService: RoomListServiceSDKMock(),
+        roomSummaryProvider = RoomSummaryProvider(roomListService: subscriptionService ?? RoomListServiceSDKMock(),
                                                   eventStringBuilder: eventStringBuilder,
                                                   name: "Test",
                                                   scope: scope,
+                                                  shouldUpdateVisibleRange: subscriptionService != nil,
                                                   roomListPageSize: roomListPageSize,
                                                   notificationSettings: NotificationSettingsProxyMock(with: notificationSettings),
                                                   userSettings: userSettings,

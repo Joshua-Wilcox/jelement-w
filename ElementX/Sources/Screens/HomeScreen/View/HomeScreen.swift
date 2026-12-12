@@ -35,7 +35,7 @@ struct HomeScreen: View {
             .toolbarRole(Compound.supportsGlass ? .editor : .automatic)
             .background(Color.compound.bgCanvasDefault.ignoresSafeArea())
             .track(screen: .Home)
-            .toolbarBloom(hasSearchBar: context.viewState.isRoomListSearchEnabled)
+            .tint(JelementStyle.accent)
             .sentryTrace("\(Self.self)")
             .sheet(item: $context.spaceFiltersViewModel) { vm in
                 ChatsSpaceFiltersScreen(context: vm.context)
@@ -55,7 +55,7 @@ struct HomeScreen: View {
         if let selectedSpace = context.viewState.selectedSpaceFilter {
             selectedSpace.room.name
         } else {
-            L10n.screenRoomlistMainSpaceTitle
+            UntranslatedL10n.screenInboxPreferencesTitleIos
         }
     }
     
@@ -116,7 +116,7 @@ struct HomeScreen: View {
             Button {
                 context.send(viewAction: .startChat)
             } label: {
-                CompoundIcon(\.plus)
+                JelementStyle.Inbox.composeIcon
             }
             .accessibilityLabel(L10n.actionStartChat)
             .accessibilityIdentifier(A11yIdentifiers.homeScreen.startChat)
@@ -155,7 +155,7 @@ struct HomeScreen: View {
                 if selected {
                     content
                         .backportButtonStyleGlassProminent()
-                        .tint(.compound.bgActionPrimaryRest)
+                        .tint(JelementStyle.accentFill)
                 } else {
                     content
                 }

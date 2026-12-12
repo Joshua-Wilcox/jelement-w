@@ -20,7 +20,7 @@ struct HomeScreenRoomCell: View {
     let mediaProvider: MediaProviderProtocol!
     let action: (HomeScreenViewAction) -> Void
     
-    private let verticalInsets = 12.0
+    private let verticalInsets = JelementStyle.Inbox.rowPadding
     private let horizontalInsets = 16.0
     
     var body: some View {
@@ -29,7 +29,7 @@ struct HomeScreenRoomCell: View {
                 action(.selectRoom(roomIdentifier: roomID))
             }
         } label: {
-            HStack(spacing: 16.0) {
+            HStack(spacing: JelementStyle.Inbox.rowGutter) {
                 avatar
                 
                 content
@@ -73,10 +73,20 @@ struct HomeScreenRoomCell: View {
     }
     
     private var header: some View {
-        HStack(alignment: .top, spacing: 16) {
+        let large = dynamicTypeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
             HStack(spacing: 4) {
                 Text(room.name)
-                    .lineLimit(1)
+                    .lineLimit(large ? 3 : 1)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                
+                if room.badges.isMuteShown {
+                    CompoundIcon(\.notificationsOffSolid, size: .custom(14), relativeTo: .compound.bodySM)
+                        .foregroundStyle(.compound.iconSecondary)
+                        .accessibilityLabel(L10n.a11yNotificationsMuted)
+                }
                 
                 if let statusEmoji = room.statusEmoji {
                     Text(String(statusEmoji))
@@ -89,7 +99,9 @@ struct HomeScreenRoomCell: View {
             if let timestamp = room.timestamp {
                 Text(timestamp)
                     .font(room.isHighlighted ? .compound.bodySMSemibold : .compound.bodySM)
-                    .foregroundColor(room.isHighlighted ? .compound.textActionAccent : .compound.textSecondary)
+                    .foregroundStyle(room.isHighlighted ? JelementStyle.accent : Color.compound.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -136,19 +148,15 @@ struct HomeScreenRoomCell: View {
                         .accessibilityLabel(L10n.a11yNotificationsOngoingCall)
                 }
                 
-                if room.badges.isMuteShown {
-                    CompoundIcon(\.notificationsOffSolid, size: .custom(15), relativeTo: .compound.bodyMD)
-                        .accessibilityLabel(L10n.a11yNotificationsMuted)
-                }
-                
                 if room.badges.isMentionShown {
                     mentionIcon
                 }
                 
                 if room.badges.isDotShown {
                     if room.isHighlighted, room.badges.notificationCount > 0 {
-                        NotificationCountBadge(count: Int(room.badges.notificationCount))
+                        NotificationCountBadge(count: Int(clamping: room.badges.notificationCount))
                             .accessibilityLabel(L10n.a11yNotificationsNewMessages)
+                            .accessibilityValue(room.badges.notificationCount.formatted())
                     } else {
                         Circle()
                             .frame(width: 12, height: 12)
@@ -156,7 +164,7 @@ struct HomeScreenRoomCell: View {
                     }
                 }
             }
-            .foregroundColor(room.isHighlighted ? .compound.iconAccentPrimary : .compound.iconQuaternary)
+            .foregroundStyle(room.isHighlighted ? JelementStyle.accent : Color.compound.iconQuaternary)
         }
     }
     
