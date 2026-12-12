@@ -5,6 +5,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import MatrixRustSDK
 import SwiftUI
 
 enum TimelineAppearanceSmokeFixture {
@@ -18,6 +19,7 @@ enum TimelineAppearanceSmokeFixture {
                                                   hasOngoingCall: false,
                                                   pinnedEventIDs: ["$appearance-first"],
                                                   ownUserID: userID))
+        roomProxy.pinnedEventsTimelineReturnValue = .success(pinnedTimeline())
         let items = TimelineAppearanceSamples.messages + TimelineAppearanceSamples.warnings
         let timelineController = TimelineControllerMock(.init(roomProxy: roomProxy, timelineItems: items))
         timelineController.toggleReactionToClosure = { [weak timelineController] key, itemID in
@@ -44,6 +46,21 @@ enum TimelineAppearanceSmokeFixture {
         let navigationStackCoordinator = NavigationStackCoordinator()
         navigationStackCoordinator.setRootCoordinator(RoomScreenCoordinator(parameters: parameters))
         return FeatureSmokeFixture(coordinator: navigationStackCoordinator, retainedState: [])
+    }
+    
+    private static func pinnedTimeline() -> TimelineProxyMock {
+        let timeline = TimelineProxyMock(.init(timelineStartReached: true))
+        let provider = timeline.timelineItemProvider as? TimelineItemProviderMock
+        let body = TimelineAppearanceSamples.station
+        let message = MessageType.text(content: .init(body: body, formatted: nil))
+        let content = TimelineItemContent.msgLike(content: .init(kind: .message(content: .init(msgType: message, body: body, isEdited: false, mentions: nil)),
+                                                                 inReplyTo: nil,
+                                                                 threadRoot: nil,
+                                                                 threadSummary: nil))
+        let event = EventTimelineItem(configuration: .init(eventID: "$appearance-first", sender: "@alice:example.org", content: content))
+        provider?.kind = .pinned
+        provider?.itemProxies = [.event(.init(item: event, uniqueID: .init("first")))]
+        return timeline
     }
     
     private static func toggledReactions(_ reactions: [AggregatedReaction], key: String, userID: String) -> [AggregatedReaction] {

@@ -14,3 +14,9 @@ The parent registered jelementSmokeTimelineAppearance in all three fixture routi
 Source review found critical scan fill/border retain precedence and calculated outgoing body/timestamp contrast6.67:1/5.95:1. No added proprietary assets, SDK/media/voice decoding changes or gesture-handler changes. Runtime remains required for narrow/RTL/accessibility sizes, VoiceOver, selected/focused/pinned rows, reactions, scroll anchoring, Reduce Motion and real FLOE/voice controls.
 
 A pre-existing ContentScanningView same-event source-change risk was observed: previous verdict/completion may survive a changed source. It is independent of the style diff and remains a separate follow-up; no claim that resolved critical warnings are hidden by blue/white styling.
+
+## 12 December acceptance
+
+The first simulator inspection exposed a permanently loading pin in the mock. Its timeline now supplies the matching original. The rebuilt iPhone 17 fixture rendered the pinned quote, blue bubbles, wrapped reactions, failed-send status and separate unsafe-file treatment. [Light](screenshots/conversation-light.png) · [Dark](screenshots/conversation-dark.png) · [Accessibility Extra Large](screenshots/conversation-large.png). The latter shows the bottom warnings, with the single-line pin and composer placeholder truncated. The live alert and file verdict remain readable. Further text-size work is tracked separately.
+
+All 165 focused tests in 10 suites passed on the combined inbox and conversation sources using iOS 27.0. This includes narrow reaction controls in both states, delayed tag confirmation, invitation and knock inclusion, room-screen pin behaviour and voice transcription state. No iOS 27.2 golden comparison or live-account check was performed.

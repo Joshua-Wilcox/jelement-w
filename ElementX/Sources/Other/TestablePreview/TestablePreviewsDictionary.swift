@@ -194,6 +194,7 @@ enum TestablePreviewsDictionary {
             "SwipeRightAction_Previews" : SwipeRightAction_Previews.self,
             "TextRoomTimelineView_Previews" : TextRoomTimelineView_Previews.self,
             "ThreadDecorator_Previews" : ThreadDecorator_Previews.self,
+            "TimelineAppearance_Previews" : TimelineAppearance_Previews.self,
             "TimelineDeliveryStatusView_Previews" : TimelineDeliveryStatusView_Previews.self,
             "TimelineItemBubbledStylerView_Previews" : TimelineItemBubbledStylerView_Previews.self,
             "TimelineItemDebugView_Previews" : TimelineItemDebugView_Previews.self,

@@ -63,13 +63,14 @@ struct TimelineAppearance_Previews: PreviewProvider, TestablePreview {
 }
 
 enum TimelineAppearanceSamples {
+    static let station = "Can we meet by the station?"
     private static let alice = TimelineItemSender(id: "@alice:example.org", displayName: "Alice")
     private static let bob = TimelineItemSender(id: "@bob:example.org", displayName: "Bob")
     private static let ownSender = TimelineItemSender(id: RoomMemberProxyMock.mockMe.userID)
     private static let textBuilder = AttributedStringBuilder(cacheKey: "TimelineAppearance", mentionBuilder: MentionBuilder())
     
     static var messages: [RoomTimelineItemProtocol] {
-        let first = text("first", "Can we meet by the station?", sender: alice)
+        let first = text("first", station, sender: alice)
         let reply = TimelineItemReplyDetails.loaded(sender: alice,
                                                     eventID: eventID("first"),
                                                     eventContent: .message(.text(first.content)))
