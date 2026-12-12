@@ -165,7 +165,9 @@ struct HomeScreenViewState: BindableState {
     var reportRoomEnabled = false
     
     var shouldShowSpaceFilters = false
-    var selectedSpaceFilter: SpaceServiceFilter?
+    var selectedSpaceFilter: SpaceServiceFilter? {
+        didSet { bindings.filtersState.isSpaceSelected = selectedSpaceFilter != nil }
+    }
     
     /// Inline room list search is disabled when the dedicated global search tab is shown instead (see `UserSessionFlowCoordinator`).
     var isRoomListSearchEnabled = true

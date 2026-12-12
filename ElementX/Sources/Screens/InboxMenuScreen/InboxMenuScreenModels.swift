@@ -47,6 +47,7 @@ enum InboxFolder: Equatable {
                 case .mentions: room.hasUnreadMentions
                 case .people: room.isDM ?? room.isDirect
                 case .rooms: !(room.isDM ?? room.isDirect)
+                case .unanswered: room.isUnanswered
                 case .unreads: room.showsUnreadIndicator(showAllActivity: showAllActivity)
                 }
             }

@@ -65,6 +65,9 @@
 "screen_roomlist_move_earlier_ios" = "Move earlier";
 "screen_roomlist_move_later_ios" = "Move later";
 "screen_roomlist_filter_groups_ios" = "Groups";
+"screen_roomlist_filter_unanswered_ios" = "Unanswered";
+"screen_roomlist_empty_unanswered_ios" = "No unanswered DMs";
+"screen_roomlist_unanswered_hint_ios" = "Direct chats appear here when the latest message is from the other person, even after you’ve read it.";
 "screen_roomlist_filter_direct_ios" = "DMs";
 "screen_roomlist_empty_pins_ios" = "No pinned chats";
 "screen_roomlist_pin_hint_ios" = "Touch and hold a chat, then choose Pin to keep it at the top of your inbox.";

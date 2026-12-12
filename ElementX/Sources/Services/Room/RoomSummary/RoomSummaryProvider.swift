@@ -511,6 +511,10 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
             nil
         }
         
+        let direction = roomDetails.latestEvent.flatMap { RoomSummary.MessageDirection($0, serviceMembers: roomInfo.serviceMembers) }
+        let hasPeer = roomInfo.joinedMembersCount > 1 && roomInfo.joinedMembersCount - 1 > roomInfo.activeServiceMembersCount
+        let messageType: MessageLikeEventType = roomInfo.encryptionState == .encrypted ? .roomEncrypted : .roomMessage
+        
         return RoomSummary(room: room,
                            isDM: roomInfo.isDm,
                            id: roomInfo.id,
@@ -525,6 +529,8 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
                            lastMessage: attributedLastMessage,
                            lastMessageDate: lastMessageDate,
                            lastMessageState: lastMessageState,
+                           latestMessageDirection: direction,
+                           canReplyToPeer: hasPeer && roomInfo.powerLevels?.canOwnUserSendMessage(message: messageType) != false,
                            unreadMessagesCount: UInt(roomInfo.numUnreadMessages),
                            unreadMentionsCount: UInt(roomInfo.numUnreadMentions),
                            unreadNotificationsCount: UInt(roomInfo.numUnreadNotifications),

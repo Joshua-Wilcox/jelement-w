@@ -1,0 +1,9 @@
+# Unanswered DMs
+
+[Beeper iOS 4.1.11](https://www.beeper.com/changelog/ios/4.1.11-6314) separates Unanswered from Unread. [4.2.4](https://www.beeper.com/changelog/ios/4.2.4-18374) excludes self chats. DM-only and writable-room rules follow [Android 4.35](https://www.beeper.com/changelog/android/4.35.0) and [4.52](https://www.beeper.com/changelog/android/4.52.0) as a local approximation. The exact iOS predicate is unknown.
+
+The existing [latest event](https://github.com/matrix-org/matrix-rust-sdk/blob/058d6ce64b4cfa815fc7e4074392243108f5e5a3/crates/matrix-sdk-ui/src/timeline/latest_event.rs#L87-L168) supplies remote ownership and typed content. Only incoming, unedited text, emotes, location and media (including voice) qualify. Own remote messages and confirmed local sends are outgoing. Pending or failed sends, notices, edits, reactions, state, undecryptable and unsupported content give no direction. The SDK can skip activity or fold it into an earlier event. If the previous message is obscured, the chat can disappear until the summary changes. No history lookup or server write is involved.
+
+[RoomInfo](https://github.com/matrix-org/matrix-rust-sdk/blob/058d6ce64b4cfa815fc7e4074392243108f5e5a3/bindings/matrix-sdk-ffi/src/room/room_info.rs#L55-L125) supplies membership, service members, successor and cached power levels. Require a joined peer beyond known active service members. Reject known send restrictions using the composer's encryption rule. Missing power levels allow inclusion. Stale membership, unidentified bots and bridge-side restrictions can affect accuracy. A resolved bridged DM requires the sender to match its peer.
+
+Home filters the full static index after presentation overrides. Folder, network, archive and Low Priority boundaries still apply. Search suspends the filter and choosing a native Space clears it. No filter persistence is added.

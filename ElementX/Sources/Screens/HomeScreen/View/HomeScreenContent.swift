@@ -52,6 +52,9 @@ struct HomeScreenContent: View {
                             if context.viewState.showsFolderEmptyState {
                                 InboxFolderEmptyView(folder: context.viewState.folder, notice: context.viewState.folderNotice) { context.send(viewAction: .reloadLabels) }
                                     .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
+                            } else if context.viewState.shouldShowEmptyFilterState, context.filtersState.isFilterActive(.unanswered), !context.viewState.indexReady {
+                                ProgressView(L10n.commonLoading)
+                                    .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
                             } else if context.viewState.shouldShowEmptyFilterState {
                                 RoomListFiltersEmptyStateView(state: context.filtersState)
                                     .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))

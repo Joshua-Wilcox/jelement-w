@@ -40,6 +40,58 @@ struct InboxFolderTests {
         #expect(matching(.archive) == [archived.id])
     }
     
+    @Test("Unanswered includes read DMs and respects bridge, network, archive and Low Priority membership")
+    func unanswered() {
+        var direct = RoomSummary.mock(id: "one", name: "Jo", activeMembersCount: 2)
+        direct.isDirect = true
+        direct.canReplyToPeer = true
+        direct.latestMessageDirection = .incoming(senderID: "jo")
+        var bridge = RoomSummary.mock(id: "two", name: "Room", activeMembersCount: 3)
+        bridge.canReplyToPeer = true
+        bridge.latestMessageDirection = .incoming(senderID: "peer")
+        #expect(!bridge.isUnanswered)
+        let peer = UserProfile(userID: "peer")
+        bridge = bridge.applying(.direct(peer)).applying(.init(name: "Alias"), to: peer)
+        bridge.network = .init(id: "relay", name: "Relay")
+        bridge.isMarkedUnread = true
+        var outgoing = RoomSummary.mock(id: "three", name: "Alex", activeMembersCount: 2, unreadMessagesCount: 1)
+        outgoing.isDM = true
+        outgoing.canReplyToPeer = true
+        outgoing.latestMessageDirection = .outgoing
+        
+        func matching(_ filters: Set<RoomListFilter>, networkID: String? = nil, folder: InboxFolder = .inbox, archive: BeeperInboxSnapshot = .init()) -> [String] {
+            folder.rooms(in: [direct, bridge, outgoing], labels: [], archive: archive, drafts: [:], networkID: networkID, filters: filters).map(\.id)
+        }
+        
+        #expect(matching([.unanswered]) == ["one", "two"])
+        #expect(matching([.unanswered, .unreads]) == ["two"])
+        #expect(matching([.unanswered], networkID: "relay") == ["two"])
+        let archive = BeeperInboxSnapshot(archivedRoomIDs: ["two"])
+        #expect(matching([.unanswered], archive: archive) == ["one"])
+        #expect(matching([.unanswered], folder: .archive, archive: archive) == ["two"])
+        direct.isLowPriority = true
+        #expect(matching([.unanswered]) == ["two"])
+        #expect(matching([.unanswered, .lowPriority]) == ["one"])
+        bridge.latestMessageDirection = .incoming(senderID: "bot")
+        #expect(matching([.unanswered]).isEmpty)
+    }
+    
+    @Test("Unanswered requires a joined, writable direct chat with another member")
+    func unansweredEligibility() {
+        for room in [RoomSummary.mock(id: "self", name: "Notes", activeMembersCount: 1),
+                     .mock(id: "left", name: "Left", isJoined: false, activeMembersCount: 2),
+                     .mock(id: "space", name: "Space", isSpace: true, activeMembersCount: 2),
+                     .mock(id: "readOnly", name: "Channel", activeMembersCount: 2),
+                     .mock(id: "group", name: "Group", activeMembersCount: 2)] {
+            var summary = room
+            summary.isDirect = true
+            summary.latestMessageDirection = .incoming(senderID: "peer")
+            summary.canReplyToPeer = room.id != "readOnly"
+            if room.id == "group" { summary = summary.applying(.group) }
+            #expect(!summary.isUnanswered)
+        }
+    }
+    
     @Test("Selectors distinguish different IDs that share a display name")
     func distinguishNetworks() {
         var first = RoomSummary.mock(id: "one", name: "Person")
