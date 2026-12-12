@@ -111,7 +111,7 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | Unified inbox/bridged DMs | O/H S01/S04 | ClientProxy classic sync + BeeperRoomMetadata + RoomSummary bridge/contact overlay | Preserve identity/cache/unknown metadata fallback. S/P0 |
 | Network badge | O/H S02/S04 | `HomeScreenRoomCell` and pin avatars identify consistent `m.bridge` protocol data with an original initial on a stable colour. Ambiguous and unbridged rooms have no badge. | Verify live protocol names, bridge coverage and VoiceOver. S/P0 |
 | Archive/restore/new activity | O/H S01/S03/S08 | #29 handles marker writes, explicit restore and qualified sent/received/reaction/unread activity on the classic Beeper session. Opaque sync tokens must be SDK-processed. | Home and Menu use confirmed placement. Finish swipe and device round trips. Incomplete or ambiguous encrypted history can delay automatic return. L/P0 |
-| Archive read/bulk selection | O/H S03/S34 | No inbox multiselect/bulk archive | Define eligibility/protected pins, full vs loaded selection, partial failure. M after archive/P0 |
+| Archive read/bulk selection | O/H S03/S34 | Inbox title menu and [selection bar](beeper-research/select-chats.md) include pins and eligible rows. Archive, Unarchive, Mark as read, add to existing label. | All-read sweep, mute, Low Priority and reminders need separate support and explicit exclusions. M/P1 |
 | Pinned chats | O/H S01/S04 | SDK favourite membership, responsive pin grid, unread teasers, exact visible subscriptions and paging | Check long lists and cross-device favourites. S/P0 |
 | Pin order | O/H S03 drag reorder | Drag and menu reordering use account-local preferences. | Beeper favourites_order needs validation before shared reorder. M/P1 |
 | Low Priority | O/H S01/S03/S17 | Enabled, separate SDK tag, restore action, preserved mute and full index in #31. | Verify live re-invites. S/P0 |
@@ -255,8 +255,8 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Composer polish | [#36](https://github.com/Joshua-Wilcox/jelement-w/pull/36) merged `131a51086`, head `f8a71fddb` | [Composer and iPad acceptance](beeper-research/appearance-review.md). 475 tests three times. Direct initial scrubbing and explicit send isolation passed in all three iPhone variants. |
 | Unanswered | [#37](https://github.com/Joshua-Wilcox/jelement-w/pull/37) merged `eef5aabfc`, head `aa20c1f19` | [Evidence](beeper-research/unanswered.md). 483 cases in 34 suites, four light UI flows and Unanswered in dark and accessibility text. Real bridge peers still need device confirmation. |
 | Chat header | Candidate `12f593f88` | Centred room title and accessible pinned-message preview. |
-| Remember selections | Verified locally | [Folder, network and filter restoration](beeper-research/inbox-restoration.md). 494 cases across 34 suites and three UI cases, light, dark and accessibility text. |
-| Select Chats | Implementation in review | Explicit selection, add to label and serial actions with confirmation. |
+| Remember selections | [#38](https://github.com/Joshua-Wilcox/jelement-w/pull/38) merged `be8089a01`, head `4d4d95944` | [Acceptance](beeper-research/inbox-restoration.md). 494 cases in 34 suites and three UI cases. Checked light, dark and large text. |
+| Select Chats | Local acceptance passed | [Selection across pins and rows](beeper-research/select-chats.md). 508 unit cases in 36 suites and seven UI runs. Includes a fix for dynamic colour resolution off the main actor. |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
 | Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |
@@ -273,6 +273,7 @@ Use actual SDK-provider mocks for independent search/paging/static-index cases; 
 
 ## Decisions log
 
+- 12 December. Select individual chats deliberately, including pins. Confirm multi-chat remote actions and stop at the first failure. Never send a receipt to clear a manual mark alone. Recheck membership after suspension. A partial write cannot be rolled back safely.
 - 12 December. Persist the chosen inbox scope per account. Suspend temporarily unavailable filters until they become available or the user chooses a new scope. Treat search and native Matrix Spaces as temporary. Beeper Spaces and Matrix Spaces have different meanings.
 - 12 December. Unanswered is a separate filter from Unread. Use observable direction, writable peer membership and the full index. Keep unread dots independent of this classification. A label read failure takes precedence over a filter empty state.
 - 12 December. Use a full swipe to mark read or unread on the leading edge. The trailing action archives or restores a chat on the Beeper session. Matrix sessions without the archive service use pin or unpin there. Both edges, full swipe, pin layout and network badges use local device preferences. Preserve the stored choice when switching accounts or disabling Low Priority.
@@ -304,6 +305,7 @@ No credential is currently required for independent implementation. Keep unanswe
 - Validate archive/pin/priority/read/mute **both directions** alongside Beeper apps, including sent/received/reaction/manual-unread returns, backfill, equal/zero/missing order, explicit restore and errors. Confirm current hosted feature behavior; public versions alone insufficient.
 - Check ordinary muted messages, intentional mentions, replies and calls on WhatsApp/Signal/Telegram/etc separately; Silent vs mute, timed expiry, notification counts and native receipt/delivered semantics vary by network.
 - Confirm incognito global/row submenu inheritance, explicit read/reply effects, typing-off expiry and read-on-preview privacy. A private receipt is not 'remain unread'.
+- Select a pin and a chat in a test label. Confirm Archive and Unarchive from the other client, compare both receipt modes and interrupt a batch. Verify VoiceOver selection, cancellation, and switching tabs on iPad.
 - Select a label and network, quit and reopen, then switch accounts. Verify the original account recovers its selection after sync and that a deliberate return to Inbox clears it.
 - For Unanswered, compare an incoming DM before and after reading it, a sent reply, a reaction, a failed send, a service event and a chat with yourself across iOS and this fork. Test known bridged peers and group membership changes.
 - Exercise real FLOE thumbnails/full media and ordinary Matrix media, voice transcription/model availability/summary boundaries, record pause->resume->preview->send/delete, permission failures and earpiece routing.

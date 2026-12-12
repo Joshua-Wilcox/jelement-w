@@ -170,6 +170,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Add to label
   internal static var screenRoomlistAddLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_add_label_ios") }
+  /// Added to label
+  internal static var screenRoomlistAddedToLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_added_to_label_ios") }
   /// This chat is already muted
   internal static var screenRoomlistAlreadyMutedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_already_muted_ios") }
   /// This chat is already unmuted
@@ -190,6 +192,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistArchivePermissionIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_permission_ios") }
   /// Too many changes. Please try again in a moment.
   internal static var screenRoomlistArchiveRateLimitIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_rate_limit_ios") }
+  /// Apply this to %1$d of %2$d selected chats?
+  internal static func screenRoomlistConfirmSelectionIos(_ p1: Int, _ p2: Int) -> String {
+    return UntranslatedL10n.tr("Untranslated", "screen_roomlist_confirm_selection_ios", p1, p2)
+  }
   /// Muting would replace this chat’s custom notification settings. You can change them in chat settings.
   internal static var screenRoomlistCustomNotificationsDetailIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_custom_notifications_detail_ios") }
   /// Custom notifications
@@ -226,6 +232,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistFilterGroupsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_groups_ios") }
   /// Unanswered
   internal static var screenRoomlistFilterUnansweredIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_unanswered_ios") }
+  /// The unread mark was cleared, but the read receipt couldn’t be confirmed. The remaining chats were skipped.
+  internal static var screenRoomlistFlagClearedOnlyIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_flag_cleared_only_ios") }
   /// Move earlier
   internal static var screenRoomlistMoveEarlierIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_earlier_ios") }
   /// Move later
@@ -238,6 +246,16 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistPinHintIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_pin_hint_ios") }
   /// Unarchive
   internal static var screenRoomlistRestoreIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_restore_ios") }
+  /// Select Chats
+  internal static var screenRoomlistSelectChatsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_select_chats_ios") }
+  /// Some chats have changed or are still syncing. Review your selection and try again.
+  internal static var screenRoomlistSelectionChangedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_selection_changed_ios") }
+  /// %1$d of %2$d
+  internal static func screenRoomlistSelectionProgressIos(_ p1: Int, _ p2: Int) -> String {
+    return UntranslatedL10n.tr("Untranslated", "screen_roomlist_selection_progress_ios", p1, p2)
+  }
+  /// Couldn’t finish updating the chats. Review the remaining selection before trying again.
+  internal static var screenRoomlistSelectionStoppedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_selection_stopped_ios") }
   /// Direct chats appear here when the latest message is from the other person, even after you’ve read it.
   internal static var screenRoomlistUnansweredHintIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_unanswered_hint_ios") }
   /// Waiting for this chat to sync. You can retry the same change while other actions remain available.

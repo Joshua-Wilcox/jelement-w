@@ -297,6 +297,73 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
     }
     
+    func testSelectPinAndChatForArchive() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let pin = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        let menu = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 20))
+        selectChats([pin, chat], in: app)
+        attachScreen("Select a pin and a chat")
+        let primaryButton = app.buttons[A11yIdentifiers.alertInfo.primaryButton].firstMatch
+        app.buttons["Archive"].firstMatch.tap()
+        XCTAssertTrue(primaryButton.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Confirm selected chats")
+        primaryButton.tap()
+        XCTAssertTrue(pin.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(menu.waitForExistence(timeout: Constants.timeout))
+        menu.tap()
+        app.buttons["Archive"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        selectChats([pin, chat], in: app)
+        app.buttons["Unarchive"].firstMatch.tap()
+        XCTAssertTrue(primaryButton.waitForExistence(timeout: Constants.timeout))
+        primaryButton.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(pin.waitForNonExistence(timeout: Constants.timeout))
+        menu.tap()
+        app.buttons["Inbox"].firstMatch.tap()
+        XCTAssertTrue(pin.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testSelectChatsForExistingLabel() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let pin = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        XCTAssertTrue(pin.waitForExistence(timeout: 20))
+        selectChats([pin, chat], in: app)
+        app.buttons["Add to label"].firstMatch.tap()
+        let weekend = app.buttons["Weekend"].firstMatch
+        XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Select an existing label")
+        weekend.tap()
+        let menu = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: Constants.timeout))
+        menu.tap()
+        weekend.tap()
+        XCTAssertTrue(pin.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")].exists)
+        XCTAssertFalse(app.buttons[A11yIdentifiers.homeScreen.roomName("Ava")].exists)
+        attachScreen("Updated membership")
+    }
+    
+    func testClearManualMarkInSelection() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Alex Rivera")]
+        XCTAssertTrue(chat.waitForExistence(timeout: 20))
+        selectChats([chat], in: app)
+        let read = app.buttons["Mark as read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: Constants.timeout))
+        read.tap()
+        XCTAssertTrue(read.waitForNonExistence(timeout: Constants.timeout))
+        scrollToElement(chat, in: app)
+        chat.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Mark as unread"].firstMatch.waitForExistence(timeout: Constants.timeout))
+    }
+    
     func testInboxFoldersAndRestore() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
@@ -795,6 +862,21 @@ final class JelementFeatureSmokeTests: XCTestCase {
     }
     
     // MARK: - Helpers
+    
+    private func selectChats(_ chats: [XCUIElement], in app: XCUIApplication) {
+        let menu = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let select = app.buttons["Select Chats"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: Constants.timeout))
+        select.tap()
+        for chat in chats {
+            scrollToElement(chat, in: app)
+            XCTAssertTrue(chat.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
+            chat.tap()
+            XCTAssertTrue(chat.wait(for: \.isSelected, toEqual: true, timeout: Constants.timeout))
+        }
+    }
     
     private func tapFilter(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
