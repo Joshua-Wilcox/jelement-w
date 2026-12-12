@@ -49,7 +49,7 @@
       "name": "room-search",
       "path": "room-search.patch",
       "required": true,
-      "sha256": "b900cfaa275c8e154e1314c43117cc11b3fda49adff8270b24594504c4d60bd4",
+      "sha256": "61de689b4e51fbeb01447ea9c1ced83c93cc7fc2590e6549dd2fd6874f8918e9",
       "description": "Restrict local message search to a joined room before opening or paginating indexes."
     }
   ]
