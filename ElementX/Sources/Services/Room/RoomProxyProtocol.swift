@@ -147,6 +147,8 @@ protocol JoinedRoomProxyProtocol: RoomProxyProtocol {
     
     func flagAsFavourite(_ isFavourite: Bool) async -> Result<Void, RoomProxyError>
     
+    func setLowPriority(_ isLowPriority: Bool) async -> Result<Void, RoomProxyError>
+    
     // MARK: - Power Levels
     
     func applyPowerLevelChanges(_ changes: RoomPowerLevelChanges) async -> Result<Void, RoomProxyError>

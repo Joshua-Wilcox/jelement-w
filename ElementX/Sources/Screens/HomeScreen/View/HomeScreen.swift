@@ -190,6 +190,12 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
     static let emptyViewModel = viewModel(.empty)
     static let loadedViewModel = viewModel(.rooms)
     
+    static let lowPriorityViewModel: HomeScreenViewModel = {
+        let viewModel = Self.viewModel(.rooms, rooms: [.mock(id: "quiet", name: "Weekend reading", isLowPriority: true)])
+        viewModel.context.filtersState.activateFilter(.lowPriority)
+        return viewModel
+    }()
+    
     static var previews: some View {
         ElementNavigationStack {
             HomeScreen(context: loadingViewModel.context)
@@ -214,9 +220,15 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
             state.roomListMode == .rooms
         })
         .previewDisplayName("Loaded")
+        
+        ElementNavigationStack {
+            HomeScreen(context: lowPriorityViewModel.context)
+        }
+        .snapshotPreferences(expect: lowPriorityViewModel.context.$viewState.map { $0.rooms.first?.isLowPriority == true })
+        .previewDisplayName("Low Priority")
     }
     
-    static func viewModel(_ mode: HomeScreenRoomListMode) -> HomeScreenViewModel {
+    static func viewModel(_ mode: HomeScreenRoomListMode, rooms: [RoomSummary] = .mockRooms) -> HomeScreenViewModel {
         let userID = "@alice:example.com"
         
         let roomSummaryProviderState: RoomSummaryProviderMockConfigurationState = switch mode {
@@ -225,7 +237,7 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
         case .empty:
             .loaded([])
         case .rooms:
-            .loaded(.mockRooms)
+            .loaded(rooms)
         }
         
         let clientProxy = ClientProxyMock(.init(userID: userID,
