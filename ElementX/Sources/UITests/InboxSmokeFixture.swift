@@ -38,6 +38,13 @@ enum InboxSmokeFixture {
         return FeatureSmokeFixture(coordinator: stack, retainedState: [provider, catalog])
     }
     
+    static func preferences(appSettings: AppSettings) -> FeatureSmokeFixture {
+        let coordinator = InboxPreferencesScreenCoordinator(parameters: .init(appSettings: appSettings, supportsArchive: true))
+        let stack = NavigationStackCoordinator()
+        stack.setRootCoordinator(coordinator)
+        return FeatureSmokeFixture(coordinator: stack, retainedState: [])
+    }
+    
     static func picker() -> FeatureSmokeFixture {
         let labels = makeLabels()
         let provider = RoomSummaryProviderMock(.init(state: .loaded(rooms())))

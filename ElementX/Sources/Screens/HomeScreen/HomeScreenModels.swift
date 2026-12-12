@@ -56,6 +56,7 @@ enum HomeScreenViewAction {
     case spaceFilters
     case markRoomAsUnread(roomIdentifier: String)
     case markRoomAsRead(roomIdentifier: String)
+    case setMuted(roomID: String, muted: Bool)
     case setLowPriority(roomID: String, isLowPriority: Bool)
     case markRoomAsFavourite(roomIdentifier: String, isFavourite: Bool)
     

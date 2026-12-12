@@ -122,3 +122,9 @@
 
 "screen_inbox_networks_ios" = "Networks";
 "screen_inbox_all_networks_ios" = "All networks";
+
+"screen_roomlist_custom_notifications_ios" = "Custom notifications";
+"screen_roomlist_custom_notifications_detail_ios" = "Muting would replace this chat’s custom notification settings. You can change them in chat settings.";
+
+"screen_roomlist_already_muted_ios" = "This chat is already muted";
+"screen_roomlist_already_unmuted_ios" = "This chat is already unmuted";

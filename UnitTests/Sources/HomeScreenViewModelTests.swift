@@ -289,6 +289,51 @@ final class HomeScreenViewModelTests {
         #expect(room.markAsReadReceiptTypeReceivedInvocations == [sharePresence ? .read : .readPrivate])
     }
     
+    @Test("Inbox mute and unmute respect the current notification mode", arguments: [
+        (RoomNotificationModeProxy.allMessages, true, 1, 0),
+        (.mute, true, 0, 0),
+        (.mute, false, 0, 1),
+        (.allMessages, false, 0, 0)
+    ])
+    func toggleNotifications(mode: RoomNotificationModeProxy, muted: Bool, writes: Int, restores: Int) async throws {
+        setupViewModel()
+        let settings = NotificationSettingsProxyMock(with: .init(roomMode: mode))
+        clientProxy.notificationSettings = settings
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        let done = deferFulfillment(context.$viewState.dropFirst()) { !$0.pendingRoomActions.contains("1") && settings.getNotificationSettingsRoomIdIsEncryptedIsOneToOneCalled }
+        context.send(viewAction: .setMuted(roomID: "1", muted: muted))
+        try await done.fulfill()
+        #expect(settings.setNotificationModeRoomIdModeCallsCount == writes)
+        #expect(settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCallsCount == restores)
+        if writes + restores == 0 {
+            let prompt = try #require(context.alertInfo)
+            #expect(prompt.primaryButton.title == (muted ? L10n.commonUnmute : L10n.commonMute))
+            let finished = deferFulfillment(context.$viewState.dropFirst()) { !$0.pendingRoomActions.contains("1") && settings.getNotificationSettingsRoomIdIsEncryptedIsOneToOneCallsCount == 2 }
+            prompt.primaryButton.action?()
+            try await finished.fulfill()
+            #expect(settings.setNotificationModeRoomIdModeCallsCount == (muted ? 0 : 1))
+            #expect(settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCallsCount == (muted ? 1 : 0))
+        } else {
+            #expect(context.alertInfo == nil)
+        }
+    }
+    
+    @Test("Quick mute cannot replace a custom notifications policy")
+    func customNotificationPolicy() async throws {
+        setupViewModel()
+        let settings = NotificationSettingsProxyMock(with: .init(roomMode: .mentionsAndKeywordsOnly))
+        clientProxy.notificationSettings = settings
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        let blocked = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil }
+        context.send(viewAction: .setMuted(roomID: "1", muted: true))
+        try await blocked.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistCustomNotificationsDetailIos)
+        #expect(!settings.setNotificationModeRoomIdModeCalled)
+        #expect(!settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCalled)
+    }
+    
     @Test("A cancelled SDK write releases the row without presenting an error")
     func cancelledRoomAction() async throws {
         setupViewModel()

@@ -9,6 +9,7 @@ import Compound
 import SwiftUI
 
 struct InboxPreferencesScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.layoutDirection) private var layoutDirection
     
     @Bindable var context: InboxPreferencesScreenViewModelType.Context
@@ -16,12 +17,10 @@ struct InboxPreferencesScreen: View {
     var body: some View {
         Form {
             Section {
-                ListRow(label: .plain(title: layoutDirection == .leftToRight ? UntranslatedL10n.screenInboxPreferencesSwipeRightIos : UntranslatedL10n.screenInboxPreferencesSwipeLeftIos),
-                        kind: .picker(selection: $context.leadingAction,
-                                      items: context.viewState.availableActions.map { (title: $0.localizedName, tag: $0) }))
-                ListRow(label: .plain(title: layoutDirection == .leftToRight ? UntranslatedL10n.screenInboxPreferencesSwipeLeftIos : UntranslatedL10n.screenInboxPreferencesSwipeRightIos),
-                        kind: .picker(selection: $context.trailingAction,
-                                      items: context.viewState.availableActions.map { (title: $0.localizedName, tag: $0) }))
+                let left = UntranslatedL10n.screenInboxPreferencesSwipeLeftIos
+                let right = UntranslatedL10n.screenInboxPreferencesSwipeRightIos
+                directionPicker(layoutDirection == .leftToRight ? right : left, selection: $context.leadingAction)
+                directionPicker(layoutDirection == .leftToRight ? left : right, selection: $context.trailingAction)
                 ListRow(label: .plain(title: UntranslatedL10n.screenInboxPreferencesFullSwipeIos),
                         kind: .toggle($context.allowsFullSwipe))
             } header: {
@@ -45,6 +44,45 @@ struct InboxPreferencesScreen: View {
         .compoundList()
         .navigationTitle(UntranslatedL10n.screenInboxPreferencesTitleIos)
         .navigationBarTitleDisplayMode(.inline)
+    }
+    
+    @ViewBuilder
+    private func directionPicker(_ title: String, selection: Binding<InboxSwipeAction>) -> some View {
+        let actions = context.viewState.availableActions
+        if dynamicTypeSize > .xLarge {
+            Menu {
+                Picker(title, selection: selection) {
+                    ForEach(actions, id: \.self) { action in
+                        Text(action.localizedName).tag(action)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .foregroundStyle(.compound.textPrimary)
+                    HStack(spacing: 8) {
+                        Text(selection.wrappedValue.localizedName)
+                            .foregroundStyle(.compound.textSecondary)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.footnote)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .listRowBackground(Color.compound.bgCanvasDefaultLevel1)
+            .accessibilityLabel(title)
+            .accessibilityValue(selection.wrappedValue.localizedName)
+        } else {
+            ListRow(label: .plain(title: title),
+                    kind: .picker(selection: selection, items: actions.map { (title: $0.localizedName, tag: $0) }))
+        }
     }
 }
 

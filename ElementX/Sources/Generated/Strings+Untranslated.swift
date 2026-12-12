@@ -166,6 +166,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Add to label
   internal static var screenRoomlistAddLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_add_label_ios") }
+  /// This chat is already muted
+  internal static var screenRoomlistAlreadyMutedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_already_muted_ios") }
+  /// This chat is already unmuted
+  internal static var screenRoomlistAlreadyUnmutedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_already_unmuted_ios") }
   /// Couldn’t update the archive. The chat will stay here until the change is confirmed.
   internal static var screenRoomlistArchiveErrorIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_error_ios") }
   /// This chat is still catching up. Try again after it finishes syncing.
@@ -182,6 +186,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistArchivePermissionIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_permission_ios") }
   /// Too many changes. Please try again in a moment.
   internal static var screenRoomlistArchiveRateLimitIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_rate_limit_ios") }
+  /// Muting would replace this chat’s custom notification settings. You can change them in chat settings.
+  internal static var screenRoomlistCustomNotificationsDetailIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_custom_notifications_detail_ios") }
+  /// Custom notifications
+  internal static var screenRoomlistCustomNotificationsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_custom_notifications_ios") }
   /// Draft:
   internal static var screenRoomlistDraftPrefixIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_draft_prefix_ios") }
   /// Touch and hold a chat and choose Archive to move it here.

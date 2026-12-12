@@ -64,6 +64,7 @@ struct HomeScreenContent: View {
                             topSection
                         }
                     }
+                    .inboxSwipeContainer()
                     .roomListSearchable(isEnabled: context.viewState.isRoomListSearchEnabled,
                                         isSearchFieldFocused: $context.isSearchFieldFocused,
                                         searchQuery: $context.searchQuery)

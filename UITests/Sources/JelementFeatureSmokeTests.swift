@@ -173,6 +173,68 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
     
+    func testInboxSwipeAndMute() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")]
+        XCTAssertTrue(chat.waitForExistence(timeout: 20))
+        fullSwipe(chat, towardsLeading: false)
+        chat.press(forDuration: 1)
+        let read = app.buttons["Mark as read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: Constants.timeout))
+        let mute = app.buttons["Mute"].firstMatch
+        XCTAssertTrue(mute.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Mute from Inbox")
+        mute.tap()
+        chat.press(forDuration: 1)
+        let unmute = app.buttons["Unmute"].firstMatch
+        XCTAssertTrue(unmute.waitForExistence(timeout: Constants.timeout))
+        unmute.tap()
+        fullSwipe(chat, towardsLeading: true)
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        let title = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        title.tap()
+        app.buttons["Archive"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        fullSwipe(chat, towardsLeading: true)
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        title.tap()
+        app.buttons["Inbox"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testInboxPreferencesNavigation() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let profile = app.buttons[A11yIdentifiers.homeScreen.userAvatar].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let settings = app.buttons[A11yIdentifiers.homeScreen.inboxPreferences].firstMatch
+        scrollToElement(settings, in: app)
+        settings.tap()
+        let pins = app.switches["Pinned chats at the top"].firstMatch
+        XCTAssertTrue(pins.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Inbox preferences")
+        pins.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5)).tap()
+        let full = app.switches["Allow full swipe"].firstMatch
+        XCTAssertTrue(full.waitForExistence(timeout: Constants.timeout))
+        full.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5)).tap()
+        attachScreen("Disabled pin grid")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons[A11yIdentifiers.settingsScreen.done].firstMatch.tap()
+        let first = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let second = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        XCTAssertTrue(first.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Pins in list")
+        XCTAssertGreaterThanOrEqual(second.frame.minY, first.frame.maxY - 1)
+        
+        fullSwipe(first, towardsLeading: true)
+        attachScreen("Revealed archive action")
+        XCTAssertTrue(first.exists)
+        let archive = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Archive'")).firstMatch
+        XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
+        archive.tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: Constants.timeout))
+    }
+    
     func testNetworkAndLabelIntersection() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let networks = app.buttons["Networks"].firstMatch
@@ -676,6 +738,14 @@ final class JelementFeatureSmokeTests: XCTestCase {
     }
     
     // MARK: - Helpers
+    
+    private func fullSwipe(_ chat: XCUIElement, towardsLeading: Bool) {
+        let leading = chat.coordinate(withNormalizedOffset: .init(dx: 0.08, dy: 0.5))
+        let trailing = chat.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5))
+        let start = towardsLeading ? trailing : leading
+        let end = towardsLeading ? leading : trailing
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.15)
+    }
     
     private func attachScreen(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

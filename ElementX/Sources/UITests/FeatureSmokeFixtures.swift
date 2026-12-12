@@ -41,6 +41,8 @@ enum FeatureSmokeFixtures {
                              analytics: analytics)
         case .jelementSmokeInboxMenu:
             InboxSmokeFixture.menu(appSettings: appSettings)
+        case .jelementSmokeInboxPreferences:
+            InboxSmokeFixture.preferences(appSettings: appSettings)
         case .jelementSmokeLabelPicker:
             InboxSmokeFixture.picker()
         case .jelementSmokeUserProfile:
@@ -150,6 +152,18 @@ enum FeatureSmokeFixtures {
         clientProxy.staticRoomSummaryProvider = summaryBridge.staticRoomSummaryProvider
         clientProxy.globalSearchSummaryProvider = summaryBridge.globalSearchSummaryProvider
         clientProxy.localContactStore = localContactStore
+        let notifications = NotificationSettingsProxyMock(with: .init())
+        notifications.getNotificationSettingsRoomIdIsEncryptedIsOneToOneClosure = { @MainActor [weak summaryBridge] id, _, _ in
+            let muted = summaryBridge?.roomSummary(for: id)?.isMuted == true
+            return RoomNotificationSettingsProxyMock(with: .init(mode: muted ? .mute : .allMessages, isDefault: !muted))
+        }
+        notifications.setNotificationModeRoomIdModeClosure = { @MainActor [weak summaryBridge] id, mode in
+            summaryBridge?.updateRoom(id) { $0.notificationMode = mode }
+        }
+        notifications.unmuteRoomRoomIdIsEncryptedIsOneToOneClosure = { @MainActor [weak summaryBridge] id, _, _ in
+            summaryBridge?.updateRoom(id) { $0.notificationMode = .allMessages }
+        }
+        clientProxy.notificationSettings = notifications
         clientProxy.searchService = makeSmokeSearchService()
         clientProxy.startSearchBackfillStrategyClosure = { _ in }
         
