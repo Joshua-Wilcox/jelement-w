@@ -102,7 +102,7 @@ struct RoomSummaryProviderTests {
         indexListener.onUpdate(roomEntriesUpdate: [.append(values: [room(id: "!invite:test", isLowPriority: true, membership: .invited),
                                                                     room(id: "!knock:test", isLowPriority: true, membership: .knocked)])])
         _ = try await loaded.fulfill()
-        #expect(index.roomListPublisher.value.allSatisfy(\.isLowPriority))
+        #expect(index.roomListPublisher.value.allSatisfy { $0.isLowPriority })
         
         setupProvider(isLowPriorityFilterEnabled: true)
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
