@@ -228,6 +228,9 @@ extension RoomDetailsScreenViewModelTests {
             #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistErrorUpdateChat)
             #expect(!context.isFavourite)
             #expect(!context.viewState.isLowPriority)
+            #expect(context.viewState.tagSync == .failed)
+            let status = try #require(context.viewState.tagStatus)
+            context.send(viewAction: .dismissTagFailure(status.id))
             #expect(!context.viewState.inboxBusy)
         }
         
@@ -320,7 +323,7 @@ extension RoomDetailsScreenViewModelTests {
             let waiting = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .waiting }
             context.send(viewAction: .toggleFavourite(isFavourite: true))
             try await waiting.fulfill()
-            context.send(viewAction: .retryTag)
+            try context.send(viewAction: .retryTag(#require(context.viewState.tagStatus?.id)))
             #expect(!context.viewState.writingTag)
             timeout.fire?()
             #expect(context.viewState.tagSync == .overdue)
@@ -332,8 +335,8 @@ extension RoomDetailsScreenViewModelTests {
             
             room.flagAsFavouriteReturnValue = .failure(.eventNotFound)
             let failed = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .retryFailed }
-            context.send(viewAction: .retryTag)
-            context.send(viewAction: .retryTag)
+            try context.send(viewAction: .retryTag(#require(context.viewState.tagStatus?.id)))
+            try context.send(viewAction: .retryTag(#require(context.viewState.tagStatus?.id)))
             try await failed.fulfill()
             #expect(context.alertInfo == nil)
             #expect(context.viewState.tagSync.canRetry)
@@ -342,7 +345,7 @@ extension RoomDetailsScreenViewModelTests {
             
             room.flagAsFavouriteReturnValue = .success(())
             let retried = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .waiting }
-            context.send(viewAction: .retryTag)
+            try context.send(viewAction: .retryTag(#require(context.viewState.tagStatus?.id)))
             try await retried.fulfill()
             #expect(room.flagAsFavouriteReceivedInvocations == [true, true, true])
             #expect(room.setLowPriorityCallsCount == 0)
@@ -373,7 +376,7 @@ extension RoomDetailsScreenViewModelTests {
             #expect(context.alertInfo?.id == .lastOwner)
             room.setLowPriorityReturnValue = .failure(.eventNotFound)
             let failed = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .retryFailed }
-            context.send(viewAction: .retryTag)
+            try context.send(viewAction: .retryTag(#require(context.viewState.tagStatus?.id)))
             try await failed.fulfill()
             #expect(context.alertInfo?.id == .lastOwner)
             context.alertInfo = nil
@@ -419,14 +422,13 @@ extension RoomDetailsScreenViewModelTests {
             summaryList.send(summaries)
             provider.roomListPublisher = summaryList.asCurrentValuePublisher()
             client.staticRoomSummaryProvider = provider
+            let tags = RoomTagService(client: client) { [timeout] in timeout.fire = $0 }
             viewModel = RoomDetailsScreenViewModel(roomProxy: room,
-                                                   userSession: UserSessionMock(.init(clientProxy: client, userSettings: settings, inboxLabels: labels)),
+                                                   userSession: UserSessionMock(.init(clientProxy: client, userSettings: settings, roomTags: tags, inboxLabels: labels)),
                                                    analyticsService: AnalyticsServiceMock(.init()),
                                                    userIndicatorController: UserIndicatorControllerMock(),
                                                    notificationSettingsProxy: notifications,
-                                                   attributedStringBuilder: AttributedStringBuilder(mentionBuilder: MentionBuilder())) { [timeout] in
-                timeout.fire = $0
-            }
+                                                   attributedStringBuilder: AttributedStringBuilder(mentionBuilder: MentionBuilder()))
         }
     }
 }

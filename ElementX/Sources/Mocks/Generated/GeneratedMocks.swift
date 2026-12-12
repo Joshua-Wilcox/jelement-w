@@ -16664,6 +16664,11 @@ nonisolated class UserSessionMock: UserSessionProtocol, @unchecked Sendable {
         set(value) { underlyingUserHooks = value }
     }
     nonisolated(unsafe) var underlyingUserHooks: UserHooks!
+    var roomTags: RoomTagService {
+        get { return underlyingRoomTags }
+        set(value) { underlyingRoomTags = value }
+    }
+    nonisolated(unsafe) var underlyingRoomTags: RoomTagService!
     var inboxLabels: InboxLabelStore {
         get { return underlyingInboxLabels }
         set(value) { underlyingInboxLabels = value }

@@ -332,6 +332,46 @@ extension JelementFeatureSmokeTests {
         attachScreen("Typing row and preserved draft")
     }
     
+    func testRetryPinAfterFailure() {
+        let app = Application.launchForSmokeTest(.jelementSmokeTagRecovery)
+        let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")].firstMatch
+        XCTAssertTrue(grace.waitForExistence(timeout: 20))
+        scrollToElement(grace, in: app)
+        grace.press(forDuration: 1)
+        let pin = app.buttons["Pin"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: Constants.timeout))
+        pin.tap()
+        let confirm = app.buttons[A11yIdentifiers.alertInfo.primaryButton].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: Constants.timeout))
+        confirm.tap(.center)
+        let retry = app.buttons["inboxTag.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons["inboxTag.dismiss"].firstMatch.exists)
+        attachScreen("Retry pin")
+        retry.tap(.center)
+        XCTAssertTrue(retry.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(grace.waitForExistence(timeout: Constants.timeout))
+        scrollToElement(grace, in: app)
+        grace.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Unpin"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Recovered pin")
+    }
+    
+    func testDragPinnedChat() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")].firstMatch
+        let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")].firstMatch
+        XCTAssertTrue(mira.waitForExistence(timeout: 20))
+        XCTAssertTrue(finn.waitForExistence(timeout: Constants.timeout))
+        let vertical = abs(mira.frame.midY - finn.frame.midY) > 25
+        XCTAssertLessThan(vertical ? mira.frame.midY : mira.frame.midX, vertical ? finn.frame.midY : finn.frame.midX)
+        finn.press(forDuration: 0.45, thenDragTo: mira, withVelocity: .slow, thenHoldForDuration: 0.65)
+        XCTAssertTrue(mira.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
+        XCTAssertTrue(finn.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
+        attachScreen("Moved pin with drag")
+        XCTAssertLessThan(vertical ? finn.frame.midY : finn.frame.midX, vertical ? mira.frame.midY : mira.frame.midX)
+    }
+    
     func testPinOrderAndFiltering() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]

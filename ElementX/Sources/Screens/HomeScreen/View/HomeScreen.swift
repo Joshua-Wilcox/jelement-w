@@ -44,6 +44,8 @@ struct HomeScreen: View {
             .safeAreaInset(edge: .bottom) {
                 if let selection = context.viewState.selection {
                     InboxSelectionBar(selection: selection, state: context.viewState) { context.send(viewAction: .selection($0)) }
+                } else if !context.viewState.tagRetries.isEmpty {
+                    tagRetries
                 }
             }
             .environment(context.viewState.typing)
@@ -74,6 +76,66 @@ struct HomeScreen: View {
                     .onAppear { context.send(viewAction: .multiAccountAnnouncementAppeared) }
             }
             .onAppear { context.send(viewAction: .screenAppeared) }
+    }
+    
+    @ViewBuilder
+    private var tagRetries: some View {
+        let retries = context.viewState.tagRetries
+        if let status = retries.first {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    tagMessage(status)
+                    tagActions(retries)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    tagMessage(status)
+                    tagActions(retries)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+            .background(Color.compound.bgCanvasDefault)
+        }
+    }
+    
+    private func tagMessage(_ status: RoomTagService.Status) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text([status.name ?? status.roomID, status.title].joined(separator: " · "))
+                .font(.compound.bodySMSemibold)
+                .lineLimit(2)
+            Text(status.feedback)
+                .font(.compound.bodySM)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    
+    @ViewBuilder
+    private func tagActions(_ retries: [RoomTagService.Status]) -> some View {
+        if retries.count == 1, let status = retries.first {
+            RoomTagRecoveryButtons(phase: status.phase) {
+                context.send(viewAction: .retryTag(roomID: status.roomID, id: status.id))
+            } dismiss: {
+                context.send(viewAction: .dismissTagFailure(roomID: status.roomID, id: status.id))
+            }
+        } else {
+            Menu(L10n.actionRetry) {
+                ForEach(retries) { item in
+                    Section([item.name ?? item.roomID, item.title].joined(separator: " · ")) {
+                        tagButtons(item)
+                    }
+                }
+            }
+        }
+    }
+    
+    @ViewBuilder
+    private func tagButtons(_ status: RoomTagService.Status) -> some View {
+        Button(L10n.actionRetry) { context.send(viewAction: .retryTag(roomID: status.roomID, id: status.id)) }
+            .accessibilityIdentifier("inboxTag.retry")
+        if status.phase == .failed {
+            Button(L10n.actionDismiss) { context.send(viewAction: .dismissTagFailure(roomID: status.roomID, id: status.id)) }
+                .accessibilityIdentifier("inboxTag.dismiss")
+        }
     }
     
     // MARK: - Private

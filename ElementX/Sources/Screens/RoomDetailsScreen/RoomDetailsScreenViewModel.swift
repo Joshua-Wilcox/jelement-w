@@ -12,25 +12,9 @@ import SwiftUI
 typealias RoomDetailsScreenViewModelType = StateStoreViewModelV2<RoomDetailsScreenViewState, RoomDetailsScreenViewAction>
 
 class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScreenViewModelProtocol {
-    private enum TagChange {
-        case favourite(Bool)
-        case lowPriority(Bool)
-        
-        func matches(_ info: RoomInfoProxyProtocol) -> Bool {
-            switch self {
-            case .favourite(let value): info.isFavourite == value && (!value || !info.isLowPriority)
-            case .lowPriority(let value): info.isLowPriority == value && (!value || !info.isFavourite)
-            }
-        }
-    }
-    
-    typealias TagTimeoutScheduler = (@escaping @MainActor @Sendable () -> Void) -> Void
-    
-    private let scheduleTagTimeout: TagTimeoutScheduler
     private var summary: RoomSummary?
     private var receivedSummary = false
     private var verificationTask: Task<Void, Never>?
-    private var pendingTag: (id: UUID, change: TagChange)?
     private let roomProxy: JoinedRoomProxyProtocol
     private let userSession: UserSessionProtocol
     private let analyticsService: AnalyticsServiceProtocol
@@ -51,11 +35,7 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
          analyticsService: AnalyticsServiceProtocol,
          userIndicatorController: UserIndicatorControllerProtocol,
          notificationSettingsProxy: NotificationSettingsProxyProtocol,
-         attributedStringBuilder: AttributedStringBuilderProtocol,
-         scheduleTagTimeout: @escaping TagTimeoutScheduler = { action in
-             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { action() }
-         }) {
-        self.scheduleTagTimeout = scheduleTagTimeout
+         attributedStringBuilder: AttributedStringBuilderProtocol) {
         self.roomProxy = roomProxy
         self.userSession = userSession
         self.analyticsService = analyticsService
@@ -92,6 +72,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
                 state.permalink = permalinkURL
             }
         }
+        
+        userSession.roomTags.updates
+            .map { [id = roomProxy.id] in $0[id] }
+            .removeDuplicates()
+            .weakAssign(to: \.state.tagStatus, on: self)
+            .store(in: &cancellables)
         
         if !roomProxy.infoPublisher.value.isSpace { observeInbox() }
         updateRoomInfo(roomProxy.infoPublisher.value)
@@ -157,9 +143,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         case .setLowPriority(let value):
             guard state.lowPriorityEnabled else { return }
             changeTag(.lowPriority(value))
-        case .retryTag:
-            guard state.tagSync.canRetry, let pendingTag else { return }
-            changeTag(pendingTag.change, retryID: pendingTag.id)
+        case .dismissTagFailure(let id):
+            userSession.roomTags.dismissFailure(roomID: roomProxy.id, id: id)
+        case .retryTag(let id):
+            userSession.roomTags.retry(roomID: roomProxy.id, id: id) { [analyticsService] in
+                analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
+            }
         case .archive(let restore):
             changeArchive(restore: restore)
         case .processTapRolesAndPermissions:
@@ -303,10 +292,6 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         state.isDirect = roomInfo.isDirect
         state.bindings.isFavourite = roomInfo.isFavourite
         state.isLowPriority = roomInfo.isLowPriority
-        if pendingTag?.change.matches(roomInfo) == true {
-            pendingTag = nil
-            state.tagSync = .idle
-        }
         
         state.pinnedEventCount = roomInfo.pinnedEventIDs.count
         state.joinedMembersCount = roomInfo.joinedMembersCount
@@ -541,44 +526,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         }
     }
     
-    private func changeTag(_ change: TagChange, retryID: UUID? = nil) {
-        guard !state.writingTag, pendingTag?.id == retryID,
-              !change.matches(roomProxy.infoPublisher.value) else { return }
-        state.writingTag = true
-        Task {
-            defer { state.writingTag = false }
-            do {
-                try Task.checkCancellation()
-                switch change {
-                case .favourite(let value):
-                    try await roomProxy.flagAsFavourite(value).get()
-                    analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
-                case .lowPriority(let value):
-                    try await roomProxy.setLowPriority(value).get()
-                }
-                guard pendingTag?.id == retryID, !change.matches(roomProxy.infoPublisher.value) else { return }
-                awaitTagEcho(change)
-            } catch is CancellationError {
-                return
-            } catch RoomProxyError.sdkError(let error) where error is CancellationError {
-                return
-            } catch {
-                if let retryID {
-                    if pendingTag?.id == retryID { state.tagSync = .retryFailed }
-                } else {
-                    showInboxError(UntranslatedL10n.screenRoomlistErrorUpdateChat)
-                }
-            }
-        }
-    }
-    
-    private func awaitTagEcho(_ change: TagChange) {
-        let id = UUID()
-        pendingTag = (id, change)
-        state.tagSync = .waiting
-        scheduleTagTimeout { [weak self] in
-            guard let self, pendingTag?.id == id else { return }
-            state.tagSync = .overdue
+    private func changeTag(_ change: RoomTagService.Change) {
+        guard !change.matches(roomProxy.infoPublisher.value) else { return }
+        userSession.roomTags.submit(change, roomID: roomProxy.id, room: roomProxy) { [analyticsService] in
+            analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
+        } onFailure: { [weak self] in
+            self?.showInboxError(UntranslatedL10n.screenRoomlistErrorUpdateChat)
         }
     }
     

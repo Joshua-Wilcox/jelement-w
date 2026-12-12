@@ -550,7 +550,7 @@ class JoinedRoomProxy: JoinedRoomProxyProtocol {
             try await room.setIsFavourite(isFavourite: isFavourite, tagOrder: nil)
             return .success(())
         } catch {
-            MXLog.error("Failed flagging room \(id) as favourite with error: \(error)")
+            MXLog.error("Failed updating favourite for room \(id)")
             return .failure(.sdkError(error))
         }
     }

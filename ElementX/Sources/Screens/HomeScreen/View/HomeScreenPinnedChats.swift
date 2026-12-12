@@ -9,13 +9,19 @@ import Compound
 import SwiftUI
 import UniformTypeIdentifiers
 
-private nonisolated struct PinDrag: Codable, Transferable {
+nonisolated struct InboxPinDrag: Codable, Transferable {
     let grid: UUID
+    let roomID: String
     let index: Int
     
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(for: Self.self, contentType: .json)
             .visibility(.ownProcess)
+    }
+    
+    func canMove(in activeGrid: UUID, order: [String], to destination: String, pending: Set<String>) -> Bool {
+        grid == activeGrid && order.indices.contains(index) && order[index] == roomID
+            && roomID != destination && order.contains(destination) && pending.isDisjoint(with: [roomID, destination])
     }
 }
 
@@ -60,15 +66,16 @@ struct HomeScreenPinnedChats<Actions: View>: View {
                             }
                         }
                         .simultaneousGesture(TapGesture(count: 2).onEnded { detachRoom(room.id) })
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16))
                         .contextMenu { menu(room, at: index) }
                         .accessibilityActions { menu(room, at: index) }
-                        .draggable(PinDrag(grid: grid, index: index)) {
+                        .draggable(InboxPinDrag(grid: grid, roomID: room.id, index: index)) {
                             CompoundIcon(\.pin).padding().background(.compound.bgCanvasDefault, in: Circle())
                         }
-                        .dropDestination(for: PinDrag.self) { items, _ in
-                            guard let item = items.first, item.grid == grid, rooms.indices.contains(item.index),
-                                  item.index != index, !pending.contains(room.id), !pending.contains(rooms[item.index].id) else { return false }
-                            move(rooms[item.index].id, room.id)
+                        .dropDestination(for: InboxPinDrag.self) { items, _ in
+                            guard items.count == 1, let item = items.first,
+                                  item.canMove(in: grid, order: rooms.map(\.id), to: room.id, pending: pending) else { return false }
+                            move(item.roomID, room.id)
                             return true
                         }
                     }
@@ -78,6 +85,7 @@ struct HomeScreenPinnedChats<Actions: View>: View {
             }
         }
         .onChange(of: rooms.map(\.id)) { grid = UUID() }
+        .onChange(of: selection != nil) { grid = UUID() }
         .frame(maxWidth: 600)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
@@ -162,8 +170,9 @@ private struct HomeScreenPinnedChatCell: View {
             .multilineTextAlignment(large ? .leading : .center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.horizontal, large ? 8 : 0)
             .padding(.vertical, 10)
-            .background(isSelected ? Color.compound.bgSubtleSecondary : .clear, in: RoundedRectangle(cornerRadius: 16))
+            .background(isSelected ? Color.compound.bgSubtleSecondary : .compound.bgCanvasDefault, in: RoundedRectangle(cornerRadius: 16))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

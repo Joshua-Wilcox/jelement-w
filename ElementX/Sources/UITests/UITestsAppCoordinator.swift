@@ -949,6 +949,7 @@ class MockScreen: Identifiable {
              .jelementSmokeUnanswered,
              .jelementSmokeTyping,
              .jelementSmokeChatInfo,
+             .jelementSmokeTagRecovery,
              .jelementSmokeInboxMenu,
              .jelementSmokeInboxPreferences,
              .jelementSmokeLabelPicker,

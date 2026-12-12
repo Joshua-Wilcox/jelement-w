@@ -19,6 +19,7 @@ class UserSession: UserSessionProtocol {
     let clientProxy: ClientProxyProtocol
     let userSettings: UserSettings
     let userHooks: UserHooks
+    lazy var roomTags = RoomTagService(client: clientProxy)
     let inboxLabels: InboxLabelStore
     lazy var inboxNetworks = InboxNetworkCatalog(provider: clientProxy.staticRoomSummaryProvider)
     let composerDraftPreviews: ComposerDraftPreviewStore

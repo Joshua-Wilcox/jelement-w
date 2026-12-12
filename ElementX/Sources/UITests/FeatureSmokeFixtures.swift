@@ -33,7 +33,7 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo:
+        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping, .jelementSmokeChatInfo, .jelementSmokeTagRecovery:
             makeSmokeSession(id: id,
                              windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
@@ -93,6 +93,7 @@ enum FeatureSmokeFixtures {
         
         let clientProxy = makeSmokeClientProxy(userID: userID,
                                                summaryBridge: summaryBridge,
+                                               failFirstPin: id == .jelementSmokeTagRecovery,
                                                localContactStore: localContactStore)
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings))
@@ -182,6 +183,7 @@ enum FeatureSmokeFixtures {
     
     private static func makeSmokeClientProxy(userID: String,
                                              summaryBridge: SmokeRoomSummaryBridge,
+                                             failFirstPin: Bool = false,
                                              localContactStore: LocalContactStore) -> ClientProxyMock {
         let clientProxy = ClientProxyMock(.init(userID: userID,
                                                 deviceID: "SMOKECLIENT",
@@ -237,7 +239,10 @@ enum FeatureSmokeFixtures {
                 }
                 return .success(())
             }
-            roomProxy.flagAsFavouriteClosure = { @MainActor value in
+            roomProxy.flagAsFavouriteClosure = { @MainActor [weak roomProxy] value in
+                if failFirstPin, value, roomProxy?.flagAsFavouriteCallsCount == 1 {
+                    return .failure(.sdkError(URLError(.timedOut)))
+                }
                 if let mock = info.value as? RoomInfoProxyMock {
                     mock.isFavourite = value
                     if value { mock.isLowPriority = false }

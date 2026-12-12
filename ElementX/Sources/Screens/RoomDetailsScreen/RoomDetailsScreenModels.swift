@@ -53,16 +53,11 @@ struct RoomDetailsScreenViewState: BindableState {
     var archiveBusy = false
     var lowPriorityEnabled = false
     var isLowPriority = false
-    enum TagSync {
-        case idle, waiting, overdue, retryFailed
-        
-        var canRetry: Bool { self == .overdue || self == .retryFailed }
-    }
-    
     var writingArchive = false
-    var writingTag = false
-    var tagSync = TagSync.idle
-    var awaitingTagSync: Bool { tagSync != .idle }
+    var tagStatus: RoomTagService.Status?
+    var writingTag: Bool { tagStatus?.phase == .writing }
+    var tagSync: RoomTagService.Phase { tagStatus?.phase ?? .idle }
+    var awaitingTagSync: Bool { tagSync != .idle && !writingTag }
     var writingInbox: Bool { writingArchive || writingTag }
     var tagsBusy: Bool { writingTag || awaitingTagSync }
     
@@ -260,7 +255,8 @@ enum RoomDetailsScreenViewAction {
     case processTapImagePacks
     case toggleFavourite(isFavourite: Bool)
     case setLowPriority(Bool)
-    case retryTag
+    case retryTag(UUID)
+    case dismissTagFailure(UUID)
     case archive(restore: Bool)
     case processTapRolesAndPermissions
     case processTapSecurityAndPrivacy

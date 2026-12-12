@@ -6,6 +6,7 @@
 //
 
 @testable import ElementX
+import Foundation
 import Testing
 
 struct InboxRoomSectionsTests {
@@ -120,6 +121,22 @@ struct InboxRoomSectionsTests {
 }
 
 struct InboxPinOrderTests {
+    @Test("A pin can move only while the same grid still has that chat at the captured position")
+    func dragIdentity() {
+        let grid = UUID()
+        let drag = InboxPinDrag(grid: grid, roomID: "b", index: 1)
+        let original = ["a", "b", "c"]
+        #expect(drag.canMove(in: grid, order: original, to: "c", pending: []))
+        #expect(!drag.canMove(in: grid, order: ["a", "added", "b", "c"], to: "c", pending: []))
+        #expect(!drag.canMove(in: grid, order: ["a", "c"], to: "a", pending: []))
+        #expect(!drag.canMove(in: grid, order: ["a"], to: "a", pending: []))
+        #expect(!drag.canMove(in: UUID(), order: original, to: "c", pending: []))
+        #expect(!drag.canMove(in: grid, order: original, to: "gone", pending: []))
+        #expect(!drag.canMove(in: grid, order: original, to: "b", pending: []))
+        #expect(!drag.canMove(in: grid, order: original, to: "a", pending: ["a"]))
+        #expect(!drag.canMove(in: grid, order: original, to: "a", pending: ["b"]))
+    }
+    
     @Test("Reordering preserves missing pins across partial loads and ignores stale destinations")
     func partialIndex() {
         var order = InboxPinOrder(saved: ["a", "hidden", "a", "b"], current: ["b", "c", "a"])
