@@ -42,3 +42,8 @@
 "error_local_contact_ios" = "Couldn’t update the local contact.";
 "error_composer_draft_conflict_ios" = "Another window changed the saved draft. Copy any text you want to keep before closing this window.";
 "error_composer_attachment_draft_ios" = "This draft contains an attachment. You can edit its caption here. Open it in a composer that supports attachments to send it.";
+
+"screen_roomlist_move_to_low_priority" = "Move to Low Priority";
+"screen_roomlist_move_to_inbox" = "Move to Inbox";
+"screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
+"screen_roomlist_waiting_for_sync_ios" = "Waiting for this chat to sync. You can retry the same change while other actions remain available.";

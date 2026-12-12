@@ -7,8 +7,7 @@
 //
 
 import Combine
-import Foundation
-import UIKit
+import SwiftUI
 
 enum HomeScreenViewModelAction {
     case presentRoom(roomIdentifier: String)
@@ -49,6 +48,7 @@ enum HomeScreenViewAction {
     case spaceFilters
     case markRoomAsUnread(roomIdentifier: String)
     case markRoomAsRead(roomIdentifier: String)
+    case setLowPriority(roomID: String, isLowPriority: Bool)
     case markRoomAsFavourite(roomIdentifier: String, isFavourite: Bool)
     
     case acceptInvite(roomIdentifier: String)
@@ -104,6 +104,10 @@ struct HomeScreenViewState: BindableState {
     
     var rooms: [HomeScreenRoom] = []
     var roomListMode: HomeScreenRoomListMode = .awaitingCachedRooms
+    
+    var pendingRoomActions: Set<String> = []
+    var pendingTagRoomIDs: Set<String> = []
+    var lowPriorityEnabled = false
     
     var hasPendingInvitations = false
     
@@ -212,6 +216,7 @@ struct HomeScreenRoom: Identifiable, Equatable {
     let isHighlighted: Bool
     
     let isFavourite: Bool
+    var isLowPriority = false
     
     let timestamp: String?
     
@@ -299,6 +304,7 @@ extension HomeScreenRoom {
                   isDirect: summary.isDirect,
                   isHighlighted: isHighlighted,
                   isFavourite: summary.isFavourite,
+                  isLowPriority: summary.isLowPriority,
                   timestamp: summary.lastMessageDate?.formattedMinimal(),
                   lastMessage: summary.lastMessage,
                   lastMessageState: summary.homeScreenLastMessageState,

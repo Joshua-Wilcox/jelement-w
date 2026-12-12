@@ -554,6 +554,16 @@ class JoinedRoomProxy: JoinedRoomProxyProtocol {
         }
     }
     
+    func setLowPriority(_ isLowPriority: Bool) async -> Result<Void, RoomProxyError> {
+        do {
+            try await room.setIsLowPriority(isLowPriority: isLowPriority, tagOrder: nil)
+            return .success(())
+        } catch {
+            MXLog.error("Failed setting low priority for room \(id)")
+            return .failure(.sdkError(error))
+        }
+    }
+    
     // MARK: - Power Levels
     
     func applyPowerLevelChanges(_ changes: RoomPowerLevelChanges) async -> Result<Void, RoomProxyError> {

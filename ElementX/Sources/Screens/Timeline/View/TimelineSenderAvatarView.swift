@@ -19,12 +19,11 @@ struct TimelineSenderAvatarView: View {
         LoadableAvatarImage(url: timelineItem.sender.avatarURL,
                             name: timelineItem.sender.displayName,
                             contentID: timelineItem.sender.id,
-                            avatarSize: .user(on: .timeline),
+                            avatarSize: .custom(JelementStyle.Conversation.senderAvatarSize),
                             mediaProvider: context?.mediaProvider)
             .overlay {
                 Circle()
-                    .inset(by: -1)
-                    .stroke(.compound.bgCanvasDefault, lineWidth: 2)
+                    .strokeBorder(.compound.bgCanvasDefault, lineWidth: 1)
             }
     }
 }

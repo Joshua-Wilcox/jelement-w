@@ -1,0 +1,46 @@
+//
+// Copyright 2026 Element Creations Ltd.
+//
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+// Please see LICENSE files in the repository root for full details.
+//
+
+import SwiftUI
+
+enum JelementStyle {
+    static let minimumHitSize: CGFloat = 44
+    static let accent = adaptiveColor(light: 0x2456BE, dark: 0x9AB8FF)
+    
+    enum Conversation {
+        static let bubbleRadius: CGFloat = 18
+        static let joinedBubbleRadius: CGFloat = 6
+        static let horizontalInset: CGFloat = 12
+        static let verticalInset: CGFloat = 7
+        static let rowInset: CGFloat = 12
+        static let groupGap: CGFloat = 6
+        static let senderAvatarSize: CGFloat = 26
+        static let reactionSpacing: CGFloat = 3
+        
+        static let outgoing = adaptiveColor(light: 0x2456BE, dark: 0x2D58B2)
+        static let outgoingSurface = adaptiveColor(light: 0xE6EEFE, dark: 0x253550)
+        static let incoming = adaptiveColor(light: 0xEEF1F5, dark: 0x272C35)
+        static let onOutgoing = UIColor.white
+        static let onOutgoingDetail = Color(uiColor: color(0xEDF2FF))
+        
+        static let reaction = adaptiveColor(light: 0xF3F5F8, dark: 0x303641)
+        static let selectedReaction = adaptiveColor(light: 0xDCE8FF, dark: 0x2A3D60)
+    }
+    
+    private static func adaptiveColor(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            color(traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+    
+    private nonisolated static func color(_ rgb: UInt32) -> UIColor {
+        UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255,
+                green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                blue: CGFloat(rgb & 0xFF) / 255,
+                alpha: 1)
+    }
+}

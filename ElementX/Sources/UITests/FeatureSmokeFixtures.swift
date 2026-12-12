@@ -48,6 +48,8 @@ enum FeatureSmokeFixtures {
             makeSmokeMediaFilesVoice(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeVoiceComposer:
             makeSmokeVoiceComposer(analytics: analytics)
+        case .jelementSmokeTimelineAppearance:
+            TimelineAppearanceSmokeFixture.makeFixture(appSettings: appSettings, analytics: analytics)
         default:
             fatalError("Unsupported feature smoke identifier: \(id)")
         }
@@ -126,7 +128,8 @@ enum FeatureSmokeFixtures {
             .mock(id: "smoke-room-1", name: "Foundation 🔭🪐🌌"),
             .mock(id: "smoke-room-2", name: "Foundation and Empire"),
             .mock(id: "smoke-room-3", name: "Second Foundation"),
-            bridgedRoom
+            bridgedRoom,
+            .mock(id: "smoke-quiet", name: "Weekend reading", isLowPriority: true)
         ]
     }
     
@@ -155,6 +158,24 @@ enum FeatureSmokeFixtures {
                                                       isSpace: summary.isSpace,
                                                       members: .allMembersAsAdmin,
                                                       ownUserID: userID))
+            roomProxy.setLowPriorityClosure = { @MainActor value in
+                summaryBridge?.updateRoom(identifier) { room in
+                    room.isLowPriority = value
+                    if value { room.isFavourite = false }
+                }
+                return .success(())
+            }
+            roomProxy.flagAsFavouriteClosure = { @MainActor value in
+                summaryBridge?.updateRoom(identifier) { room in
+                    room.isFavourite = value
+                    if value { room.isLowPriority = false }
+                }
+                return .success(())
+            }
+            roomProxy.flagAsUnreadClosure = { @MainActor value in
+                summaryBridge?.updateRoom(identifier) { $0.isMarkedUnread = value }
+                return .success(())
+            }
             roomProxy.loadOrFetchEventDetailsForReturnValue = .success(TimelineEventSDKMock())
             return .joined(roomProxy)
         }
@@ -450,7 +471,7 @@ private final class SmokeRoomSummaryBridge {
     let staticRoomSummaryProvider: RoomSummaryProviderMock
     let globalSearchSummaryProvider: RoomSummaryProviderMock
     
-    private let baseRooms: [RoomSummary]
+    private var baseRooms: [RoomSummary]
     private let ownUserID: String
     private let localContactStore: LocalContactStore
     
@@ -468,7 +489,7 @@ private final class SmokeRoomSummaryBridge {
         self.localContactStore = localContactStore
         
         let initialRooms = Self.applyOverrides(to: baseRooms, ownUserID: ownUserID, store: localContactStore)
-        roomListSubject = CurrentValueSubject(initialRooms)
+        roomListSubject = CurrentValueSubject(initialRooms.filter { !$0.isLowPriority })
         staticRoomListSubject = CurrentValueSubject(initialRooms)
         searchRoomListSubject = CurrentValueSubject([])
         
@@ -507,6 +528,12 @@ private final class SmokeRoomSummaryBridge {
         staticRoomListSubject.value.first { $0.id == identifier }
     }
     
+    func updateRoom(_ roomID: String, change: (inout RoomSummary) -> Void) {
+        guard let index = baseRooms.firstIndex(where: { $0.id == roomID }) else { return }
+        change(&baseRooms[index])
+        publishAll()
+    }
+    
     private func publishAll() {
         let effectiveRooms = Self.applyOverrides(to: baseRooms, ownUserID: ownUserID, store: localContactStore)
         staticRoomListSubject.send(effectiveRooms)
@@ -534,12 +561,21 @@ private final class SmokeRoomSummaryBridge {
             guard !query.isEmpty else { return rooms }
             return rooms.filter { $0.name.localizedCaseInsensitiveContains(query) }
         case .rooms(_, let filters), .all(let filters):
-            if filters.count > 1 {
-                return []
-            } else if let first = filters.first {
-                return rooms.filter { first == .people ? $0.isDirect : !$0.isDirect }
+            return rooms.filter { room in
+                if case .rooms(let ids, _) = filter, !ids.contains(room.id) { return false }
+                guard room.isLowPriority == filters.contains(.lowPriority) else { return false }
+                return filters.allSatisfy { filter in
+                    switch filter {
+                    case .lowPriority: room.isLowPriority
+                    case .favourites: room.isFavourite
+                    case .people: room.isDirect
+                    case .rooms: !room.isDirect
+                    case .unreads: room.hasUnreadNotifications || room.isMarkedUnread
+                    case .mentions: room.hasUnreadMentions
+                    case .invites: room.joinRequestType?.isInvite == true
+                    }
+                }
             }
-            return rooms
         }
     }
 }

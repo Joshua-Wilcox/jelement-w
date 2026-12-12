@@ -13,6 +13,8 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
     @EnvironmentObject private var context: TimelineViewModel.Context
     @Environment(\.timelineGroupStyle) private var timelineGroupStyle
     @Environment(\.focussedEventID) private var focussedEventID
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric private var senderAvatarSize = JelementStyle.Conversation.senderAvatarSize
     
     let timelineItem: EventBasedTimelineItemProtocol
     let adjustedDeliveryStatus: TimelineItemDeliveryStatus?
@@ -55,14 +57,34 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
         return .selecting(isSelected: isSelected, selectedCount: context.viewState.messageSelection.count)
     }
     
-    /// The base padding applied to bubbles on either side.
-    ///
-    /// **Note:** This is on top of the insets applied to the cells by the table view.
-    private let bubbleHorizontalPadding: CGFloat = 8
-    /// Additional padding applied to outgoing bubbles when the avatar is shown
-    private var bubbleAvatarPadding: CGFloat {
-        guard !timelineItem.isOutgoing, !isDM else { return 0 }
-        return 8
+    private var showsSenderColumn: Bool {
+        !timelineItem.isOutgoing && !isDM
+    }
+    
+    private var senderColumnWidth: CGFloat {
+        max(senderAvatarSize, JelementStyle.minimumHitSize)
+    }
+    
+    private var usesLightBubbleText: Bool {
+        guard timelineItem.isOutgoing,
+              !hasContentScanningFailure,
+              !timelineItem.hasStatusIcon,
+              adjustedDeliveryStatus?.isSendingFailed != true else { return false }
+        
+        let formattedBody: AttributedString?
+        switch timelineItem {
+        case let item as TextRoomTimelineItem:
+            formattedBody = item.content.formattedBody
+        case let item as EmoteRoomTimelineItem:
+            formattedBody = item.content.formattedBody
+        default:
+            return false
+        }
+        
+        // Keep styled blocks and inline code on a surface that supports their Compound colours.
+        return formattedBody?.runs.contains { run in
+            run.elementX.blockquote != nil || run.elementX.codeBlock != nil || run.elementX.inlineCode != nil || run.elementX.details != nil
+        } != true
     }
     
     var body: some View {
@@ -73,7 +95,9 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
             
             bubble
         }
-        .padding(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        .padding(.horizontal, JelementStyle.Conversation.rowInset)
+        .padding(.top, timelineGroupStyle.shouldShowSenderDetails ? JelementStyle.Conversation.groupGap : 1)
+        .padding(.bottom, 1)
         .highlightedTimelineItem(isFocussed)
         .overlay { selectionOverlay }
         .animation(.elementDefault.disabledDuringTests(), value: isMessageSelectionActive)
@@ -104,77 +128,85 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
     }
     
     private var bubble: some View {
-        ZStack(alignment: .trailingFirstTextBaseline) {
-            VStack(alignment: alignment, spacing: -8) {
-                if !timelineItem.isOutgoing, !isDM {
-                    header
-                        .zIndex(1)
+        HStack(alignment: .top, spacing: 0) {
+            if showsSenderColumn {
+                senderColumn
+            }
+            
+            VStack(alignment: alignment, spacing: 3) {
+                if showsSenderColumn, timelineGroupStyle.shouldShowSenderDetails {
+                    senderLabel
                 }
                 
                 VStack(alignment: alignment, spacing: 0) {
                     HStack(spacing: 0) {
                         if timelineItem.isOutgoing {
-                            Spacer()
+                            Spacer(minLength: 0)
                         }
                         
                         messageBubbleWithReactions
+                        
+                        if !timelineItem.isOutgoing {
+                            Spacer(minLength: 0)
+                        }
                     }
-                    .padding(timelineItem.isOutgoing ? .leading : .trailing, 48) // Additional padding to differentiate alignment.
+                    .padding(timelineItem.isOutgoing ? .leading : .trailing, dynamicTypeSize.isAccessibilitySize ? 16 : 40)
                     
                     HStack(spacing: 0) {
                         if !timelineItem.isOutgoing {
-                            Spacer()
+                            Spacer(minLength: 0)
                         }
                         TimelineItemStatusView(timelineItem: timelineItem, adjustedDeliveryStatus: adjustedDeliveryStatus)
                             .environmentObject(context)
-                            .padding(.top, 8)
-                            .padding(.bottom, 3)
                     }
                 }
-                .padding(.horizontal, bubbleHorizontalPadding)
-                .padding(.leading, bubbleAvatarPadding)
             }
         }
     }
     
     @ViewBuilder
-    private var header: some View {
-        if shouldShowSenderDetails {
-            HStack(alignment: .top, spacing: 4) {
-                TimelineSenderAvatarView(timelineItem: timelineItem)
-                
-                HStack(alignment: .center, spacing: 4) {
-                    Text(timelineItem.sender.displayName ?? timelineItem.sender.id)
-                        .font(.compound.bodyMDSemibold)
-                        .foregroundStyle(.compound.decorativeColor(for: timelineItem.sender.id).text)
-                    
-                    if let statusEmoji = timelineItem.sender.status.displayed?.emoji {
-                        Text(String(statusEmoji))
-                            .font(.compound.bodyMDSemibold)
-                            .foregroundStyle(.compound.textPrimary)
-                    }
-                    
-                    if timelineItem.sender.displayName != nil, timelineItem.sender.isDisplayNameAmbiguous {
-                        Text(timelineItem.sender.id)
-                            .font(.compound.bodyXS)
-                            .foregroundStyle(.compound.textSecondary)
-                    }
-                }
-                .lineLimit(1)
-                .scaledPadding(.top, 3)
-            }
-            // sender info are read inside the `TimelineAccessibilityModifier`
-            .accessibilityHidden(true)
-            .onTapGesture {
-                context.send(viewAction: .tappedOnSenderDetails(sender: timelineItem.sender))
-            }
-            .padding(.top, 8)
+    private var senderColumn: some View {
+        if timelineGroupStyle.shouldShowSenderDetails {
+            TimelineSenderAvatarView(timelineItem: timelineItem)
+                .frame(width: senderColumnWidth, height: senderColumnWidth)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: openSenderDetails)
+                .accessibilityHidden(true)
+        } else {
+            Color.clear
+                .frame(width: senderColumnWidth, height: 0)
         }
     }
     
+    private var senderLabel: some View {
+        HStack(spacing: 4) {
+            Text(timelineItem.sender.displayName ?? timelineItem.sender.id)
+                .font(.compound.bodySMSemibold)
+                .foregroundStyle(.compound.textPrimary)
+            
+            if let statusEmoji = timelineItem.sender.status.displayed?.emoji {
+                Text(String(statusEmoji))
+                    .font(.compound.bodySM)
+                    .foregroundStyle(.compound.textPrimary)
+            }
+            
+            if timelineItem.sender.displayName != nil, timelineItem.sender.isDisplayNameAmbiguous {
+                Text(timelineItem.sender.id)
+                    .font(.compound.bodyXS)
+                    .foregroundStyle(.compound.textSecondary)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color.compound.bgCanvasDefault, in: .capsule)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: openSenderDetails)
+        .accessibilityHidden(true) // The message already announces its sender.
+    }
+    
     private var messageBubbleWithReactions: some View {
-        // Figma overlaps reactions by 3
-        VStack(alignment: alignment, spacing: -3) {
+        VStack(alignment: alignment, spacing: 0) {
             messageBubbleWithActions
                 .timelineItemAccessibility(timelineItem, selection: accessibilitySelection) {
                     if isMessageSelectionActive {
@@ -236,7 +268,6 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
                 }
             }
             .pinnedIndicator(isPinned: isPinned, isOutgoing: timelineItem.isOutgoing)
-            .padding(.top, messageBubbleTopPadding)
     }
     
     @ViewBuilder
@@ -257,14 +288,17 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
     }
     
     var messageBubble: some View {
-        contentWithReply
+        let usesLightBubbleText = usesLightBubbleText
+        return contentWithReply
+            .environment(\.timelineUsesLightBubbleText, usesLightBubbleText)
             .timelineItemSendInfo(timelineItem: timelineItem,
                                   adjustedDeliveryStatus: adjustedDeliveryStatus,
                                   hasContentScanningFailure: hasContentScanningFailure,
+                                  usesLightBubbleText: usesLightBubbleText,
                                   context: context)
             .bubbleBackground(isOutgoing: timelineItem.isOutgoing,
                               insets: timelineItem.bubbleInsets(hasContentScanningFailure: hasContentScanningFailure),
-                              color: hasContentScanningFailure ? .compound.bgCriticalSubtle : timelineItem.bubbleBackgroundColor,
+                              color: hasContentScanningFailure ? .compound.bgCriticalSubtle : timelineItem.bubbleBackgroundColor(usesLightBubbleText: usesLightBubbleText),
                               borderColor: hasContentScanningFailure ? .compound.borderCriticalSubtle : nil)
     }
     
@@ -305,23 +339,24 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
         context.send(viewAction: .toggleMessageSelection(itemID: timelineItem.id))
     }
     
-    private var messageBubbleTopPadding: CGFloat {
-        guard timelineItem.isOutgoing || isDM else { return 0 }
-        return timelineGroupStyle == .single || timelineGroupStyle == .first ? 8 : 0
+    private func openSenderDetails() {
+        context.send(viewAction: .tappedOnSenderDetails(sender: timelineItem.sender))
     }
     
     private var alignment: HorizontalAlignment {
         timelineItem.isOutgoing ? .trailing : .leading
     }
-    
-    private var shouldShowSenderDetails: Bool {
-        timelineGroupStyle.shouldShowSenderDetails
-    }
 }
 
 private extension EventBasedTimelineItemProtocol {
-    var bubbleBackgroundColor: Color? {
-        let defaultColor: Color = isOutgoing ? .compound._bgBubbleOutgoing : .compound._bgBubbleIncoming
+    func bubbleBackgroundColor(usesLightBubbleText: Bool) -> Color? {
+        let defaultColor = if usesLightBubbleText {
+            JelementStyle.Conversation.outgoing
+        } else if isOutgoing {
+            JelementStyle.Conversation.outgoingSurface
+        } else {
+            JelementStyle.Conversation.incoming
+        }
         
         switch self {
         case is ImageRoomTimelineItem, is VideoRoomTimelineItem:
@@ -337,7 +372,9 @@ private extension EventBasedTimelineItemProtocol {
     /// The insets for the full bubble content.
     /// Padding affecting just the "send info" should be added inside `TimelineItemSendInfoView`
     func bubbleInsets(hasContentScanningFailure: Bool) -> EdgeInsets {
-        let defaultInsets: EdgeInsets = .init(around: 8)
+        let horizontal = JelementStyle.Conversation.horizontalInset
+        let vertical = JelementStyle.Conversation.verticalInset
+        let defaultInsets = EdgeInsets(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal)
         
         // The content scanner failure placeholder is always rendered inset within the critical bubble.
         if hasContentScanningFailure {
@@ -349,6 +386,9 @@ private extension EventBasedTimelineItemProtocol {
             return .zero
         case is PollRoomTimelineItem:
             return .init(top: 12, leading: 12, bottom: 4, trailing: 12)
+        case is TextBasedRoomTimelineItem:
+            // The text renderer already supplies 4 points of horizontal inset.
+            return .init(top: vertical, leading: horizontal - 4, bottom: vertical, trailing: horizontal - 4)
         // In case a reply detail or a thread decorator is present we render the color and the padding
         case is ImageRoomTimelineItem, is VideoRoomTimelineItem:
             return properties.replyDetails != nil || properties.isThreaded || hasMediaCaption ? defaultInsets : .zero

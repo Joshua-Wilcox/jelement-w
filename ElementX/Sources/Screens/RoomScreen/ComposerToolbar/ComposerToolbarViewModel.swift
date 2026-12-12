@@ -66,6 +66,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     }
     
     private var textChanged = false
+    private var textChangedBeforeEditing = false
     private var savedRevision: Int? = 0
     private var savedDraft: ComposerDraftProxy?
     private var restoredFormatting: Bool?
@@ -484,6 +485,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     }
     
     private func saveVolatileDraft() {
+        textChangedBeforeEditing = textChanged
         if let draft = makeDraft() {
             draftService.saveVolatileDraft(draft)
         } else {
@@ -513,6 +515,9 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
                 break
             case .failure(.conflictingRevision) where afterSend && draft == nil:
                 break
+            case .failure(.conflictingRevision) where activeSendID != nil:
+                // Retrying the same write on Back would detach the pending send from its recovery entry.
+                presentDraftError(.conflictingRevision)
             case .failure(let error):
                 savedRevision = nil
                 presentDraftError(error)
@@ -657,10 +662,12 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         if let draft = draftService.loadVolatileDraft() {
             handleLoadDraft(draft)
             draftService.clearVolatileDraft()
+            textChanged = textChangedBeforeEditing
         } else {
             set(text: "")
             set(mode: .default)
         }
+        textChangedBeforeEditing = false
     }
     
     private func processVoiceMessageAction(_ action: ComposerToolbarVoiceMessageAction) {
