@@ -2755,6 +2755,48 @@ nonisolated class ClientProxyMock: ClientProxyProtocol, @unchecked Sendable {
     }
     nonisolated(unsafe) var underlyingLiveLocationOwnInfoUpdatesPublisher: AnyPublisher<LiveLocationOwnInfoUpdate, Never>!
 
+    //MARK: - roomSearchService
+
+    private let roomSearchServiceRoomIDCallsCountLock = NSLock()
+    private nonisolated(unsafe) var roomSearchServiceRoomIDUnderlyingCallsCount = 0
+    var roomSearchServiceRoomIDCallsCount: Int {
+        get { roomSearchServiceRoomIDCallsCountLock.withLock { roomSearchServiceRoomIDUnderlyingCallsCount } }
+        set { roomSearchServiceRoomIDCallsCountLock.withLock { roomSearchServiceRoomIDUnderlyingCallsCount = newValue } }
+    }
+    var roomSearchServiceRoomIDCalled: Bool {
+        return roomSearchServiceRoomIDCallsCount > 0
+    }
+    private let roomSearchServiceRoomIDReceivedRoomIDLock = NSLock()
+    private nonisolated(unsafe) var roomSearchServiceRoomIDUnderlyingReceivedRoomID: String?
+    var roomSearchServiceRoomIDReceivedRoomID: String? {
+        get { roomSearchServiceRoomIDReceivedRoomIDLock.withLock { roomSearchServiceRoomIDUnderlyingReceivedRoomID } }
+        set { roomSearchServiceRoomIDReceivedRoomIDLock.withLock { roomSearchServiceRoomIDUnderlyingReceivedRoomID = newValue } }
+    }
+    private let roomSearchServiceRoomIDReceivedInvocationsLock = NSLock()
+    private nonisolated(unsafe) var roomSearchServiceRoomIDUnderlyingReceivedInvocations: [String] = []
+    var roomSearchServiceRoomIDReceivedInvocations: [String] {
+        get { roomSearchServiceRoomIDReceivedInvocationsLock.withLock { roomSearchServiceRoomIDUnderlyingReceivedInvocations } }
+        set { roomSearchServiceRoomIDReceivedInvocationsLock.withLock { roomSearchServiceRoomIDUnderlyingReceivedInvocations = newValue } }
+    }
+
+    private let roomSearchServiceRoomIDReturnValueLock = NSLock()
+    private nonisolated(unsafe) var roomSearchServiceRoomIDUnderlyingReturnValue: SearchServiceProxyProtocol?
+    var roomSearchServiceRoomIDReturnValue: SearchServiceProxyProtocol? {
+        get { roomSearchServiceRoomIDReturnValueLock.withLock { roomSearchServiceRoomIDUnderlyingReturnValue } }
+        set { roomSearchServiceRoomIDReturnValueLock.withLock { roomSearchServiceRoomIDUnderlyingReturnValue = newValue } }
+    }
+    nonisolated(unsafe) var roomSearchServiceRoomIDClosure: ((String) -> SearchServiceProxyProtocol?)?
+
+    func roomSearchService(roomID: String) -> SearchServiceProxyProtocol? {
+        roomSearchServiceRoomIDCallsCountLock.withLock { roomSearchServiceRoomIDUnderlyingCallsCount += 1 }
+        roomSearchServiceRoomIDReceivedRoomID = roomID
+        roomSearchServiceRoomIDReceivedInvocationsLock.withLock { roomSearchServiceRoomIDUnderlyingReceivedInvocations.append(roomID) }
+        if let roomSearchServiceRoomIDClosure = roomSearchServiceRoomIDClosure {
+            return roomSearchServiceRoomIDClosure(roomID)
+        } else {
+            return roomSearchServiceRoomIDReturnValue
+        }
+    }
     //MARK: - makeNativeCallBackend
 
     private let makeNativeCallBackendCallsCountLock = NSLock()
@@ -12147,6 +12189,51 @@ nonisolated class SearchServiceProxyMock: SearchServiceProxyProtocol, @unchecked
     @concurrent func paginate() async {
         paginateCallsCountLock.withLock { paginateUnderlyingCallsCount += 1 }
         await paginateClosure?()
+    }
+    //MARK: - paginateWithResult
+
+    private let paginateWithResultCallsCountLock = NSLock()
+    private nonisolated(unsafe) var paginateWithResultUnderlyingCallsCount = 0
+    var paginateWithResultCallsCount: Int {
+        get { paginateWithResultCallsCountLock.withLock { paginateWithResultUnderlyingCallsCount } }
+        set { paginateWithResultCallsCountLock.withLock { paginateWithResultUnderlyingCallsCount = newValue } }
+    }
+    var paginateWithResultCalled: Bool {
+        return paginateWithResultCallsCount > 0
+    }
+
+    private let paginateWithResultReturnValueLock = NSLock()
+    private nonisolated(unsafe) var paginateWithResultUnderlyingReturnValue: Result<Void, SearchServiceProxyError>!
+    var paginateWithResultReturnValue: Result<Void, SearchServiceProxyError>! {
+        get { paginateWithResultReturnValueLock.withLock { paginateWithResultUnderlyingReturnValue } }
+        set { paginateWithResultReturnValueLock.withLock { paginateWithResultUnderlyingReturnValue = newValue } }
+    }
+    nonisolated(unsafe) var paginateWithResultClosure: (() async -> Result<Void, SearchServiceProxyError>)?
+
+    @concurrent func paginateWithResult() async -> Result<Void, SearchServiceProxyError> {
+        paginateWithResultCallsCountLock.withLock { paginateWithResultUnderlyingCallsCount += 1 }
+        if let paginateWithResultClosure = paginateWithResultClosure {
+            return await paginateWithResultClosure()
+        } else {
+            return paginateWithResultReturnValue
+        }
+    }
+    //MARK: - cancelRoomSearch
+
+    private let cancelRoomSearchCallsCountLock = NSLock()
+    private nonisolated(unsafe) var cancelRoomSearchUnderlyingCallsCount = 0
+    var cancelRoomSearchCallsCount: Int {
+        get { cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount } }
+        set { cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount = newValue } }
+    }
+    var cancelRoomSearchCalled: Bool {
+        return cancelRoomSearchCallsCount > 0
+    }
+    nonisolated(unsafe) var cancelRoomSearchClosure: (() -> Void)?
+
+    func cancelRoomSearch() {
+        cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount += 1 }
+        cancelRoomSearchClosure?()
     }
 }
 nonisolated class SecureBackupControllerMock: SecureBackupControllerProtocol, @unchecked Sendable {

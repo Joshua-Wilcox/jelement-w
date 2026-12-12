@@ -26,6 +26,7 @@ enum RoomDetailsScreenViewModelAction: Equatable {
     case requestRolesAndPermissionsPresentation
     case displayPinnedEventsTimeline
     case displayMediaEventsTimeline
+    case displayRoomSearch
     case createLabel
     case displayKnockingRequests
     case displaySecurityAndPrivacy
@@ -266,6 +267,7 @@ enum RoomDetailsScreenViewAction {
     case processTapCall(isVoiceCall: Bool)
     case processTapPinnedEvents
     case processTapMediaEvents
+    case searchChat
     case setLabel(UUID, included: Bool)
     case createLabel
     case retryLabels

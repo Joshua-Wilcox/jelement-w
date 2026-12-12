@@ -136,7 +136,7 @@ struct SearchScreenMessage: Identifiable, Equatable {
         return "\(senderName): \(messageBody)"
     }
     
-    private var messageBody: String? {
+    var messageBody: String? {
         switch content {
         case .message(let content):
             switch content {

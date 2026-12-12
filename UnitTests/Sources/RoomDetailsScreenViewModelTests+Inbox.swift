@@ -37,6 +37,24 @@ extension RoomDetailsScreenViewModelTests {
             #expect(context.viewState.actionCount == 3)
         }
         
+        @Test("Search requires a joined conversation when the shortcut is tapped")
+        mutating func searchMembership() {
+            setupViewModel()
+            var actions = [RoomDetailsScreenViewModelAction]()
+            let subscription = viewModel.actions.sink { actions.append($0) }
+            defer { subscription.cancel() }
+            #expect(actions.isEmpty)
+            #expect(context.alertInfo == nil)
+            context.send(viewAction: .searchChat)
+            #expect(actions == [.displayRoomSearch])
+            var left = JoinedRoomProxyMockConfiguration(id: "chat")
+            left.membership = .left
+            info.send(RoomInfoProxyMock(left))
+            context.send(viewAction: .searchChat)
+            #expect(actions == [.displayRoomSearch])
+            #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomSearchErrorIos)
+        }
+        
         @Test("Chat Info reads the cached pin count, coalesces taps and recovers after a failed open")
         mutating func pinnedMessages() async throws {
             let updated = RoomInfoProxyMock(JoinedRoomProxyMockConfiguration(id: "chat", pinnedEventIDs: ["$one", "$two"]))

@@ -177,6 +177,9 @@ protocol ClientProxyProtocol: AnyObject {
     
     var searchService: SearchServiceProxyProtocol { get }
     
+    /// Creates an independent local search restricted to the joined chat.
+    func roomSearchService(roomID: String) -> SearchServiceProxyProtocol?
+    
     var capabilities: HomeserverCapabilitiesProxyProtocol { get }
     
     var isReportRoomSupported: Bool { get async }

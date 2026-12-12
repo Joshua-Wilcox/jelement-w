@@ -175,6 +175,8 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         case .createLabel:
             guard !state.labelsUnavailable, roomProxy.infoPublisher.value.membership == .joined else { return }
             actionsSubject.send(.createLabel)
+        case .searchChat:
+            openSearch()
         case .processTapMediaEvents:
             actionsSubject.send(.displayMediaEventsTimeline)
         case .processTapRequestsToJoin:
@@ -647,6 +649,15 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
             
             state.bindings.mediaPreviewItem = await MediaPreviewItem.load(from: url, title: roomProxy.infoPublisher.value.displayName, using: userSession.mediaProvider)
         }
+    }
+    
+    private func openSearch() {
+        let info = roomProxy.infoPublisher.value
+        guard info.membership == .joined, !info.isSpace else {
+            showInboxError(UntranslatedL10n.screenRoomSearchErrorIos)
+            return
+        }
+        actionsSubject.send(.displayRoomSearch)
     }
     
     private func openPinnedMessages() {

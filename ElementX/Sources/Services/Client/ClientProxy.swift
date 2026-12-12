@@ -103,6 +103,7 @@ class ClientProxy: ClientProxyProtocol {
         spaceServiceProxy
     }
     
+    private let searchTimelineItemFactory: RoomTimelineItemFactoryProtocol
     let searchService: SearchServiceProxyProtocol
     
     let capabilities: HomeserverCapabilitiesProxyProtocol
@@ -214,11 +215,12 @@ class ClientProxy: ClientProxyProtocol {
         spaceServiceProxy = await SpaceServiceProxy(spaceService: client.spaceService())
         
         let searchUserID = try client.userId()
-        searchService = SearchServiceProxy(searchService: client.searchService(),
-                                           timelineItemFactory: RoomTimelineItemFactory(userID: searchUserID,
-                                                                                        attributedStringBuilder: AttributedStringBuilder(cacheKey: "search",
-                                                                                                                                         mentionBuilder: PlainMentionBuilder(), rendersEmoticonsAsImages: false),
-                                                                                        stateEventStringBuilder: RoomStateEventStringBuilder(userID: searchUserID)))
+        let factory = RoomTimelineItemFactory(userID: searchUserID,
+                                              attributedStringBuilder: AttributedStringBuilder(cacheKey: "search",
+                                                                                               mentionBuilder: PlainMentionBuilder(), rendersEmoticonsAsImages: false),
+                                              stateEventStringBuilder: RoomStateEventStringBuilder(userID: searchUserID))
+        searchTimelineItemFactory = factory
+        searchService = SearchServiceProxy(searchService: client.searchService(), timelineItemFactory: factory)
         
         capabilities = HomeserverCapabilitiesProxy(underlyingCapabilities: client.homeserverCapabilities())
         
@@ -614,6 +616,11 @@ class ClientProxy: ClientProxyProtocol {
             MXLog.error("Failed uploading media with error: \(error)")
             return .failure(ClientProxyError.sdkError(error))
         }
+    }
+    
+    func roomSearchService(roomID: String) -> SearchServiceProxyProtocol? {
+        guard let scoped = try? client.roomSearchService(roomId: roomID) else { return nil }
+        return SearchServiceProxy(searchService: scoped, timelineItemFactory: searchTimelineItemFactory)
     }
     
     func roomForIdentifier(_ identifier: String) async -> RoomProxyType? {

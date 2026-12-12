@@ -46,20 +46,29 @@ class SearchServiceProxy: SearchServiceProxyProtocol {
         }
         
         do {
+            try Task.checkCancellation()
             try await searchService.setQuery(query: query)
             return .success(())
         } catch {
-            MXLog.error("Failed to set search query: \(error)")
             return .failure(.sdkError(error))
         }
     }
     
     func paginate() async {
+        _ = await paginateWithResult()
+    }
+    
+    func paginateWithResult() async -> Result<Void, SearchServiceProxyError> {
         do {
             try await searchService.paginate()
+            return .success(())
         } catch {
-            MXLog.error("Failed to paginate search results: \(error)")
+            return .failure(.sdkError(error))
         }
+    }
+    
+    func cancelRoomSearch() {
+        searchService.cancelRoomSearch()
     }
     
     // MARK: - Private

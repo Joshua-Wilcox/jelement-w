@@ -158,3 +158,10 @@
 
 "screen_room_details_error_retry_tag_ios" = "Couldn’t retry this change. You can try again while waiting for the chat to sync.";
 "screen_room_details_error_pins_ios" = "Couldn’t open pinned messages. Check your connection and try again.";
+
+"screen_room_search_prompt_ios" = "Search this chat";
+"screen_room_search_coverage_ios" = "Search includes only messages indexed on this device. Older messages may be missing.";
+"screen_room_search_empty_ios" = "No matches in indexed messages";
+"screen_room_search_more_ios" = "No matches to show yet. Load more to keep searching.";
+"screen_room_search_error_ios" = "Couldn’t search this chat. Try again.";
+"screen_room_search_page_error_ios" = "Couldn’t load more messages. Retry to restart the search.";

@@ -169,6 +169,7 @@ enum TestablePreviewsDictionary {
             "RoomRolesAndPermissionsScreen_Previews" : RoomRolesAndPermissionsScreen_Previews.self,
             "RoomScreenFooterView_Previews" : RoomScreenFooterView_Previews.self,
             "RoomScreen_Previews" : RoomScreen_Previews.self,
+            "RoomSearchScreen_Previews" : RoomSearchScreen_Previews.self,
             "RoomSelectionScreen_Previews" : RoomSelectionScreen_Previews.self,
             "RoomThreadListScreen_Previews" : RoomThreadListScreen_Previews.self,
             "SFNumberedListView_Previews" : SFNumberedListView_Previews.self,

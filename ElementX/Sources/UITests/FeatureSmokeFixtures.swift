@@ -97,6 +97,13 @@ enum FeatureSmokeFixtures {
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings))
         if inbox { InboxSmokeFixture.configure(userSession, client: clientProxy) }
+        if id == .jelementSmokeChatInfo {
+            userSettings.app.threadsEnabled = true
+            clientProxy.roomSearchServiceRoomIDClosure = { roomID in
+                guard roomID == "smoke-inbox-theatre" else { return nil }
+                return RoomSearchSmokeFixture.service(roomID: roomID)
+            }
+        }
         if id == .jelementSmokeTyping {
             userSettings.account.sharePresence = true
             clientProxy.inboxTyping = InboxTypingServiceMock(typing: ["smoke-inbox-mira", "smoke-inbox-grace", "smoke-inbox-jo"])
@@ -107,8 +114,16 @@ enum FeatureSmokeFixtures {
         appMediator.windowManager = windowManager
         
         let timelineControllerFactory = TimelineControllerFactoryMock(.init())
-        timelineControllerFactory.buildTimelineControllerRoomProxyInitialFocussedEventIDTimelineItemFactoryMediaProviderClosure = { _, _, _, _ in
-            TimelineControllerMock(.init(timelineItems: TimelineFixtures.smallChunk))
+        timelineControllerFactory.buildTimelineControllerRoomProxyInitialFocussedEventIDTimelineItemFactoryMediaProviderClosure = { _, focusID, _, _ in
+            guard id == .jelementSmokeChatInfo else { return TimelineControllerMock(.init(timelineItems: TimelineFixtures.smallChunk)) }
+            let items = focusID == "$balcony" ? Array(RoomSearchSmokeFixture.items.prefix(1)) : []
+            return TimelineControllerMock(.init(timelineItems: items))
+        }
+        if id == .jelementSmokeChatInfo {
+            timelineControllerFactory.buildThreadTimelineControllerThreadRootEventIDInitialFocussedEventIDRoomProxyTimelineItemFactoryMediaProviderClosure = { rootID, focusID, _, _, _ in
+                let items = rootID == "$balcony" && focusID == "$doors" ? RoomSearchSmokeFixture.items : []
+                return .success(TimelineControllerMock(.init(timelineKind: .thread(rootEventID: rootID), timelineItems: items)))
+            }
         }
         
         timelineControllerFactory.buildPinnedEventsTimelineControllerRoomProxyTimelineItemFactoryMediaProviderClosure = { room, _, _ in
@@ -238,7 +253,13 @@ enum FeatureSmokeFixtures {
                 summaryBridge?.updateRoom(identifier) { $0.isMarkedUnread = value }
                 return .success(())
             }
-            roomProxy.loadOrFetchEventDetailsForReturnValue = .success(TimelineEventSDKMock())
+            roomProxy.loadOrFetchEventDetailsForClosure = { eventID in
+                let event = TimelineEventSDKMock()
+                if identifier == "smoke-inbox-theatre", eventID == "$doors" {
+                    event.threadRootEventIdReturnValue = "$balcony"
+                }
+                return .success(event)
+            }
             return .joined(roomProxy)
         }
         

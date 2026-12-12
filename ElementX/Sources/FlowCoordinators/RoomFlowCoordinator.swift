@@ -96,6 +96,7 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
     
     private var cancellables = Set<AnyCancellable>()
     private var labelEditorSubscription: AnyCancellable?
+    private var roomSearchSubscription: AnyCancellable?
     
     private let actionsSubject: PassthroughSubject<RoomFlowCoordinatorAction, Never> = .init()
     var actions: AnyPublisher<RoomFlowCoordinatorAction, Never> {
@@ -966,10 +967,12 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
             case .presentRolesAndPermissionsScreen:
                 stateMachine.tryEvent(.presentRolesAndPermissionsScreen)
             case .presentPinnedEventsTimeline:
-                guard case .roomDetails = stateMachine.state, labelEditorSubscription == nil else { return }
+                guard canPresentDetailsSheet else { return }
                 stateMachine.tryEvent(.presentPinnedEventsTimeline)
             case .presentKnockingRequestsListScreen:
                 stateMachine.tryEvent(.presentKnockRequestsListScreen)
+            case .presentRoomSearch:
+                presentRoomSearch()
             case .createLabel:
                 presentNewLabel()
             case .presentMediaEventsTimeline:
@@ -1014,8 +1017,33 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
         }
     }
     
+    private var canPresentDetailsSheet: Bool {
+        guard case .roomDetails = stateMachine.state else { return false }
+        return roomSearchSubscription == nil && labelEditorSubscription == nil
+    }
+    
+    private func presentRoomSearch() {
+        guard canPresentDetailsSheet else { return }
+        let client = userSession.clientProxy
+        let id = roomProxy.id
+        let name = client.staticRoomSummaryProvider.roomListPublisher.value.first { $0.id == id }?.name ?? L10n.actionSearch
+        let coordinator = RoomSearchScreenCoordinator(parameters: .init(roomID: id, roomName: name, ownUserID: client.userID, mediaProvider: userSession.mediaProvider) {
+            client.roomSearchService(roomID: id)
+        })
+        roomSearchSubscription = coordinator.actionsPublisher.sink { [weak self] action in
+            guard let self else { return }
+            navigationStackCoordinator.setSheetCoordinator(nil)
+            if case .selectEvent(let eventID) = action, roomProxy.infoPublisher.value.membership == .joined {
+                handleAppRoute(.event(eventID: eventID, roomID: id, via: []), animated: true)
+            }
+        }
+        navigationStackCoordinator.setSheetCoordinator(coordinator) { [weak self] in
+            self?.roomSearchSubscription = nil
+        }
+    }
+    
     private func presentNewLabel() {
-        guard labelEditorSubscription == nil else { return }
+        guard canPresentDetailsSheet else { return }
         let coordinator = InboxLabelEditorScreenCoordinator(parameters: .init(store: userSession.inboxLabels,
                                                                               staticRoomSummaryProvider: userSession.clientProxy.staticRoomSummaryProvider,
                                                                               mediaProvider: userSession.mediaProvider,

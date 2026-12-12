@@ -181,7 +181,11 @@ final class JelementFeatureSmokeTests: XCTestCase {
         app.buttons["Clear filters"].tap()
         XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
     }
-    
+}
+
+// MARK: - Chat Info and room search
+
+extension JelementFeatureSmokeTests {
     func testPinnedMessagesFromChatInfo() {
         let app = Application.launchForSmokeTest(.jelementSmokeChatInfo)
         let pins = app.buttons["roomDetails.pinnedMessages"]
@@ -191,6 +195,83 @@ final class JelementFeatureSmokeTests: XCTestCase {
         pins.tap(.center)
         XCTAssertTrue(element(containing: "Pin important messages", in: app).waitForExistence(timeout: Constants.timeout))
         attachScreen("Empty pinned messages")
+    }
+    
+    func testRoomSearchFromInfo() {
+        let app = Application.launchForSmokeTest(.jelementSmokeChatInfo)
+        let search = app.buttons["roomDetails.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: Constants.timeout))
+        search.tap(.center)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
+        field.tap(.center)
+        field.typeText("tickets")
+        let results = app.buttons.matching(identifier: "roomSearch.result")
+        let more = app.buttons["roomSearch.loadMore"]
+        XCTAssertTrue(more.waitForExistence(timeout: Constants.timeout))
+        XCTAssertEqual(results.count, 1)
+        attachScreen("Local search")
+        scrollToElement(more, in: app)
+        more.tap(.center)
+        XCTAssertTrue(results.element(boundBy: 1).waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(more.exists)
+        attachScreen("Two matching messages")
+        let balcony = results.element(boundBy: 1)
+        scrollToElement(balcony, in: app)
+        XCTAssertTrue(balcony.label.contains("balcony"))
+        balcony.tap(.center)
+        XCTAssertTrue(field.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(element(containing: "two balcony tickets", in: app).waitForExistence(timeout: Constants.timeout))
+        attachScreen("Original in chat")
+    }
+    
+    func testRoomSearchOpensThreadReply() {
+        let app = Application.launchForSmokeTest(.jelementSmokeChatInfo)
+        let search = app.buttons["roomDetails.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: Constants.timeout))
+        search.tap(.center)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
+        field.tap(.center)
+        field.typeText("tickets")
+        let reply = app.buttons.matching(identifier: "roomSearch.result").firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(reply.label.contains("box office"))
+        reply.tap(.center)
+        XCTAssertTrue(field.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(element(containing: "Tickets are ready at the box office", in: app).waitForExistence(timeout: Constants.timeout))
+        attachScreen("Thread reply")
+    }
+    
+    func testRoomSearchDismissWithoutOpeningChat() {
+        let app = Application.launchForSmokeTest(.jelementSmokeChatInfo)
+        let search = app.buttons["roomDetails.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: Constants.timeout))
+        search.tap(.center)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
+        field.tap(.center)
+        field.typeText("sold out")
+        XCTAssertTrue(app.staticTexts["roomSearch.empty"].waitForExistence(timeout: Constants.timeout))
+        attachScreen("No matching messages")
+        let cancel = app.buttons["roomSearch.cancel"]
+        if !cancel.exists || !cancel.isHittable {
+            let close = app.navigationBars.buttons.matching(NSPredicate(format: "label == 'Cancel' OR label == 'Close'")).firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: Constants.timeout))
+            close.tap(.center)
+        }
+        XCTAssertTrue(cancel.waitForExistence(timeout: Constants.timeout))
+        cancel.tap(.center)
+        XCTAssertTrue(field.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(search.waitForExistence(timeout: Constants.timeout))
+        search.tap(.center)
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse((field.value as? String)?.contains("sold out") == true)
+        app.navigationBars.firstMatch.swipeDown()
+        XCTAssertTrue(field.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(search.isHittable)
+        search.tap(.center)
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
     }
     
     func testChatInfoShortcuts() {
@@ -281,7 +362,11 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
-    
+}
+
+// MARK: - Inbox actions
+
+extension JelementFeatureSmokeTests {
     func testInboxSwipeAndMute() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")]
@@ -588,7 +673,11 @@ final class JelementFeatureSmokeTests: XCTestCase {
     }
     
     // MARK: - Global Search Navigation
-    
+}
+
+// MARK: - Search and chat customisation
+
+extension JelementFeatureSmokeTests {
     func testGlobalSearchBreadcrumbsAndRoomNavigation() {
         let app = Application.launchForSmokeTest(.jelementSmokeSession)
         
@@ -803,7 +892,11 @@ final class JelementFeatureSmokeTests: XCTestCase {
     }
     
     // MARK: - Room Timeline Voice Transcription & Summary
-    
+}
+
+// MARK: - Conversation media
+
+extension JelementFeatureSmokeTests {
     func testRoomTimelineVoiceTranscriptionAndRetry() {
         let app = Application.launchForSmokeTest(.jelementSmokeVoiceTimeline, disableTimelineAccessibility: false)
         

@@ -188,6 +188,18 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomDetailsMoreIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_more_ios") }
   /// Normal Priority
   internal static var screenRoomDetailsNormalPriorityIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_normal_priority_ios") }
+  /// Search includes only messages indexed on this device. Older messages may be missing.
+  internal static var screenRoomSearchCoverageIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_search_coverage_ios") }
+  /// No matches in indexed messages
+  internal static var screenRoomSearchEmptyIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_search_empty_ios") }
+  /// Couldn’t search this chat. Try again.
+  internal static var screenRoomSearchErrorIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_search_error_ios") }
+  /// No matches to show yet. Load more to keep searching.
+  internal static var screenRoomSearchMoreIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_search_more_ios") }
+  /// Couldn’t load more messages. Retry to restart the search.
+  internal static var screenRoomSearchPageErrorIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_search_page_error_ios") }
+  /// Search this chat
+  internal static var screenRoomSearchPromptIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_search_prompt_ios") }
   /// Add to label
   internal static var screenRoomlistAddLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_add_label_ios") }
   /// Added to label
