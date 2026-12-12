@@ -15,10 +15,18 @@ enum VideoPosterSmokeFixture {
         let userSettings = appSettings.userSettings(for: userID)
         let userSession = UserSessionMock(.init(userSettings: userSettings))
         let client = ClientSDKMock()
-        client.getCachedMediaContentMediaSourceClosure = { source in
+        client.getCachedMediaContentMediaSourceClosure = { @Sendable source in
             source.url() == URL.mockMXCVideo.absoluteString ? movie : nil
         }
-        client.getMediaThumbnailMediaSourceWidthHeightAnimatedReturnValue = Data()
+        let poster = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).pngData { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+            UIColor.systemMint.setFill()
+            context.fill(CGRect(x: 16, y: 16, width: 128, height: 58))
+        }
+        client.getMediaThumbnailMediaSourceWidthHeightAnimatedClosure = { @Sendable source, width, height, _ in
+            source.url() == URL.mockMXCImage.absoluteString && width == 640 && height == 640 ? poster : Data()
+        }
         client.getMediaContentMediaSourceReturnValue = Data()
         client.getMediaFileMediaSourceFilenameMimeTypeUseCacheTempDirThrowableError = MediaProviderError.failedRetrievingFile
         userSession.mediaProvider = MediaProvider(mediaLoader: MediaLoader(client: client),
@@ -27,8 +35,10 @@ enum VideoPosterSmokeFixture {
         let roomProxy = JoinedRoomProxyMock(.init(id: "smoke-video", name: "Video posters", hasOngoingCall: false, ownUserID: userID))
         guard let brokenSource = try? MediaSource.fromUrl(url: "mxc://example.org/smoke-broken-thumbnail") else { fatalError("Invalid fixture source") }
         let brokenThumbnail = ImageInfoProxy(source: brokenSource, width: 160, height: 90, mimeType: "image/jpeg", fileSize: 32)
-        let items = [item(id: "cached", source: .mockMXCVideo, thumbnail: nil),
-                     item(id: "missing", source: .mockMXCFile, thumbnail: brokenThumbnail)]
+        let cached = item(id: "cached", source: .mockMXCVideo, thumbnail: nil)
+        let missing = item(id: "missing", source: .mockMXCFile, thumbnail: brokenThumbnail)
+        let cold = item(id: "server", source: .mockMXCImage, thumbnail: brokenThumbnail, hasMetadata: false)
+        let items: [RoomTimelineItemProtocol] = [cached, missing, gallery(cached.content, cold.content)]
         let timelineController = TimelineControllerMock(.init(roomProxy: roomProxy, timelineItems: items))
         let parameters = RoomScreenCoordinatorParameters(userSession: userSession,
                                                          roomProxy: roomProxy,
@@ -48,9 +58,19 @@ enum VideoPosterSmokeFixture {
         return FeatureSmokeFixture(coordinator: navigationStackCoordinator, retainedState: [client])
     }
     
-    private static func item(id: String, source: URL, thumbnail: ImageInfoProxy?) -> VideoRoomTimelineItem {
+    static func gallery(_ first: VideoRoomTimelineItemContent, _ second: VideoRoomTimelineItemContent) -> GalleryRoomTimelineItem {
+        let id = TimelineItemIdentifier.event(uniqueID: .init("videos"), eventOrTransactionID: .eventID("$videos"))
+        let items = [first, second].enumerated().map { index, content in
+            GalleryItem.video(id: .init(timelineItemID: id, mediaIndex: index), content)
+        }
+        return GalleryRoomTimelineItem(id: id, timestamp: .mock, isOutgoing: false, isEditable: false, canBeRepliedTo: true,
+                                       sender: .init(id: "@alex:example.org"), content: .init(body: "Videos", items: items))
+    }
+    
+    private static func item(id: String, source: URL, thumbnail: ImageInfoProxy?, hasMetadata: Bool = true) -> VideoRoomTimelineItem {
         guard let media = try? MediaSource.fromUrl(url: source.absoluteString) else { fatalError("Invalid fixture source") }
-        let video = VideoInfoProxy(source: media, duration: 1, width: 160, height: 90, mimeType: "video/mp4", fileSize: UInt(movie.count))
+        let video = VideoInfoProxy(source: media, duration: 1, width: hasMetadata ? 160 : nil, height: hasMetadata ? 90 : nil,
+                                   mimeType: "video/mp4", fileSize: hasMetadata ? UInt(movie.count) : nil)
         return VideoRoomTimelineItem(id: .event(uniqueID: .init(id), eventOrTransactionID: .eventID("$" + id)),
                                      timestamp: .mock,
                                      isOutgoing: false,

@@ -72,7 +72,9 @@ struct GalleryItemTileView: View {
     
     @ViewBuilder
     private var content: some View {
-        if let source = item.thumbnailSource ?? item.mediaSource {
+        if case .video(_, let content) = item {
+            VideoPosterView(content: content, mediaProvider: mediaProvider)
+        } else if let source = item.thumbnailSource ?? item.mediaSource {
             LoadableImage(mediaSource: source,
                           mediaType: .timelineItem(uniqueID: item.id.timelineItemID.uniqueID),
                           blurhash: item.blurhash,

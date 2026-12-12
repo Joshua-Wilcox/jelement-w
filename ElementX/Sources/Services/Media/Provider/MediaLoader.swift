@@ -48,6 +48,12 @@ actor MediaLoader: MediaLoaderProtocol {
         return try await client.getCachedMediaThumbnail(mediaSource: source.underlyingSource, width: UInt64(width), height: UInt64(height), animated: false)
     }
     
+    // Keep poster requests separate from full-body tasks keyed by the same MXC.
+    func videoThumbnail(_ source: MediaSourceProxy, width: UInt64, height: UInt64) async throws -> Data {
+        guard let client else { throw MediaLoaderError.missingClient }
+        return try await client.getMediaThumbnail(mediaSource: source.underlyingSource, width: width, height: height, animated: false)
+    }
+    
     func cachedVideo(_ source: MediaSourceProxy) async -> Data? {
         try? await client?.getCachedMediaContent(mediaSource: source.underlyingSource)
     }

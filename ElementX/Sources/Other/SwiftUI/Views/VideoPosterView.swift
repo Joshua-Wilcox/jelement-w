@@ -9,13 +9,18 @@ import Compound
 import SwiftUI
 
 struct VideoPosterView: View {
+    @Environment(\.shouldAutomaticallyLoadImages) private var loadAutomatically
     let content: VideoRoomTimelineItemContent
     let mediaProvider: MediaProviderProtocol?
     
     var body: some View {
-        Poster(content: content, provider: mediaProvider)
-            .id(content)
-            .id((mediaProvider as? MediaProvider).map { ObjectIdentifier($0.videoPosters) })
+        if loadAutomatically {
+            Poster(content: content, provider: mediaProvider)
+                .id(content)
+                .id((mediaProvider as? MediaProvider).map { ObjectIdentifier($0.videoPosters) })
+        } else {
+            Color.compound.bgSubtleSecondary
+        }
     }
     
     private struct Poster: View {

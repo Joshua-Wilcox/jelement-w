@@ -185,6 +185,7 @@ class MediaEventsTimelineScreenViewModel: MediaEventsTimelineScreenViewModelType
     }
     
     private func updateWithTimelineViewState(_ timelineViewState: TimelineViewState) {
+        state.hideTimelineMedia = timelineViewState.hideTimelineMedia
         var newGroups = [MediaEventsTimelineGroup]()
         var currentItems = [RoomTimelineItemViewState]()
         var newGalleryItemIDs = [TimelineItemIdentifier.UniqueID: GalleryItemID]()

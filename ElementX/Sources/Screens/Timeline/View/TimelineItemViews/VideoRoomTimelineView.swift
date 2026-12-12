@@ -74,6 +74,7 @@ struct VideoRoomTimelineView: View {
     var thumbnail: some View {
         if visible {
             VideoPosterView(content: timelineItem.content, mediaProvider: context?.mediaProvider)
+                .environment(\.shouldAutomaticallyLoadImages, visible)
                 .overlay { playIcon }
         } else {
             placeholder.overlay {

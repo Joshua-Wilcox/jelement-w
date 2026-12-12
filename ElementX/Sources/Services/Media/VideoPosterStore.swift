@@ -6,6 +6,8 @@
 //
 
 import AVFoundation
+import Combine
+import MatrixRustSDK
 import SwiftUI
 
 /// Keeps decoded posters in the current media provider only.
@@ -25,7 +27,64 @@ final class VideoPosterStore {
         frames[source]
     }
     
-    func loadCached(_ video: VideoInfoProxy) async {
+    func poster(for content: VideoRoomTimelineItemContent, reachability: CurrentValuePublisher<HomeserverReachability, Never>?) async -> UIImage? {
+        let video = content.videoInfo
+        guard !Task.isCancelled else { return nil }
+        if let image = frames[video.source] { return image }
+        let offline = reachability.map { $0.value != .reachable } ?? false
+        if offline {
+            await loadCached(video)
+            if let image = frames[video.source] { return image }
+        }
+        let explicit = content.thumbnailInfo.flatMap { info in
+            info.source != video.source && (info.fileSize ?? 0) <= Self.maximumBytes ? info : nil
+        }
+        let canRequestPoster = Self.supportsServerThumbnail(video.source)
+        if let image = await requestPoster(video, explicit: explicit, canRequestPoster: canRequestPoster, checkCache: !offline) { return image }
+        
+        guard !Task.isCancelled, canRequestPoster || explicit != nil, let reachability, offline || reachability.value != .reachable else { return nil }
+        for await status in reachability.values where status == .reachable {
+            guard !Task.isCancelled else { return nil }
+            return await requestPoster(video, explicit: explicit, canRequestPoster: canRequestPoster, checkCache: false)
+        }
+        return nil
+    }
+    
+    private func requestPoster(_ video: VideoInfoProxy, explicit: ImageInfoProxy?, canRequestPoster: Bool, checkCache: Bool) async -> UIImage? {
+        if let image = frames[video.source] { return image }
+        if let explicit, let image = await thumbnail(explicit.source, size: explicit.size) { return image }
+        if checkCache { await loadCached(video) }
+        if let image = frames[video.source] { return image }
+        return canRequestPoster ? await thumbnail(video.source) : nil
+    }
+    
+    private static func supportsServerThumbnail(_ source: MediaSourceProxy) -> Bool {
+        // Rust fetches the complete attachment for encrypted thumbnail requests, including FLOE.
+        // The send queue also maps every format to the full local file.
+        guard source.url?.scheme == "mxc", source.url?.host != "send-queue.localhost",
+              let plain = try? MediaSource.fromUrl(url: source.underlyingSource.url()) else { return false }
+        return source.underlyingSource.toJson() == plain.toJson()
+    }
+    
+    private func thumbnail(_ source: MediaSourceProxy, size: CGSize? = nil) async -> UIImage? {
+        guard !Task.isCancelled, let loader else { return nil }
+        let bounds = size.flatMap { (1...2048).contains($0.width) && (1...2048).contains($0.height) ? $0 : nil } ?? CGSize(width: 640, height: 640)
+        guard let data = try? await loader.videoThumbnail(source, width: UInt64(bounds.width), height: UInt64(bounds.height)),
+              !Task.isCancelled, !data.isEmpty, data.count <= Self.maximumBytes else { return nil }
+        let image = await Self.downsample(data)
+        return Task.isCancelled ? nil : image
+    }
+    
+    @concurrent private static func downsample(_ data: Data) async -> UIImage? {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 640]
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+    
+    private func loadCached(_ video: VideoInfoProxy) async {
         // The SDK returns the entire cached body. Unknown and large files wait for explicit playback.
         guard let size = video.fileSize, size > 0, size <= Self.maximumBytes, let loader else { return }
         await enqueue(video.source) {
@@ -79,26 +138,14 @@ final class VideoPosterStore {
     @concurrent private static func frame(at url: URL) async -> UIImage? {
         guard url.isFileURL, !Task.isCancelled else { return nil }
         let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 640, height: 640)
-        guard let result = try? await generator.image(at: .zero) else { return nil }
-        return UIImage(cgImage: result.image)
+        guard let image = try? await MediaUploadingPreprocessor.firstFrame(of: asset, maximumSize: CGSize(width: 640, height: 640)) else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 
 @MainActor
 extension MediaProvider {
     func loadVideoPoster(_ content: VideoRoomTimelineItemContent) async -> UIImage? {
-        guard !Task.isCancelled else { return nil }
-        if let image = videoPosters.image(for: content.videoInfo.source) { return image }
-        if let info = content.thumbnailInfo, info.source != content.videoInfo.source {
-            let size = info.size.flatMap { (1...2048).contains($0.width) && (1...2048).contains($0.height) ? $0 : nil }
-            if case .success(let image) = await loadImageFromSource(info.source, size: size ?? CGSize(width: 640, height: 640)) {
-                return image
-            }
-        }
-        await videoPosters.loadCached(content.videoInfo)
-        return videoPosters.image(for: content.videoInfo.source)
+        await videoPosters.poster(for: content, reachability: homeserverReachabilityPublisher)
     }
 }

@@ -13,7 +13,7 @@ import UIKit
 nonisolated struct MediaProvider: MediaProviderProtocol {
     private let mediaLoader: MediaLoaderProtocol
     private let imageCache: Kingfisher.ImageCache
-    private let homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
+    let homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
     
     #if !IS_NSE
     let videoPosters: VideoPosterStore
