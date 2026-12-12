@@ -15,9 +15,16 @@ nonisolated struct MediaProvider: MediaProviderProtocol {
     private let imageCache: Kingfisher.ImageCache
     private let homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
     
+    #if !IS_NSE
+    let videoPosters: VideoPosterStore
+    #endif
+    
     init(mediaLoader: MediaLoaderProtocol,
          imageCache: Kingfisher.ImageCache,
          homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?) {
+        #if !IS_NSE
+        videoPosters = VideoPosterStore(loader: mediaLoader as? MediaLoader)
+        #endif
         self.mediaLoader = mediaLoader
         self.imageCache = imageCache
         self.homeserverReachabilityPublisher = homeserverReachabilityPublisher

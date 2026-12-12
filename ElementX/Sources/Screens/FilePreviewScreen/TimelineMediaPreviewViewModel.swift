@@ -163,6 +163,9 @@ class TimelineMediaPreviewViewModel: TimelineMediaPreviewViewModelType {
             case .success(let handle):
                 mediaItem.fileHandle = handle
                 state.previewControllerDriver.send(.itemLoaded(mediaItem.id))
+                if mediaItem.kind == .video, let provider = mediaProvider as? MediaProvider {
+                    await provider.videoPosters.load(source, from: handle)
+                }
             case .failure(let error):
                 MXLog.error("Failed loading media: \(error)")
                 context.objectWillChange.send() // Manually trigger the SwiftUI view update.

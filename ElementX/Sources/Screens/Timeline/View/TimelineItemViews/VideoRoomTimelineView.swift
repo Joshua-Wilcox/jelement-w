@@ -13,7 +13,11 @@ struct VideoRoomTimelineView: View {
     @Environment(\.timelineContext) private var context
     let timelineItem: VideoRoomTimelineItem
     
+    @Environment(\.shouldAutomaticallyLoadImages) private var loadAutomatically
+    @State private var revealed: VideoRoomTimelineItemContent?
     @State private var contentScanningFailure: ContentScanningFailure?
+    
+    private var visible: Bool { loadAutomatically || revealed == timelineItem.content }
     
     private var hasMediaCaption: Bool {
         timelineItem.content.caption != nil
@@ -27,19 +31,25 @@ struct VideoRoomTimelineView: View {
                                     mediaSource: timelineItem.content.videoInfo.source,
                                     thumbnailSource: timelineItem.content.thumbnailInfo?.source) {
                     thumbnail
-                        .timelineMediaFrame(imageInfo: timelineItem.content.thumbnailInfo)
+                        .timelineMediaFrame(imageInfo: timelineItem.content.posterLayout)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(L10n.commonVideo)
+                        .accessibilityHint(visible ? L10n.a11yPlay : L10n.actionShow)
+                        .accessibilityAddTraits(.isButton)
                         // This clip shape is distinct from the one in the styler as that one
                         // operates on the entire message so wouldn't round the bottom corners.
                         .clipShape(RoundedRectangle(cornerRadius: hasMediaCaption ? 6 : 0))
                         .onTapGesture {
-                            context?.send(viewAction: .mediaTapped(itemID: timelineItem.id))
+                            if visible {
+                                context?.send(viewAction: .mediaTapped(itemID: timelineItem.id))
+                            } else {
+                                revealed = timelineItem.content
+                            }
                         }
                 } scanningContent: {
                     placeholder
                         .overlay { ProgressView() }
-                        .timelineMediaFrame(imageInfo: timelineItem.content.thumbnailInfo)
+                        .timelineMediaFrame(imageInfo: timelineItem.content.posterLayout)
                 } unsafeContent: { failure in
                     ContentScanningFailureView(failure: failure)
                 }
@@ -54,25 +64,23 @@ struct VideoRoomTimelineView: View {
                                       boostFontSize: timelineItem.shouldBoost)
                 }
             }
+            .onChange(of: loadAutomatically) { revealed = nil }
+            .onChange(of: timelineItem.content) { revealed = nil }
             .onPreferenceChange(ContentScanningFailurePreferenceKey.self) { contentScanningFailure = $0 }
         }
     }
     
     @ViewBuilder
     var thumbnail: some View {
-        if let thumbnailSource = timelineItem.content.thumbnailInfo?.source {
-            LoadableImage(mediaSource: thumbnailSource,
-                          mediaType: .timelineItem(uniqueID: timelineItem.id.uniqueID),
-                          blurhash: timelineItem.content.blurhash,
-                          size: timelineItem.content.thumbnailInfo?.size,
-                          mediaProvider: context?.mediaProvider) { imageView in
-                imageView
-                    .overlay { playIcon }
-            } placeholder: {
-                placeholder
-            }
+        if visible {
+            VideoPosterView(content: timelineItem.content, mediaProvider: context?.mediaProvider)
+                .overlay { playIcon }
         } else {
-            playIcon
+            placeholder.overlay {
+                Text(L10n.actionShow)
+                    .font(.compound.bodyLGSemibold)
+                    .foregroundStyle(.compound.textPrimary)
+            }
         }
     }
     
@@ -106,8 +114,6 @@ struct VideoRoomTimelineView_Previews: PreviewProvider, TestablePreview {
                 VideoRoomTimelineView(timelineItem: makeTimelineItem())
                 VideoRoomTimelineView(timelineItem: makeTimelineItem(isEdited: true))
                 
-                // Blurhash item?
-                
                 VideoRoomTimelineView(timelineItem: makeTimelineItem(caption: "This is a great video 😎"))
                 VideoRoomTimelineView(timelineItem: makeTimelineItem(caption: "This is a great video with a really long multiline caption",
                                                                      isEdited: true))
@@ -117,6 +123,15 @@ struct VideoRoomTimelineView_Previews: PreviewProvider, TestablePreview {
         .environment(\.timelineContext, viewModel.context)
         .previewLayout(.fixed(width: 390, height: 975))
         .padding(.bottom, 20)
+        
+        VStack(spacing: 20) {
+            VideoRoomTimelineView(timelineItem: makeTimelineItem(thumbnail: nil))
+            VideoRoomTimelineView(timelineItem: makeTimelineItem(thumbnail: nil))
+                .environment(\.shouldAutomaticallyLoadImages, false)
+        }
+        .environmentObject(viewModel.context)
+        .environment(\.timelineContext, viewModel.context)
+        .previewDisplayName("Missing thumbnail and hidden media")
         
         VStack(spacing: 20.0) {
             VideoRoomTimelineView(timelineItem: makeTimelineItem())
@@ -130,7 +145,7 @@ struct VideoRoomTimelineView_Previews: PreviewProvider, TestablePreview {
         .previewDisplayName("Content Scanner")
     }
     
-    private static func makeTimelineItem(caption: String? = nil, isEdited: Bool = false) -> VideoRoomTimelineItem {
+    private static func makeTimelineItem(caption: String? = nil, isEdited: Bool = false, thumbnail: ImageInfoProxy? = .mockVideoThumbnail) -> VideoRoomTimelineItem {
         VideoRoomTimelineItem(id: .randomEvent,
                               timestamp: .mock,
                               isOutgoing: false,
@@ -140,8 +155,8 @@ struct VideoRoomTimelineView_Previews: PreviewProvider, TestablePreview {
                               content: .init(filename: "video.mp4",
                                              caption: caption,
                                              videoInfo: .mockVideo,
-                                             thumbnailInfo: .mockVideoThumbnail,
-                                             blurhash: "L%KUc%kqS$RP?Ks,WEf8OlrqaekW"),
+                                             thumbnailInfo: thumbnail,
+                                             blurhash: thumbnail == nil ? nil : "L%KUc%kqS$RP?Ks,WEf8OlrqaekW"),
                               properties: .init(isEdited: isEdited))
     }
 }

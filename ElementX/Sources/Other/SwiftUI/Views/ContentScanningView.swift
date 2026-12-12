@@ -25,6 +25,15 @@ nonisolated struct ContentScanningFailurePreferenceKey: PreferenceKey {
     }
 }
 
+struct ContentScanRequest: Equatable {
+    let scanner: ContentScannerServiceProtocol?
+    let sources: [MediaSourceProxy]
+    
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scanner as AnyObject? === rhs.scanner as AnyObject? && lhs.sources == rhs.sources
+    }
+}
+
 /// A wrapper that gates the presentation of a media item on its content scan state.
 ///
 /// The safe content is rendered when the media is known to be safe or when there's no content
@@ -48,7 +57,11 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
     private let scanningContent: () -> ScanningContent
     private let unsafeContent: (ContentScanningFailure) -> UnsafeContent
     
-    @State private var scanState: ScanState?
+    private var request: ContentScanRequest {
+        ContentScanRequest(scanner: contentScannerService, sources: mediaSources)
+    }
+    
+    @State private var verdict: (request: ContentScanRequest, state: ScanState)?
     
     /// - Parameters:
     ///   - contentScannerService: The service used to scan the media. Passing `nil` disables
@@ -82,7 +95,7 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
     var body: some View {
         content
             .preference(key: ContentScanningFailurePreferenceKey.self, value: containerShowsFailure ? scanFailure : nil)
-            .task(id: mediaSources.map(\.url.absoluteString).joined(separator: "|")) {
+            .task(id: request) {
                 await scan()
             }
     }
@@ -111,8 +124,8 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
             return .safe
         }
         
-        if let scanState {
-            return scanState
+        if let verdict, verdict.request == request {
+            return verdict.state
         }
         
         // Until the scan triggered by this view resolves, reflect any verdict already in the cache.
@@ -128,7 +141,10 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
             return
         }
         
-        switch await contentScannerService.loadScanResultFromSources(mediaSources) {
+        let result = await contentScannerService.loadScanResultFromSources(mediaSources)
+        guard !Task.isCancelled else { return }
+        let scanState: ScanState
+        switch result {
         case .success(true):
             scanState = .safe
         case .success(false):
@@ -136,5 +152,6 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
         case .failure:
             scanState = .unsafe(.notFound)
         }
+        verdict = (request, scanState)
     }
 }

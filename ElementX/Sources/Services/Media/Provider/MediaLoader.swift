@@ -48,6 +48,10 @@ actor MediaLoader: MediaLoaderProtocol {
         return try await client.getCachedMediaThumbnail(mediaSource: source.underlyingSource, width: UInt64(width), height: UInt64(height), animated: false)
     }
     
+    func cachedVideo(_ source: MediaSourceProxy) async -> Data? {
+        try? await client?.getCachedMediaContent(mediaSource: source.underlyingSource)
+    }
+    
     func loadMediaFileForSource(_ source: MediaSourceProxy, filename: String?) async throws -> MediaFileHandleProxy {
         guard let client else { throw MediaLoaderError.missingClient }
         let result = try await client.getMediaFile(mediaSource: source.underlyingSource,

@@ -21,4 +21,10 @@ nonisolated struct VideoRoomTimelineItemContent: Hashable {
     
     var blurhash: String?
     var contentType: UTType?
+    
+    var posterLayout: ImageInfoProxy? {
+        if let thumbnailInfo, thumbnailInfo.aspectRatio != nil { return thumbnailInfo }
+        guard let size = videoInfo.size, videoInfo.aspectRatio != nil else { return nil }
+        return ImageInfoProxy(source: videoInfo.source, width: UInt64(exactly: size.width), height: UInt64(exactly: size.height), mimeType: nil, fileSize: nil)
+    }
 }

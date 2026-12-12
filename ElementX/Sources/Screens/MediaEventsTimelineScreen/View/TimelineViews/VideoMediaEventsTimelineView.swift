@@ -11,6 +11,7 @@ import SwiftUI
 
 struct VideoMediaEventsTimelineView: View {
     @Environment(\.timelineContext) private var context
+    @Environment(\.shouldAutomaticallyLoadImages) private var loadAutomatically
     let timelineItem: VideoRoomTimelineItem
     
     var body: some View {
@@ -20,7 +21,12 @@ struct VideoMediaEventsTimelineView: View {
             Color.clear // Let the image aspect fill in place
                 .aspectRatio(1, contentMode: .fill)
                 .overlay {
-                    thumbnail
+                    if loadAutomatically {
+                        VideoPosterView(content: timelineItem.content, mediaProvider: context?.mediaProvider)
+                            .mediaGalleryTimelineAspectRatio(imageInfo: timelineItem.content.posterLayout)
+                    } else {
+                        Color.compound.bgSubtleSecondary
+                    }
                 }
                 .clipped()
                 .overlay(alignment: .bottom) { overlay }
@@ -30,22 +36,6 @@ struct VideoMediaEventsTimelineView: View {
             ScanningMediaEventsTimelineView()
         } unsafeContent: { failure in
             UnsafeMediaEventsTimelineView(failure: failure)
-        }
-    }
-    
-    @ViewBuilder
-    var thumbnail: some View {
-        if let thumbnailSource = timelineItem.content.thumbnailInfo?.source {
-            LoadableImage(mediaSource: thumbnailSource,
-                          mediaType: .timelineItem(uniqueID: timelineItem.id.uniqueID),
-                          blurhash: timelineItem.content.blurhash,
-                          size: timelineItem.content.thumbnailInfo?.size,
-                          mediaProvider: context?.mediaProvider) {
-                placeholder
-            }
-            .mediaGalleryTimelineAspectRatio(imageInfo: timelineItem.content.thumbnailInfo)
-        } else {
-            overlay
         }
     }
     
@@ -65,27 +55,25 @@ struct VideoMediaEventsTimelineView: View {
         .font(.compound.bodyXSSemibold)
         .foregroundStyle(.compound.textPrimary)
     }
-    
-    var placeholder: some View {
-        Rectangle()
-            .foregroundColor(.compound.bgSubtleSecondary)
-            .opacity(0.3)
-    }
 }
 
 struct VideoMediaEventsTimelineView_Previews: PreviewProvider, TestablePreview {
     static let viewModel = TimelineViewModel.mock
     
     static var previews: some View {
-        VideoMediaEventsTimelineView(timelineItem: makeTimelineItem())
-            .frame(width: 100, height: 100)
-            .environmentObject(viewModel.context)
-            .environment(\.timelineContext, viewModel.context)
-            .previewLayout(.sizeThatFits)
-            .background(.black)
+        HStack(spacing: 8) {
+            VideoMediaEventsTimelineView(timelineItem: makeTimelineItem())
+                .frame(width: 100, height: 100)
+            VideoMediaEventsTimelineView(timelineItem: makeTimelineItem(thumbnail: nil))
+                .frame(width: 100, height: 100)
+        }
+        .environmentObject(viewModel.context)
+        .environment(\.timelineContext, viewModel.context)
+        .previewLayout(.sizeThatFits)
+        .background(.black)
     }
     
-    private static func makeTimelineItem() -> VideoRoomTimelineItem {
+    private static func makeTimelineItem(thumbnail: ImageInfoProxy? = .mockVideoThumbnail) -> VideoRoomTimelineItem {
         VideoRoomTimelineItem(id: .randomEvent,
                               timestamp: .mock,
                               isOutgoing: false,
@@ -94,6 +82,6 @@ struct VideoMediaEventsTimelineView_Previews: PreviewProvider, TestablePreview {
                               sender: .init(id: "Bob"),
                               content: .init(filename: "video.mp4",
                                              videoInfo: .mockVideo,
-                                             thumbnailInfo: .mockVideoThumbnail))
+                                             thumbnailInfo: thumbnail))
     }
 }
