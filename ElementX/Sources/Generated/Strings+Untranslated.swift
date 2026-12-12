@@ -10,6 +10,18 @@ import Foundation
 // swiftlint:disable explicit_type_interface function_parameter_count identifier_name line_length
 // swiftlint:disable nesting type_body_length type_name vertical_whitespace_opening_braces
 internal nonisolated enum UntranslatedL10n {
+  /// Folder
+  internal static var a11yLabelFolderIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_folder_ios") }
+  /// Home
+  internal static var a11yLabelHomeIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_home_ios") }
+  /// Orange
+  internal static var a11yLabelOrangeIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_orange_ios") }
+  /// Pink
+  internal static var a11yLabelPinkIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_pink_ios") }
+  /// Red
+  internal static var a11yLabelRedIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_red_ios") }
+  /// Tag
+  internal static var a11yLabelTagIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_tag_ios") }
   /// Pause recording
   internal static var a11yVoiceMessagePauseRecordingIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_voice_message_pause_recording_ios") }
   /// Resume recording
@@ -64,6 +76,34 @@ internal nonisolated enum UntranslatedL10n {
   internal static var errorVoiceMessageTranscriptionUnsupportedLanguageIos: String { return UntranslatedL10n.tr("Untranslated", "error_voice_message_transcription_unsupported_language_ios") }
   /// Search
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
+  /// Colour
+  internal static var screenLabelColourIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_colour_ios") }
+  /// Delete label
+  internal static var screenLabelDeleteIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_delete_ios") }
+  /// This removes the label from this device. Your chats and contacts will stay unchanged.
+  internal static var screenLabelDeleteMessageIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_delete_message_ios") }
+  /// Name and icon
+  internal static var screenLabelDetailsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_details_ios") }
+  /// Edit label
+  internal static var screenLabelEditIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_edit_ios") }
+  /// Join a chat to add it to a label.
+  internal static var screenLabelEmptyIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_empty_ios") }
+  /// This label is unavailable. Close the editor and try again.
+  internal static var screenLabelErrorLoadIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_error_load_ios") }
+  /// Couldn’t save your changes. The label may have changed elsewhere. Reopen the editor and try again.
+  internal static var screenLabelErrorSaveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_error_save_ios") }
+  /// Icon
+  internal static var screenLabelIconIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_icon_ios") }
+  /// Labels are saved only on this device for this account. They don’t sync with Beeper.
+  internal static var screenLabelLocalIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_local_ios") }
+  /// New label
+  internal static var screenLabelNewIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_new_ios") }
+  /// Search chats
+  internal static var screenLabelSearchIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_search_ios") }
+  /// Selected (%1$d)
+  internal static func screenLabelSelectedIos(_ p1: Int) -> String {
+    return UntranslatedL10n.tr("Untranslated", "screen_label_selected_ios", p1)
+  }
   /// Chat background
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Couldn’t update this chat. Please try again.

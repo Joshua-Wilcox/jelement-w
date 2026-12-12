@@ -45,3 +45,23 @@
 "screen_roomlist_move_to_inbox" = "Move to Inbox";
 "screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
 "screen_roomlist_waiting_for_sync_ios" = "Waiting for this chat to sync. You can retry the same change while other actions remain available.";
+
+"screen_label_new_ios" = "New label";
+"screen_label_edit_ios" = "Edit label";
+"screen_label_details_ios" = "Name and icon";
+"screen_label_colour_ios" = "Colour";
+"screen_label_icon_ios" = "Icon";
+"screen_label_search_ios" = "Search chats";
+"screen_label_selected_ios" = "Selected (%1$d)";
+"screen_label_local_ios" = "Labels are saved only on this device for this account. They don’t sync with Beeper.";
+"screen_label_empty_ios" = "Join a chat to add it to a label.";
+"screen_label_delete_ios" = "Delete label";
+"screen_label_delete_message_ios" = "This removes the label from this device. Your chats and contacts will stay unchanged.";
+"screen_label_error_load_ios" = "This label is unavailable. Close the editor and try again.";
+"screen_label_error_save_ios" = "Couldn’t save your changes. The label may have changed elsewhere. Reopen the editor and try again.";
+"a11y_label_tag_ios" = "Tag";
+"a11y_label_home_ios" = "Home";
+"a11y_label_folder_ios" = "Folder";
+"a11y_label_red_ios" = "Red";
+"a11y_label_pink_ios" = "Pink";
+"a11y_label_orange_ios" = "Orange";
