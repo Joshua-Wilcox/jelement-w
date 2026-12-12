@@ -20,26 +20,6 @@ struct ComposerToolbar: View {
     @FocusState private var composerFocused: Bool
     @State private var frame: CGRect = .zero
     
-    /// - When Liquid Glass is available, the buttons and composer are all 44pt x 44pt.
-    /// - On iOS 18 and below, the main buttons are 30pt x 30pt and the composer is 42pt high, so some
-    ///   additional padding is required to centre the buttons vertically when there's a single line of text,
-    ///   but preserve their position (using bottom alignment) when there's 2 or more lines of text.
-    private var buttonVerticalPadding: CGFloat {
-        Compound.supportsGlass ? 0 : 6
-    }
-    
-    /// - When Liquid Glass is available, the buttons and composer are all 44pt x 44pt.
-    /// - On iOS 18 and below, the trailing button is 36pt x 36pt and the composer is 42pt high, so some
-    ///   additional padding is required to centre the button (and maintain alignment as described above).
-    private var trailingButtonVerticalPadding: CGFloat {
-        Compound.supportsGlass ? 0 : 3
-    }
-    
-    /// The height of the delete button, which the pause and resume button floats above.
-    private var voiceMessageTrashButtonSize: CGFloat {
-        Compound.supportsGlass ? 44 : 30
-    }
-    
     var body: some View {
         VStack(spacing: 8) {
             topBar
@@ -54,9 +34,8 @@ struct ComposerToolbar: View {
                 bottomBar
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 12)
-        .padding(.bottom, context.composerFormattingEnabled ? 8 : 12)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
         .background {
             if context.composerFormattingEnabled {
                 RoundedRectangle(cornerRadius: 20)
@@ -105,18 +84,15 @@ struct ComposerToolbar: View {
             if !context.composerFormattingEnabled {
                 if context.viewState.isUploading {
                     ProgressView()
-                        .scaledFrame(size: Compound.supportsGlass ? 44 : 36, relativeTo: .compound.headingLG)
-                        .scaledPadding(.vertical, trailingButtonVerticalPadding, relativeTo: .compound.headingLG)
+                        .frame(width: JelementStyle.minimumHitSize, height: JelementStyle.minimumHitSize)
                 } else if context.viewState.showSendButton {
                     sendButton
-                        .scaledPadding(.vertical, trailingButtonVerticalPadding, relativeTo: .compound.headingLG)
                 } else {
                     startRecordingButton
-                        .scaledPadding(.vertical, trailingButtonVerticalPadding, relativeTo: .compound.headingLG)
                 }
             }
         }
-        .animation(.linear(duration: 0.15), value: context.viewState.composerMode)
+        .animation(.linear(duration: 0.15).disabledDuringTests(), value: context.viewState.composerMode)
     }
     
     private var bottomBar: some View {
@@ -133,7 +109,7 @@ struct ComposerToolbar: View {
     }
     
     private var topBarLayout: some Layout {
-        HStackLayout(alignment: .bottom, spacing: 12)
+        HStackLayout(alignment: .bottom, spacing: 6)
     }
     
     private var mainTopBarContent: some View {
@@ -141,7 +117,6 @@ struct ComposerToolbar: View {
             topBarLayout {
                 if !context.composerFormattingEnabled {
                     RoomAttachmentPicker(context: context)
-                        .scaledPadding(.vertical, buttonVerticalPadding, relativeTo: .compound.headingLG)
                 }
                 messageComposer
             }
@@ -170,6 +145,8 @@ struct ComposerToolbar: View {
     
     private var sendButton: some View {
         SendButton(mode: context.viewState.sendButtonMode, action: sendMessage)
+            .buttonStyle(ComposerSendButtonStyle())
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .accessibilityLabel(context.viewState.sendButtonAccessibilityLabel)
             .disabled(context.viewState.sendButtonDisabled)
             .animation(.linear(duration: 0.1).disabledDuringTests(), value: context.viewState.sendButtonDisabled)
@@ -285,14 +262,12 @@ struct ComposerToolbar: View {
         case .recordVoiceMessage(let state):
             topBarLayout {
                 voiceMessageTrashButton
-                    .scaledPadding(.vertical, buttonVerticalPadding, relativeTo: .compound.headingLG)
                 VoiceMessageRecordingComposer(recorderState: state)
                     .modifier(VoiceMessageComposerStyleModifier(context: context))
             }
         case .previewVoiceMessage(let state, let waveform, let isUploading):
             topBarLayout {
                 voiceMessageTrashButton
-                    .scaledPadding(.vertical, buttonVerticalPadding, relativeTo: .compound.headingLG)
                 voiceMessagePreviewComposer(audioPlayerState: state, waveform: waveform)
                     .modifier(VoiceMessageComposerStyleModifier(context: context))
             }
@@ -329,10 +304,11 @@ struct ComposerToolbar: View {
         VoiceMessageTrashButton {
             context.send(viewAction: .voiceMessage(.deleteRecording))
         }
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityLabel(L10n.a11yDelete)
         .overlay(alignment: .bottom) {
             pauseResumeRecordingButton
-                .scaledOffset(y: -(voiceMessageTrashButtonSize + 8), relativeTo: .compound.headingLG)
+                .offset(y: -(JelementStyle.minimumHitSize + 8))
         }
     }
     
@@ -350,55 +326,32 @@ struct ComposerToolbar: View {
 }
 
 struct ComposerToolbarButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    
+    var isProminent = false
+    
+    private var foreground: Color {
+        guard isEnabled else { return .compound.iconDisabled }
+        return isProminent ? .white : JelementStyle.accent
+    }
+    
     func makeBody(configuration: Configuration) -> some View {
-        if #available(iOS 26, *) {
-            configuration.label
-                .modifier(GlassStyle())
-        } else {
-            configuration.label
-                .modifier(FlatStyle(isPressed: configuration.isPressed))
-        }
+        configuration.label
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(foreground)
+            .frame(width: JelementStyle.minimumHitSize, height: JelementStyle.minimumHitSize)
+            .background(isProminent && isEnabled ? JelementStyle.accentFill : Color.compound.bgSubtleSecondary, in: Circle())
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.65 : 1)
     }
-    
-    @available(iOS 26, *)
-    private struct GlassStyle: ViewModifier {
-        @Environment(\.isEnabled) private var isEnabled
-        
-        func body(content: Content) -> some View {
-            if isEnabled {
-                label(content: content)
-                    .snapshotableGlassEffect(.regular.interactive(),
-                                             snapshotBackground: .compound.bgSubtleSecondary,
-                                             in: .circle)
-            } else {
-                label(content: content)
-                    .background(.compound.bgSubtlePrimary, in: .circle)
-            }
-        }
-        
-        func label(content: Content) -> some View {
-            content
-                .foregroundStyle(isEnabled ? .compound.iconPrimary : .compound.iconDisabled)
-                .scaledPadding(10, relativeTo: .compound.headingLG)
-        }
-    }
-    
-    private struct FlatStyle: ViewModifier {
-        @Environment(\.isEnabled) private var isEnabled
-        
-        let isPressed: Bool
-        
-        func body(content: Content) -> some View {
-            content
-                .foregroundStyle(.compound.iconOnSolidPrimary)
-                .scaledPadding(5, relativeTo: .compound.headingLG)
-                .background(backgroundColor(isPressed: isPressed), in: .circle)
-        }
-        
-        private func backgroundColor(isPressed: Bool) -> Color {
-            guard isEnabled else { return .compound.bgActionPrimaryDisabled }
-            return isPressed ? .compound.bgActionPrimaryPressed : .compound.bgActionPrimaryRest
-        }
+}
+
+private struct ComposerSendButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
@@ -466,5 +419,18 @@ struct ComposerToolbar_Previews: PreviewProvider, TestablePreview {
         }
         .environmentObject(timelineViewModel.context)
         .previewDisplayName("Reply")
+        
+        VStack(spacing: 12) {
+            ComposerToolbar(context: viewModel.context)
+            ComposerToolbar(context: multiLineViewModel.context)
+            ComposerToolbar(context: replyLoadedViewModel.context)
+            ComposerToolbar(context: voiceMessagePreviewViewModel.context)
+                .padding(.top, JelementStyle.minimumHitSize)
+        }
+        .environmentObject(timelineViewModel.context)
+        .dynamicTypeSize(.accessibility2)
+        .background(Color.compound.bgCanvasDefault)
+        .environment(\.colorScheme, .dark)
+        .previewDisplayName("Large text in dark mode")
     }
 }

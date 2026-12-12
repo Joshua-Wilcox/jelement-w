@@ -19,7 +19,6 @@ struct SpacesScreen: View {
             .toolbar { toolbar }
             .toolbarRole(Compound.supportsGlass ? .editor : .automatic)
             .background(Color.compound.bgCanvasDefault.ignoresSafeArea())
-            .toolbarBloom(hasSearchBar: false)
     }
     
     @ViewBuilder

@@ -26,6 +26,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var a11yVoiceMessagePauseRecordingIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_voice_message_pause_recording_ios") }
   /// Resume recording
   internal static var a11yVoiceMessageResumeRecordingIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_voice_message_resume_recording_ios") }
+  /// Voice message playback position
+  internal static var a11yVoicePlaybackPositionIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_voice_playback_position_ios") }
   /// Choose photo
   internal static var actionChooseChatBackgroundPhotoIos: String { return UntranslatedL10n.tr("Untranslated", "action_choose_chat_background_photo_ios") }
   /// Choose photo
@@ -82,6 +84,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
   /// All networks
   internal static var screenInboxAllNetworksIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_all_networks_ios") }
+  /// Select a chat or space
+  internal static var screenInboxChooseChatIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_choose_chat_ios") }
   /// Archive
   internal static var screenInboxMenuArchiveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_archive_ios") }
   /// Drafts

@@ -16,17 +16,10 @@ enum VoiceMessageRecordingButtonMode {
 }
 
 struct VoiceMessageRecordingButton: View {
-    @Environment(\.isEnabled) private var isEnabled
-    
     let mode: VoiceMessageRecordingButtonMode
     let action: () -> Void
     
     private let impactFeedbackGenerator = UIImpactFeedbackGenerator()
-    
-    private var recordIconColour: Color {
-        guard isEnabled else { return .compound.iconDisabled }
-        return Compound.supportsGlass ? .compound.iconPrimary : .compound.iconSecondary
-    }
     
     private var accessibilityLabel: String {
         switch mode {
@@ -41,46 +34,10 @@ struct VoiceMessageRecordingButton: View {
             impactFeedbackGenerator.impactOccurred()
             action()
         } label: {
-            switch mode {
-            case .record, .resume:
-                CompoundIcon(Compound.supportsGlass ? \.micOnSolid : \.micOn,
-                             size: .medium,
-                             relativeTo: .compound.headingLG)
-                    .foregroundColor(recordIconColour)
-                    .scaledPadding(Compound.supportsGlass ? 10 : 6, relativeTo: .compound.headingLG)
-            case .pause:
-                CompoundIcon(\.pauseSolid,
-                             size: Compound.supportsGlass ? .medium : .small,
-                             relativeTo: .compound.headingLG)
-                    .foregroundColor(.compound.iconOnSolidPrimary)
-                    .scaledPadding(Compound.supportsGlass ? 10 : 8, relativeTo: .compound.headingLG)
-                    .background(.compound.bgActionPrimaryRest, in: .circle)
-                    .compositingGroup()
-            }
+            CompoundIcon(mode == .pause ? \.pauseSolid : \.micOnSolid, size: .medium, relativeTo: .compound.headingLG)
         }
-        .buttonStyle(VoiceMessageRecordingButtonStyle())
+        .buttonStyle(ComposerToolbarButtonStyle(isProminent: mode == .pause))
         .accessibilityLabel(accessibilityLabel)
-    }
-}
-
-private struct VoiceMessageRecordingButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    
-    func makeBody(configuration: Configuration) -> some View {
-        if #available(iOS 26, *) {
-            if isEnabled {
-                configuration.label
-                    .snapshotableGlassEffect(.regular.interactive(),
-                                             snapshotBackground: .compound.bgSubtleSecondary,
-                                             in: .circle)
-            } else {
-                configuration.label
-                    .background(.compound.bgSubtlePrimary, in: .circle)
-            }
-        } else {
-            configuration.label
-                .opacity(configuration.isPressed ? 0.6 : 1)
-        }
     }
 }
 

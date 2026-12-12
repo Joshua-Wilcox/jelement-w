@@ -5,6 +5,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import Compound
 import SwiftUI
 
 enum JelementStyle {
@@ -12,6 +13,40 @@ enum JelementStyle {
     static let accent = adaptiveColor(light: 0x2456BE, dark: 0x9AB8FF)
     
     static let accentFill = adaptiveColor(light: 0x2456BE, dark: 0x305EBF)
+    
+    static func applyAccentColours() {
+        let selected = accent.opacity(0.15)
+        let subtle = adaptiveColor(light: 0xEBF1FE, dark: 0x192946)
+        let badge = adaptiveColor(light: 0xDBE7FF, dark: 0x26395E)
+        let pressed = adaptiveColor(light: 0x193D92, dark: 0x264E9F)
+        let border = adaptiveColor(light: 0x607FBE, dark: 0x779AE6)
+        
+        Color.compound.override(\.textActionAccent, with: accent)
+        Color.compound.override(\.textBadgeAccent, with: accent)
+        Color.compound.override(\.iconAccentPrimary, with: accent)
+        Color.compound.override(\.iconAccentTertiary, with: accent)
+        Color.compound.override(\.borderAccentPrimary, with: accent)
+        Color.compound.override(\.borderAccentSubtle, with: border)
+        Color.compound.override(\.bgAccentRest, with: accentFill)
+        Color.compound.override(\.bgAccentHovered, with: pressed)
+        Color.compound.override(\.bgAccentPressed, with: pressed)
+        Color.compound.override(\.bgAccentSelected, with: selected)
+        Color.compound.override(\.bgAccentSubtle, with: subtle)
+        Color.compound.override(\.bgBadgeAccent, with: badge)
+        
+        UIColor.compound.override(\.textActionAccent, with: UIColor(accent))
+        UIColor.compound.override(\.textBadgeAccent, with: UIColor(accent))
+        UIColor.compound.override(\.iconAccentPrimary, with: UIColor(accent))
+        UIColor.compound.override(\.iconAccentTertiary, with: UIColor(accent))
+        UIColor.compound.override(\.borderAccentPrimary, with: UIColor(accent))
+        UIColor.compound.override(\.borderAccentSubtle, with: UIColor(border))
+        UIColor.compound.override(\.bgAccentRest, with: UIColor(accentFill))
+        UIColor.compound.override(\.bgAccentHovered, with: UIColor(pressed))
+        UIColor.compound.override(\.bgAccentPressed, with: UIColor(pressed))
+        UIColor.compound.override(\.bgAccentSelected, with: UIColor(selected))
+        UIColor.compound.override(\.bgAccentSubtle, with: UIColor(subtle))
+        UIColor.compound.override(\.bgBadgeAccent, with: UIColor(badge))
+    }
     
     enum Inbox {
         static let filterSurface = adaptiveColor(light: 0xF1F2F6, dark: 0x292B31)
@@ -29,6 +64,7 @@ enum JelementStyle {
     }
     
     enum Conversation {
+        static let waveform = adaptiveColor(light: 0x747E90, dark: 0x9AA6BA)
         static let bubbleRadius: CGFloat = 18
         static let joinedBubbleRadius: CGFloat = 6
         static let horizontalInset: CGFloat = 12

@@ -19,6 +19,7 @@ struct Application: App {
     private var appCoordinator: AppCoordinatorProtocol!
     
     init() {
+        JelementStyle.applyAccentColours()
         if ProcessInfo.isRunningUITests {
             appCoordinator = UITestsAppCoordinator(appDelegate: appDelegate)
         } else if ProcessInfo.isRunningUnitTests {

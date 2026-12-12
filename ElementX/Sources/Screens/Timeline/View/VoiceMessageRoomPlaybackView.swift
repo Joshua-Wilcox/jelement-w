@@ -95,7 +95,7 @@ struct VoiceMessageRoomPlaybackView: View {
                                               verticalScalingFactor: 1.0)) {
                 estimatedWaveformView
             }
-            .progressMask(progress: playerState.progress)
+            .progressMask(progress: playerState.progress, trackColor: JelementStyle.accent, backgroundTrackColor: JelementStyle.Conversation.waveform)
         } else {
             estimatedWaveformView
         }

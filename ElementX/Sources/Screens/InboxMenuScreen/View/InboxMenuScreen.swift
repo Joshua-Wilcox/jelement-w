@@ -43,6 +43,7 @@ struct InboxMenuScreen: View {
                         .frame(minHeight: JelementStyle.minimumHitSize)
                         .contentShape(Rectangle())
                     }
+                    .listRowBackground(Color.compound.bgCanvasDefaultLevel1)
                     .contextMenu { editLabel(label.id) }
                     .accessibilityActions { editLabel(label.id) }
                 }
@@ -77,6 +78,7 @@ struct InboxMenuScreen: View {
                             .frame(minHeight: JelementStyle.minimumHitSize)
                             .contentShape(Rectangle())
                         }
+                        .listRowBackground(Color.compound.bgCanvasDefaultLevel1)
                     }
                 } header: {
                     Text(UntranslatedL10n.screenInboxNetworksIos).compoundListSectionHeader()

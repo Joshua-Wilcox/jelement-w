@@ -708,6 +708,8 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertFalse(resumeButton.exists)
         XCTAssertFalse(deleteButton.exists)
         
+        attachScreen("Ready to record")
+        
         // Start synthetic recording: floating pause button, delete button, and enabled send appear.
         recordButton.tap(.center)
         XCTAssertTrue(pauseButton.waitForExistence(timeout: Constants.timeout))
@@ -716,11 +718,34 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(sendButton.isEnabled)
         XCTAssertTrue(recordButton.waitForNonExistence(timeout: Constants.timeout))
         
+        attachScreen("Recording a voice note")
+        
         // Pause recording: transitions to preview with floating resume button and preview playback control.
         pauseButton.tap(.center)
         XCTAssertTrue(resumeButton.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(playPreviewButton.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(pauseButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(deleteButton.exists)
+        
+        attachScreen("Voice note preview")
+        
+        let waveform = app.descendants(matching: .any)[A11yIdentifiers.roomScreen.composerToolbar.voiceWaveform].firstMatch
+        XCTAssertTrue(waveform.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThanOrEqual(waveform.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(playPreviewButton.frame.height, 44)
+        let start = waveform.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.5))
+        let end = waveform.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5))
+        let initial = waveform.value as? String
+        start.tap()
+        let first = waveform.value as? String
+        XCTAssertNotNil(first)
+        XCTAssertNotEqual(first, initial)
+        start.press(forDuration: 0.15, thenDragTo: end)
+        let second = waveform.value as? String
+        XCTAssertNotEqual(second, first)
+        attachScreen("Scrub near send")
+        end.press(forDuration: 0.15, thenDragTo: start)
+        XCTAssertNotEqual(waveform.value as? String, second)
         XCTAssertTrue(deleteButton.exists)
         
         // Resume recording: transitions back to recording with pause button restored.

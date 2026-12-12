@@ -13,6 +13,7 @@ import Foundation
 import SwiftUI
 
 struct VoiceMessagePreviewComposer: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var playerState: AudioPlayerState
     let waveform: WaveformSource
     @ScaledMetric private var waveformLineWidth = 2.0
@@ -32,23 +33,47 @@ struct VoiceMessagePreviewComposer: View {
         return DateFormatter.elapsedTimeFormatter.string(from: elapsed)
     }
     
+    private var playbackLayout: AnyLayout {
+        if dynamicTypeSize.isAccessibilitySize {
+            AnyLayout(VStackLayout(spacing: 4))
+        } else {
+            AnyLayout(HStackLayout(spacing: 8))
+        }
+    }
+    
     var body: some View {
-        HStack(spacing: 8) {
-            VoiceMessageButton(state: .init(playerState.playerButtonPlaybackState),
-                               size: .small,
-                               action: onPlayPause)
-            Text(timeLabelContent)
-                .lineLimit(1)
-                .font(.compound.bodySMSemibold)
-                .foregroundColor(.compound.textSecondary)
-                .monospacedDigit()
-                .fixedSize(horizontal: true, vertical: true)
+        playbackLayout {
+            HStack(spacing: 8) {
+                VoiceMessageButton(state: .init(playerState.playerButtonPlaybackState),
+                                   size: .small,
+                                   action: onPlayPause)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                Text(timeLabelContent)
+                    .lineLimit(1)
+                    .font(.compound.bodySMSemibold)
+                    .foregroundColor(.compound.textSecondary)
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.8)
+                    .layoutPriority(1)
+            }
             
             waveformView
                 .waveformInteraction(isDragging: $isDragging,
                                      progress: playerState.progress,
                                      showCursor: playerState.showProgressIndicator,
                                      onSeek: onSeek)
+                .frame(minHeight: JelementStyle.minimumHitSize)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(UntranslatedL10n.a11yVoicePlaybackPositionIos)
+                .accessibilityValue(Text(playerState.progress, format: .percent.precision(.fractionLength(0))))
+                .accessibilityIdentifier(A11yIdentifiers.roomScreen.composerToolbar.voiceWaveform)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: onSeek(min(1, playerState.progress + 0.05))
+                    case .decrement: onSeek(max(0, playerState.progress - 0.05))
+                    @unknown default: break
+                    }
+                }
         }
         .onChange(of: isDragging) { _, newValue in
             onScrubbing(newValue)
@@ -66,12 +91,12 @@ struct VoiceMessagePreviewComposer: View {
         case .url(let url):
             WaveformView(audioURL: url,
                          configuration: configuration)
-                .progressMask(progress: playerState.progress)
+                .progressMask(progress: playerState.progress, trackColor: JelementStyle.accent, backgroundTrackColor: JelementStyle.Conversation.waveform)
         case .data(let array):
             WaveformLiveCanvas(samples: array,
                                configuration: configuration,
                                shouldDrawSilencePadding: true)
-                .progressMask(progress: playerState.progress)
+                .progressMask(progress: playerState.progress, trackColor: JelementStyle.accent, backgroundTrackColor: JelementStyle.Conversation.waveform)
         }
     }
     
