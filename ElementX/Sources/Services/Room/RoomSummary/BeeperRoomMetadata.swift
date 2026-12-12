@@ -6,9 +6,25 @@
 
 import Foundation
 
-nonisolated enum BeeperRoomPresentation: Equatable {
-    case direct(UserProfile)
-    case group
+nonisolated struct ChatNetwork: Hashable, Sendable, Identifiable {
+    let id: String
+    let name: String
+}
+
+nonisolated struct BeeperRoomPresentation: Equatable {
+    enum Kind: Equatable {
+        case direct(UserProfile)
+        case group
+    }
+    
+    let kind: Kind?
+    var network: ChatNetwork?
+    
+    static var group: Self { Self(kind: .group) }
+    
+    static func direct(_ contact: UserProfile) -> Self {
+        Self(kind: .direct(contact))
+    }
 }
 
 nonisolated struct BeeperRoomMetadata {
@@ -72,12 +88,25 @@ nonisolated struct BeeperRoomMetadata {
     }
     
     private struct RoomState {
-        var bridges: [BridgeKey: Bridge] = [:]
+        var bridges: [BridgeKey: BridgeInfo] = [:]
         var serviceMembers: Set<String> = []
         var members: [String: UserProfile] = [:]
         
         func presentation(ownUserID: String, directTargets: Set<String>) -> BeeperRoomPresentation? {
-            let metadata = Set(bridges.values)
+            let kind = roomKind(ownUserID: ownUserID, directTargets: directTargets)
+            let network = agreedNetwork
+            guard kind != nil || network != nil else { return nil }
+            return BeeperRoomPresentation(kind: kind, network: network)
+        }
+        
+        private var agreedNetwork: ChatNetwork? {
+            guard let network = bridges.values.first?.network,
+                  bridges.values.allSatisfy({ $0.network == network }) else { return nil }
+            return network
+        }
+        
+        private func roomKind(ownUserID: String, directTargets: Set<String>) -> BeeperRoomPresentation.Kind? {
+            let metadata = Set(bridges.values.compactMap(\.bridge))
             guard metadata.count == 1, let bridge = metadata.first else { return nil }
             if let type = bridge.roomType, type != "dm" {
                 return .group
@@ -93,9 +122,61 @@ nonisolated struct BeeperRoomMetadata {
         }
     }
     
+    fileprivate struct BridgeInfo {
+        let bridge: Bridge?
+        let network: ChatNetwork?
+        
+        private enum CodingKeys: String, CodingKey {
+            case bot = "bridgebot"
+            case bridgeProtocol = "protocol"
+            case roomType = "com.beeper.room_type.v2"
+        }
+        
+        private struct IgnoredField: Decodable {
+            init(from decoder: any Decoder) { }
+        }
+        
+        init?(event: KeyedDecodingContainer<Event.CodingKeys>) {
+            guard let content = try? event.nestedContainer(keyedBy: CodingKeys.self, forKey: .content),
+                  let bot = try? content.decode(String.self, forKey: .bot), !bot.isEmpty else {
+                // Only an empty object clears the key. A malformed replacement must block consensus.
+                if let fields = try? event.decode([String: IgnoredField].self, forKey: .content), fields.isEmpty { return nil }
+                bridge = nil
+                network = nil
+                return
+            }
+            bridge = Bridge(bot: bot, roomType: try? content.decode(String.self, forKey: .roomType))
+            network = try? content.decode(BridgeProtocol.self, forKey: .bridgeProtocol).network(bridgeBot: bot)
+        }
+    }
+    
     fileprivate struct Bridge: Hashable {
         let bot: String
         let roomType: String?
+    }
+    
+    private struct BridgeProtocol: Decodable {
+        let id: String
+        let displayName: String
+        
+        enum CodingKeys: String, CodingKey {
+            case id
+            case displayName = "displayname"
+        }
+        
+        func network(bridgeBot: String) -> ChatNetwork? {
+            let parts = bridgeBot.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0].hasPrefix("@"), parts[0].count > 1, !parts[1].isEmpty,
+                  bridgeBot.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                  (1...128).contains(id.utf8.count),
+                  id.first?.isLetter == true || id.first?.isNumber == true,
+                  id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._/".contains($0)) }),
+                  displayName.utf8.count <= 128,
+                  displayName.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            let name = displayName.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard (1...32).contains(name.count) else { return nil }
+            return ChatNetwork(id: id, name: name)
+        }
     }
     
     struct Response: Decodable {
@@ -172,7 +253,11 @@ nonisolated struct BeeperRoomMetadata {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             type = try container.decode(String.self, forKey: .type)
             stateKey = try container.decodeIfPresent(String.self, forKey: .stateKey)
-            content = try container.decode(Content.self, forKey: .content)
+            if type == "m.bridge" || type == "uk.half-shot.bridge" {
+                content = Content(bridge: BridgeInfo(event: container))
+            } else {
+                content = try container.decode(Content.self, forKey: .content)
+            }
             inbox = try? BeeperInboxEvent(from: decoder)
         }
         
@@ -183,13 +268,8 @@ nonisolated struct BeeperRoomMetadata {
     }
     
     struct Content: Decodable {
-        fileprivate var bridge: Bridge? {
-            guard let bot, !bot.isEmpty else { return nil }
-            return Bridge(bot: bot, roomType: roomType)
-        }
+        fileprivate let bridge: BridgeInfo?
         
-        let bot: String?
-        let roomType: String?
         let membership: String?
         let displayName: String?
         let avatarURL: URL?
@@ -197,18 +277,24 @@ nonisolated struct BeeperRoomMetadata {
         let direct: [String: [String]]?
         
         enum CodingKeys: String, CodingKey {
-            case bot = "bridgebot"
-            case roomType = "com.beeper.room_type.v2"
             case membership
             case displayName = "displayname"
             case avatarURL = "avatar_url"
             case serviceMembers = "service_members"
         }
         
+        fileprivate init(bridge: BridgeInfo?) {
+            self.bridge = bridge
+            membership = nil
+            displayName = nil
+            avatarURL = nil
+            serviceMembers = nil
+            direct = nil
+        }
+        
         init(from decoder: any Decoder) throws {
             let content = try decoder.container(keyedBy: CodingKeys.self)
-            bot = try? content.decode(String.self, forKey: .bot)
-            roomType = try? content.decode(String.self, forKey: .roomType)
+            bridge = nil
             membership = try? content.decode(String.self, forKey: .membership)
             displayName = try? content.decode(String.self, forKey: .displayName)
             avatarURL = (try? content.decode(URL.self, forKey: .avatarURL)).flatMap { $0.scheme == "mxc" ? $0 : nil }

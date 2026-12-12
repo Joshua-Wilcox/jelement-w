@@ -259,6 +259,10 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "InboxMenuScreen_Previews")
     }
 
+    func testInboxNetworkFilter() async throws {
+        try await performAccessibilityAudit(named: "InboxNetworkFilter_Previews")
+    }
+
     func testInboxPreferencesScreen() async throws {
         try await performAccessibilityAudit(named: "InboxPreferencesScreen_Previews")
     }

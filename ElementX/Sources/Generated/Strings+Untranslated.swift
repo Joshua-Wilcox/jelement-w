@@ -80,6 +80,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var errorVoiceMessageTranscriptionUnsupportedLanguageIos: String { return UntranslatedL10n.tr("Untranslated", "error_voice_message_transcription_unsupported_language_ios") }
   /// Search
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
+  /// All networks
+  internal static var screenInboxAllNetworksIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_all_networks_ios") }
   /// Archive
   internal static var screenInboxMenuArchiveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_archive_ios") }
   /// Drafts
@@ -90,6 +92,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenInboxMenuLabelsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_labels_ios") }
   /// Menu
   internal static var screenInboxMenuTitleIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_title_ios") }
+  /// Networks
+  internal static var screenInboxNetworksIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_networks_ios") }
   /// Archive or restore
   internal static var screenInboxPreferencesArchiveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_archive_ios") }
   /// These preferences apply on this device.

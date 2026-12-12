@@ -27,6 +27,7 @@ nonisolated struct RoomSummary {
     
     let room: Room
     var isDM: Bool?
+    var network: ChatNetwork?
     private(set) var bridgedContact: UserProfile?
     private(set) var localContact: UserProfile?
     
@@ -71,6 +72,10 @@ nonisolated struct RoomSummary {
     
     var hasUnreadNotifications: Bool {
         unreadNotificationsCount > 0
+    }
+    
+    func showsUnreadIndicator(showAllActivity: Bool) -> Bool {
+        isMarkedUnread || (showAllActivity && hasUnreadMessages) || ((showAllActivity || !isMuted) && (hasUnreadNotifications || hasUnreadMentions))
     }
     
     var isMuted: Bool {
@@ -179,9 +184,11 @@ nonisolated extension RoomSummary {
     
     /// This doesn't have to work properly for DM invites, the heroes are always empty
     func applying(_ presentation: BeeperRoomPresentation?) -> RoomSummary {
-        guard let presentation else { return self }
         var result = self
-        switch presentation {
+        result.network = presentation?.network
+        switch presentation?.kind {
+        case nil:
+            break
         case .group:
             result.isDM = false
             result.isDirect = false

@@ -29,6 +29,7 @@ enum HomeScreenViewModelAction {
 
 enum HomeScreenViewAction {
     case showInbox(InboxDestination)
+    case setNetwork(ChatNetwork?)
     case reloadLabels
     case toggleLabel(roomID: String, labelID: UUID)
     case archive(roomID: String, restore: Bool)
@@ -109,6 +110,9 @@ struct HomeScreenViewState: BindableState {
     var securityBannerMode = HomeScreenSecurityBannerMode.none
     var shouldShowNewSoundBanner = false
     
+    var networks: [ChatNetwork] = []
+    var selectedNetwork: ChatNetwork?
+    var preferences = InboxPreferences()
     var folder: InboxFolder = .inbox
     var labels: [InboxLabel] = []
     var labelReadError = false
@@ -128,11 +132,11 @@ struct HomeScreenViewState: BindableState {
     
     var supportsArchive = false
     var archive = BeeperInboxSnapshot()
-    var inFolder: Bool { folder != .inbox && !bindings.isSearchFieldFocused }
+    var inFolder: Bool { (folder != .inbox || selectedNetwork != nil) && !bindings.isSearchFieldFocused }
     var folderTitle: String { folder.title(in: labels) }
     
     var showsFolderEmptyState: Bool {
-        !bindings.isSearchFieldFocused && !bindings.filtersState.isFiltering && selectedSpaceFilter == nil &&
+        !bindings.isSearchFieldFocused && !bindings.filtersState.isFiltering && selectedNetwork == nil && selectedSpaceFilter == nil &&
             visibleRooms.isEmpty && (!usesPinGrid || sections.pinned.isEmpty) && (inFolder || roomListMode == .rooms)
     }
     
@@ -141,7 +145,7 @@ struct HomeScreenViewState: BindableState {
     var showsPinnedChats = true
     
     var usesPinGrid: Bool {
-        folder == .inbox && showsPinnedChats && !bindings.isSearchFieldFocused && bindings.searchQuery.isEmpty &&
+        folder == .inbox && selectedNetwork == nil && showsPinnedChats && !bindings.isSearchFieldFocused && bindings.searchQuery.isEmpty &&
             !bindings.filtersState.isFiltering && selectedSpaceFilter == nil
     }
     
@@ -188,7 +192,7 @@ struct HomeScreenViewState: BindableState {
     
     var shouldShowEmptyFilterState: Bool {
         !bindings.isSearchFieldFocused &&
-            (bindings.filtersState.isFiltering || selectedSpaceFilter != nil) &&
+            (bindings.filtersState.isFiltering || selectedSpaceFilter != nil || selectedNetwork != nil) &&
             visibleRooms.isEmpty
     }
     
@@ -259,6 +263,7 @@ struct HomeScreenRoom: Identifiable, Equatable {
     
     let isFavourite: Bool
     var isLowPriority = false
+    var network: ChatNetwork?
     var draft: ComposerDraftPreview?
     
     let timestamp: String?
@@ -317,11 +322,7 @@ extension HomeScreenRoom {
         
         let isUnseenInvite = summary.joinRequestType?.isInvite == true && !seenInvites.contains(roomID)
         
-        let isDotShown = if showAllActivity {
-            summary.hasUnreadMessages || summary.hasUnreadMentions || summary.hasUnreadNotifications || summary.isMarkedUnread || isUnseenInvite
-        } else {
-            (!summary.isMuted && (summary.hasUnreadNotifications || summary.hasUnreadMentions)) || summary.isMarkedUnread || isUnseenInvite
-        }
+        let isDotShown = summary.showsUnreadIndicator(showAllActivity: showAllActivity) || isUnseenInvite
         
         let isMentionShown = summary.hasUnreadMentions && !summary.isMuted
         let isMuteShown = summary.isMuted
@@ -352,6 +353,7 @@ extension HomeScreenRoom {
                   isHighlighted: isHighlighted,
                   isFavourite: summary.isFavourite,
                   isLowPriority: summary.isLowPriority,
+                  network: summary.network,
                   timestamp: summary.lastMessageDate?.formattedMinimal(),
                   lastMessage: summary.lastMessage,
                   lastMessageState: summary.homeScreenLastMessageState,

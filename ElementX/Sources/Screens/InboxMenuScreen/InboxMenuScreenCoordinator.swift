@@ -12,6 +12,7 @@ struct InboxMenuScreenCoordinatorParameters {
     let labels: InboxLabelStore
     let supportsArchive: Bool
     let appSettings: AppSettings
+    var networks: InboxNetworkCatalog?
 }
 
 final class InboxMenuScreenCoordinator: CoordinatorProtocol {

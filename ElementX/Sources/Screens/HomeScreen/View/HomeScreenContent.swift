@@ -57,6 +57,7 @@ struct HomeScreenContent: View {
                                     .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
                             } else {
                                 HomeScreenRoomList(context: context)
+                                    .environment(\.showsInboxNetworkBadges, context.viewState.preferences.showsNetworkBadges)
                                     .accessibilityAddTraits(.updatesFrequently)
                             }
                         } header: {
@@ -110,7 +111,9 @@ struct HomeScreenContent: View {
         if context.viewState.shouldShowFilters || context.viewState.shouldShowBanner {
             VStack(spacing: 0) {
                 if context.viewState.shouldShowFilters {
-                    RoomListFiltersView(state: $context.filtersState)
+                    RoomListFiltersView(state: $context.filtersState,
+                                        networks: context.viewState.selectedSpaceFilter == nil ? context.viewState.networks : [],
+                                        selectedNetwork: context.viewState.selectedNetwork) { context.send(viewAction: .setNetwork($0)) }
                 }
                 
                 if case let .show(state) = context.viewState.securityBannerMode {

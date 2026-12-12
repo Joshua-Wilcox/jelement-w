@@ -165,7 +165,8 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
     private func presentMenu() {
         let coordinator = InboxMenuScreenCoordinator(parameters: .init(labels: userSession.inboxLabels,
                                                                        supportsArchive: userSession.clientProxy.beeperInbox != nil,
-                                                                       appSettings: userSession.userSettings.app))
+                                                                       appSettings: userSession.userSettings.app,
+                                                                       networks: userSession.inboxNetworks))
         coordinator.actionsPublisher.sink { [weak self] action in
             guard let self else { return }
             switch action {

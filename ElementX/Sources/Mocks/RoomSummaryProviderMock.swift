@@ -76,6 +76,7 @@ extension RoomSummary {
                      isJoined: Bool = true,
                      isLowPriority: Bool = false,
                      isFavourite: Bool = false,
+                     unreadMessagesCount: UInt = 0,
                      canonicalAlias: String? = nil) -> RoomSummary {
         RoomSummary(room: RoomSDKMock(.init()),
                     id: id,
@@ -90,7 +91,7 @@ extension RoomSummary {
                     lastMessage: AttributedString("I do not wish to take the trouble to understand mysticism"),
                     lastMessageDate: .mock,
                     lastMessageState: nil,
-                    unreadMessagesCount: 0,
+                    unreadMessagesCount: unreadMessagesCount,
                     unreadMentionsCount: 0,
                     unreadNotificationsCount: 0,
                     notificationMode: .allMessages,

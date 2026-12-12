@@ -17,18 +17,28 @@ enum InboxFolder: Equatable {
                labels: [InboxLabel],
                archive: BeeperInboxSnapshot,
                drafts: [String: ComposerDraftPreview],
+               networkID: String? = nil,
+               hidesLowPriority: Bool = true,
+               showAllActivity: Bool = true,
                filters: Set<RoomListFilter>) -> [RoomSummary] {
         let members: Set<String>
         switch self {
-        case .inbox: return []
+        case .inbox: members = []
         case .archive: members = archive.archivedRoomIDs
         case .drafts: members = Set(drafts.keys)
         case .label(let id): members = labels.first { $0.id == id }?.roomIDs ?? []
         }
-        guard !members.isEmpty else { return [] }
+        guard self == .inbox || !members.isEmpty else { return [] }
         return index.filter { room in
             if case .label = self, room.isTombstoned { return false }
-            guard members.contains(room.id), room.isJoined, room.joinRequestType == nil, !room.isSpace else { return false }
+            guard room.isJoined, room.joinRequestType == nil, !room.isSpace else { return false }
+            if let networkID, room.network?.id != networkID { return false }
+            if self == .inbox {
+                guard !archive.archivedRoomIDs.contains(room.id),
+                      !hidesLowPriority || !room.isLowPriority || filters.contains(.lowPriority) else { return false }
+            } else if !members.contains(room.id) {
+                return false
+            }
             return filters.allSatisfy {
                 switch $0 {
                 case .favourites: room.isFavourite
@@ -37,7 +47,7 @@ enum InboxFolder: Equatable {
                 case .mentions: room.hasUnreadMentions
                 case .people: room.isDM ?? room.isDirect
                 case .rooms: !(room.isDM ?? room.isDirect)
-                case .unreads: room.isMarkedUnread || room.hasUnreadMentions || room.hasUnreadNotifications || room.hasUnreadMessages
+                case .unreads: room.showsUnreadIndicator(showAllActivity: showAllActivity)
                 }
             }
         }
@@ -55,6 +65,7 @@ enum InboxFolder: Equatable {
 
 enum InboxDestination: Equatable {
     case folder(InboxFolder)
+    case network(ChatNetwork)
     case filter(RoomListFilter)
 }
 
@@ -65,6 +76,7 @@ struct InboxLabelRequest {
 
 struct InboxMenuScreenViewState: BindableState {
     var labels: [InboxLabel] = []
+    var networks: [ChatNetwork] = []
     var labelReadError = false
     var supportsArchive = false
     var lowPriorityEnabled = false

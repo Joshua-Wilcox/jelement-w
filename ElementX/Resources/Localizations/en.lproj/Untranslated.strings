@@ -119,3 +119,6 @@
 "screen_label_unavailable_chats_detail_ios" = "Deselect a chat to remove it from this label.";
 "screen_roomlist_archive_pending_ios" = "Some chats are still syncing";
 "screen_roomlist_archive_pending_detail_ios" = "Archived chats will appear here when their status is confirmed.";
+
+"screen_inbox_networks_ios" = "Networks";
+"screen_inbox_all_networks_ios" = "All networks";

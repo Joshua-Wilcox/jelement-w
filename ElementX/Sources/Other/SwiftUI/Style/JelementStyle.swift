@@ -19,6 +19,13 @@ enum JelementStyle {
         static let rowGutter: CGFloat = 12
         static let rowPadding: CGFloat = 9
         static let pinnedAvatar: CGFloat = 80
+        
+        private static let badgePalette = [0x2759C7, 0x872CA6, 0x08675E, 0xAE325A, 0x8A481C, 0x4A4CAC] as [UInt32]
+        
+        static func badgeFill(for id: String) -> Color {
+            let index = id.utf8.reduce(0) { (31 * $0 + Int($1)) % badgePalette.count }
+            return Color(uiColor: color(badgePalette[index]))
+        }
     }
     
     enum Conversation {

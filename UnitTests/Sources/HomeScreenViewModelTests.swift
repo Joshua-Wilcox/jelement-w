@@ -69,6 +69,55 @@ final class HomeScreenViewModelTests {
         #expect(context.viewState.rooms.map(\.id) == ["a"])
     }
     
+    @Test("Indexed results follow activity and Low Priority preferences without waiting for room sync")
+    func networkPreferences() async throws {
+        userSettings.app.lowPriorityFilterEnabled = true
+        userSettings.account.showAllRoomListActivity = false
+        var quiet = RoomSummary.mock(id: "q", name: "Quiet", isLowPriority: true)
+        var recent = RoomSummary.mock(id: "r", name: "Recent", unreadMessagesCount: 2)
+        quiet.network = ChatNetwork(id: "relay", name: "Relay")
+        recent.network = quiet.network
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([recent, quiet])))
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: BeeperInboxServiceMock(.init()))
+        context.send(viewAction: .setNetwork(quiet.network))
+        #expect(context.viewState.rooms.map(\.id) == ["r"])
+        userSettings.app.lowPriorityFilterEnabled = false
+        #expect(context.viewState.rooms.map(\.id) == ["r", "q"])
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.isEmpty }
+        context.filtersState.activateFilter(.unreads)
+        try await filtered.fulfill()
+        let visible = deferFulfillment(context.$viewState) { $0.rooms.first?.badges.isDotShown == true }
+        userSettings.account.showAllRoomListActivity = true
+        try await visible.fulfill()
+        #expect(context.viewState.rooms.map(\.id) == ["r"])
+    }
+    
+    @Test("Inbox filters include bridged direct chats and manual unread marks, then restore the unfiltered list")
+    func bridgeFilters() async throws {
+        var bridged = RoomSummary.mock(id: "dm", name: "A")
+        bridged.isDM = true
+        bridged.isMarkedUnread = true
+        bridged.network = ChatNetwork(id: "relay", name: "Relay")
+        let group = RoomSummary.mock(id: "room", name: "B")
+        let page = RoomSummaryProviderMock(.init(state: .loaded([group, bridged])))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([group, bridged])))
+        setupViewModel(roomSummaryProvider: page, staticRoomSummaryProvider: index, archive: BeeperInboxServiceMock(.init()))
+        context.send(viewAction: .showInbox(.filter(.people)))
+        #expect(context.viewState.rooms.map(\.id) == ["dm"])
+        context.send(viewAction: .showInbox(.filter(.unreads)))
+        #expect(context.viewState.rooms.map(\.id) == ["dm"])
+        context.send(viewAction: .setNetwork(bridged.network))
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(context.viewState.rooms.map(\.id) == ["room", "dm"])
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.map(\.id) == ["room"] }
+        context.filtersState.activateFilter(.rooms)
+        try await filtered.fulfill()
+        let restored = deferFulfillment(context.$viewState) { $0.rooms.count == 2 }
+        context.filtersState.clearFilters()
+        try await restored.fulfill()
+    }
+    
     @Test("Explicit folders use the full index, update on membership changes and retain saved replies")
     func localFolders() throws {
         let label = InboxLabel(name: "Friends", roomIDs: ["a", "low", "missing", "left"])

@@ -173,6 +173,39 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
     
+    func testNetworkAndLabelIntersection() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let networks = app.buttons["Networks"].firstMatch
+        XCTAssertTrue(networks.waitForExistence(timeout: 20))
+        networks.tap()
+        app.buttons["Relay"].firstMatch.tap()
+        let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        let group = app.buttons[A11yIdentifiers.homeScreen.roomName("Theatre crew")]
+        XCTAssertTrue(finn.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(mira.exists)
+        XCTAssertTrue(group.exists)
+        XCTAssertTrue(mira.label.contains("Relay"))
+        attachScreen("Relay network")
+        
+        let groups = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Groups'")).firstMatch
+        XCTAssertTrue(groups.waitForExistence(timeout: Constants.timeout))
+        groups.tap()
+        XCTAssertTrue(mira.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(group.exists)
+        app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch.tap()
+        app.buttons["Weekend"].firstMatch.tap()
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        networks.tap()
+        app.buttons["Origin"].firstMatch.tap()
+        XCTAssertTrue(group.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Library")].waitForExistence(timeout: Constants.timeout))
+        attachScreen("Network within a label")
+        networks.tap()
+        app.buttons["All networks"].firstMatch.tap()
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+    }
+    
     func testInboxFoldersAndRestore() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
@@ -206,8 +239,12 @@ final class JelementFeatureSmokeTests: XCTestCase {
     
     func testInboxMenuAndLabels() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
-        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        guard menu.waitForExistence(timeout: 20) else {
+            attachScreen("Missing Menu tab")
+            XCTFail("The inbox has no accessible Menu tab")
+            return
+        }
         menu.tap(.center)
         let weekend = app.buttons["Weekend"].firstMatch
         XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
@@ -247,8 +284,12 @@ final class JelementFeatureSmokeTests: XCTestCase {
     func testReturnToMenuFromSelectedSpace() throws {
         let app = Application.launchForSmokeTest(.userSessionSpacesFlow)
         try XCTSkipUnless(app.frame.width > 800, "The sidebar must remain visible alongside the selected space")
-        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        guard menu.waitForExistence(timeout: 20) else {
+            attachScreen("Missing Menu tab")
+            XCTFail("The inbox has no accessible Menu tab")
+            return
+        }
         menu.tap(.center)
         let spaces = app.buttons["Spaces"].firstMatch
         scrollToElement(spaces, in: app)
