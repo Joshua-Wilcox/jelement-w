@@ -29,7 +29,6 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     private let scheduleTagTimeout: TagTimeoutScheduler
     private var summary: RoomSummary?
     private var receivedSummary = false
-    private var bridgePhoto = BridgeContactPhoto()
     private var previewedAvatar: RoomAvatar?
     @CancellableTask private var loadAvatar: Task<Void, Never>?
     private var verificationTask: Task<Void, Never>?
@@ -352,9 +351,8 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         let isCurrent = summary?.contactIdentity?.matches(room, members: members, ownID: ownID) != false
         if isCurrent, let summary, summary.isDM == true, summary.contactIdentity != nil {
             state.contactName = summary.name
-            state.contactAvatar = bridgePhoto.resolve(summary.avatar, identity: summary.contactIdentity, cleared: summary.bridgeAvatarWasCleared, members: members)
+            state.contactAvatar = userSession.clientProxy.bridgeContactPhotos?.resolve(summary.avatar, source: summary.bridgePhoto, members: members) ?? summary.avatar
         } else {
-            bridgePhoto = BridgeContactPhoto()
             state.contactName = nil
             state.contactAvatar = nil
         }

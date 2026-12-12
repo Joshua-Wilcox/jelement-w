@@ -4,6 +4,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import Combine
 import Foundation
 
 nonisolated extension URL {
@@ -20,35 +21,64 @@ nonisolated extension UserProfile {
     }
 }
 
-/// Resolves a single open chat's portrait as its member list and summary arrive independently.
-struct BridgeContactPhoto {
-    private var userID: String?
-    private var summaryURL: URL?
-    private var memberURL: URL?
-    private var displayedURL: URL?
+/// The original photo supplied by bridge state or a matching SDK hero, before any local override.
+nonisolated struct BridgeContactPhoto: Equatable {
+    let roomID: String
+    let userID: String
+    let roster: BeeperRoomPresentation.Roster?
+    let url: URL?
+    let wasCleared: Bool
+}
+
+/// Shares live profile changes across screens in one session until the room index catches up.
+final class BridgeContactPhotos {
+    private struct Observation {
+        let source: BridgeContactPhoto
+        let memberURL: URL?
+        let displayedURL: URL?
+    }
     
-    mutating func resolve(_ avatar: RoomAvatar, identity: RoomSummary.ContactIdentity?, cleared: Bool,
-                          members: [RoomMemberProxyProtocol]) -> RoomAvatar {
-        guard case let .bridged(id, _) = identity, case let .heroes(users) = avatar, users.count == 1,
-              let peer = users.first, peer.id == id, !cleared else {
-            self = Self()
-            return avatar
+    private var observations = [String: Observation]()
+    let changes = PassthroughSubject<Void, Never>()
+    
+    func retainCurrent(_ presentations: [String: BeeperRoomPresentation]) {
+        observations = observations.filter { id, observation in
+            guard let presentation = presentations[id], case let .direct(peer) = presentation.kind else { return false }
+            return peer.id == observation.source.userID && presentation.roster == observation.source.roster && !presentation.avatarWasCleared
         }
-        let matches = members.filter { $0.userID == id }
-        guard matches.count == 1, let member = matches.first, member.membership == .join, !member.isServiceMember else {
-            self = Self()
-            return avatar
+    }
+    
+    func currentURL(for source: BridgeContactPhoto) -> URL? {
+        guard !source.wasCleared else { return nil }
+        guard let current = observations[source.roomID], current.source == source else { return source.url }
+        return current.displayedURL
+    }
+    
+    func resolve(_ avatar: RoomAvatar, source: BridgeContactPhoto?, members: [RoomMemberProxyProtocol]) -> RoomAvatar {
+        guard let source, case let .heroes(users) = avatar, users.count == 1,
+              let peer = users.first, peer.id == source.userID else { return avatar }
+        let matches = members.filter { $0.userID == source.userID }
+        let member = matches.count == 1 ? matches.first : nil
+        return .heroes([peer.withAvatarURL(resolve(source, member: member))])
+    }
+    
+    func resolve(_ source: BridgeContactPhoto, member: RoomMemberProxyProtocol?) -> URL? {
+        guard !source.wasCleared else { return nil }
+        guard let member, member.userID == source.userID, member.membership == .join, !member.isServiceMember else {
+            return currentURL(for: source)
         }
-        let currentURL = member.avatarURL?.bridgeAvatarURL
-        if userID != id || summaryURL != peer.avatarURL {
-            displayedURL = peer.avatarURL ?? currentURL
-        } else if memberURL != currentURL {
-            // A live removal must also survive subsequent nickname or status updates.
-            displayedURL = currentURL
+        let current = currentURL(for: source)
+        let memberURL = member.avatarURL?.bridgeAvatarURL
+        let visible: URL?
+        if let previous = observations[source.roomID], previous.source == source {
+            guard previous.memberURL != memberURL else { return current }
+            // A transition to nil is a removal. An initially missing member picture can simply be sparse.
+            visible = memberURL
+        } else {
+            visible = source.url ?? memberURL
         }
-        userID = id
-        summaryURL = peer.avatarURL
-        memberURL = currentURL
-        return .heroes([peer.withAvatarURL(displayedURL)])
+        observations[source.roomID] = Observation(source: source, memberURL: memberURL, displayedURL: visible)
+        if visible != current { changes.send() }
+        return visible
     }
 }

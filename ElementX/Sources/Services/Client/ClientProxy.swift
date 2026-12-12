@@ -16,6 +16,7 @@ import OrderedCollections
 // swiftlint:disable:next type_body_length
 class ClientProxy: ClientProxyProtocol {
     let localContactStore: LocalContactStore?
+    let bridgeContactPhotos: BridgeContactPhotos?
     private let client: ClientProtocol
     private let networkMonitor: NetworkMonitorProtocol
     private let userSettings: UserSettings
@@ -227,6 +228,7 @@ class ClientProxy: ClientProxyProtocol {
         // Beeper excludes bridged rooms from Sliding Sync, including explicit room subscriptions.
         let usesClassicSync = URL(string: client.homeserver())?.host() == "matrix.beeper.com"
         self.usesClassicSync = usesClassicSync
+        bridgeContactPhotos = usesClassicSync ? BridgeContactPhotos() : nil
         inboxService = usesClassicSync ? try BeeperInboxService(client: client, cacheURL: inboxCacheURL) : nil
         let configuredAppService = try await ClientProxyServices(client: client,
                                                                  notificationSettings: notificationSettings,
@@ -266,14 +268,7 @@ class ClientProxy: ClientProxyProtocol {
             }
         })
         
-        if let localContactStore {
-            let ownUserID = userID
-            let fullList = allRoomSummaryProvider
-            fullList.configureLocalContacts(store: localContactStore, ownUserID: ownUserID)
-            mainRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
-            secondaryRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
-            searchRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
-        }
+        configureContactProviders()
         
         try await client.setUtdDelegate(utdDelegate: ClientDecryptionErrorDelegate(actionsSubject: actionsSubject))
         
@@ -1247,12 +1242,30 @@ class ClientProxy: ClientProxyProtocol {
         }
     }
     
+    private func configureContactProviders() {
+        if let bridgeContactPhotos {
+            for provider in [allRoomSummaryProvider, mainRoomSummaryProvider, secondaryRoomSummaryProvider, searchRoomSummaryProvider] {
+                provider.observeBridgePhotos(bridgeContactPhotos)
+            }
+        }
+        
+        if let localContactStore {
+            let ownUserID = userID
+            let fullList = allRoomSummaryProvider
+            fullList.configureLocalContacts(store: localContactStore, ownUserID: ownUserID)
+            mainRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
+            secondaryRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
+            searchRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
+        }
+    }
+    
     private func startBeeperMetadataSync(anchors: AsyncStream<String>) {
         guard let inboxService else { return }
         inboxService.start()
         beeperMetadataTask = Task { [weak self] in
             await inboxService.sync(anchors: anchors) { [weak self] presentations in
                 guard let self else { return }
+                bridgeContactPhotos?.retainCurrent(presentations)
                 mainRoomSummaryProvider.setBeeperPresentations(presentations)
                 secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
                 allRoomSummaryProvider.setBeeperPresentations(presentations)

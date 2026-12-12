@@ -25,7 +25,6 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     private let pinnedEventStringBuilder: RoomEventStringBuilder
     
     private var headerSummary: HeaderSummary?
-    private var bridgePhoto = BridgeContactPhoto()
     private var verificationTarget: VerificationTarget?
     private var verificationTask: AnyCancellable?
     private var identityPinningViolations = [String: RoomMemberProxyProtocol]()
@@ -401,7 +400,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     private struct HeaderContact: Equatable {
         let name: String
         let avatar: RoomAvatar
-        let avatarWasCleared: Bool
+        let photo: BridgeContactPhoto?
         let statusEmoji: Character?
     }
     
@@ -422,7 +421,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
             guard summary.isJoined, summary.joinRequestType == nil, !summary.isSpace, !summary.isTombstoned, summary.isDM != false else { return }
             identity = summary.contactIdentity
             if identity != nil {
-                contact = HeaderContact(name: summary.name, avatar: summary.avatar, avatarWasCleared: summary.bridgeAvatarWasCleared,
+                contact = HeaderContact(name: summary.name, avatar: summary.avatar, photo: summary.bridgePhoto,
                                         statusEmoji: summary.statusEmoji)
             }
             if let peer = summary.bridgedContact {
@@ -437,11 +436,9 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         updateVerificationBadge()
         if let contact = headerSummary?.contact, headerSummary?.identity?.matches(roomInfo, members: roomProxy.membersPublisher.value, ownID: roomProxy.ownUserID) != false {
             state.roomTitle = contact.name
-            state.roomAvatar = bridgePhoto.resolve(contact.avatar, identity: headerSummary?.identity, cleared: contact.avatarWasCleared,
-                                                   members: roomProxy.membersPublisher.value)
+            state.roomAvatar = clientProxy.bridgeContactPhotos?.resolve(contact.avatar, source: contact.photo, members: roomProxy.membersPublisher.value) ?? contact.avatar
             state.dmRecipientDetails.statusEmoji = contact.statusEmoji
         } else {
-            bridgePhoto = BridgeContactPhoto()
             state.roomTitle = roomInfo.displayNameOrID
             state.roomAvatar = roomInfo.avatar
             state.dmRecipientDetails.statusEmoji = roomInfo.statusEmoji

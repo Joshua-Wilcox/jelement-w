@@ -12,7 +12,7 @@ import MatrixRustSDK
 nonisolated struct RoomMemberDetails: Identifiable, Hashable {
     let id: String
     let name: String?
-    let avatarURL: URL?
+    var avatarURL: URL?
     let status: UserStatus
     
     let permalink: URL?

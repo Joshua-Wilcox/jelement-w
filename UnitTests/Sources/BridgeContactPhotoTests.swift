@@ -59,12 +59,12 @@ struct BridgeContactPhotoTests {
         #expect(unchanged.avatar == original.avatar)
         let cleared = try raw.applying(presentation(field: field))
         #expect(cleared.avatar == .heroes([peer]))
-        #expect(cleared.bridgeAvatarWasCleared)
+        #expect(cleared.bridgePhoto?.wasCleared == true)
         let repeated = try raw.applying(presentation(field: ""))
         #expect(repeated.avatar == cleared.avatar)
         let restored = try raw.applying(presentation(field: #","avatar_url":"mxc://test/restored""#))
         #expect(restored.bridgedContact?.avatarURL == "mxc://test/restored")
-        #expect(!restored.bridgeAvatarWasCleared)
+        #expect(restored.bridgePhoto?.wasCleared == false)
     }
     
     @Test("A newer membership event supersedes an SDK-only portrait")
@@ -76,14 +76,43 @@ struct BridgeContactPhotoTests {
         #expect(updated.avatar == .heroes([peer]))
     }
     
+    @Test("Overlapping sync reads of the same sparse join keep the matching picture until a genuine replacement")
+    mutating func repeatedJoin() throws {
+        let raw = room(heroes: [peer.withAvatarURL(.mockMXCUserAvatar)])
+        let initial = try raw.applying(presentation(bootstrap: true, eventID: "$first"))
+        #expect(initial.bridgedContact?.avatarURL == .mockMXCUserAvatar)
+        let repeated = try raw.applying(presentation(field: "", inTimeline: true, eventID: "$first"))
+        #expect(repeated.avatar == initial.avatar)
+        let replaced = try raw.applying(presentation(field: "", inTimeline: true, eventID: "$next"))
+        #expect(replaced.avatar == .heroes([peer]))
+    }
+    
+    @Test("A live removal is shared in one account and cannot change another account or a new roster")
+    mutating func sessionScope() throws {
+        let photos = BridgeContactPhotos()
+        let otherAccount = BridgeContactPhotos()
+        let original = try presentation(bootstrap: true, field: #","avatar_url":"mxc://test/first""#)
+        var chat = room(heroes: []).applying(original)
+        let source = try #require(chat.bridgePhoto)
+        let member = RoomMemberProxyMock(with: .init(userID: peer.id, avatarURL: source.url, membership: .join))
+        #expect(photos.resolve(source, member: member) == "mxc://test/first")
+        member.avatarURL = nil
+        #expect(photos.resolve(source, member: member) == nil)
+        chat.applyLivePhoto(photos)
+        #expect(chat.avatar == .heroes([peer]))
+        #expect(otherAccount.currentURL(for: source) == "mxc://test/first")
+        photos.retainCurrent([chat.id: .group])
+        #expect(photos.currentURL(for: source) == "mxc://test/first")
+    }
+    
     @Test("A cleared profile blocks the matching SDK photo even on cold start")
     mutating func coldClear() throws {
         let raw = room(heroes: [peer.withAvatarURL(.mockMXCUserAvatar)])
         let cleared = try raw.applying(presentation(bootstrap: true, field: #","avatar_url":null"#))
         #expect(cleared.avatar == .heroes([peer]))
-        var resolver = BridgeContactPhoto()
+        let resolver = BridgeContactPhotos()
         let member = RoomMemberProxyMock(with: .init(userID: peer.id, avatarURL: .mockMXCUserAvatar, membership: .join))
-        let visible = resolver.resolve(cleared.avatar, identity: cleared.contactIdentity, cleared: cleared.bridgeAvatarWasCleared, members: [member])
+        let visible = resolver.resolve(cleared.avatar, source: cleared.bridgePhoto, members: [member])
         #expect(visible == .heroes([peer]))
     }
     
@@ -94,7 +123,7 @@ struct BridgeContactPhotoTests {
         return raw
     }
     
-    private mutating func presentation(bootstrap: Bool = false, field: String? = nil, inTimeline: Bool = false) throws -> BeeperRoomPresentation {
+    private mutating func presentation(bootstrap: Bool = false, field: String? = nil, inTimeline: Bool = false, eventID: String? = nil) throws -> BeeperRoomPresentation {
         var events = [String]()
         if bootstrap {
             events = [
@@ -104,7 +133,8 @@ struct BridgeContactPhotoTests {
             ]
         }
         if bootstrap || field != nil {
-            events.append(#"{"type":"m.room.member","state_key":"@peer:test","content":{"membership":"join","displayname":"Pat"\#(field ?? "")}}"#)
+            let eventField = eventID.map { #""event_id":"\#($0)","# } ?? ""
+            events.append(#"{\#(eventField)"type":"m.room.member","state_key":"@peer:test","content":{"membership":"join","displayname":"Pat"\#(field ?? "")}}"#)
         }
         let json = """
         {"next_batch":"next","rooms":{"join":{"!chat:test":{"\(inTimeline ? "timeline" : "state")":{"events":[\(events.joined(separator: ","))]}}}}}

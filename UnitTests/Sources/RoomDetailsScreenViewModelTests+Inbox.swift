@@ -311,6 +311,34 @@ extension RoomDetailsScreenViewModelTests {
             #expect(context.viewState.editableContact?.avatarURL == nil)
         }
         
+        @Test("Opening Chat Info after the conversation receives a photo removal never restores the stale summary photo")
+        mutating func openingAfterRemoval() throws {
+            let members: [RoomMemberProxyMock] = [.mockMe, .mockBob, .mockDan]
+            let peer = try #require(members.last)
+            let profile = UserProfile(member: peer)
+            let direct = BeeperRoomPresentation.direct(profile, joinedIDs: Set(members.map(\.userID)))
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3).applying(direct)
+            info.send(RoomInfoProxyMock(JoinedRoomProxyMockConfiguration(id: "chat", members: members)))
+            setupViewModel(summaries: [chat], members: members)
+            let session = UserSessionMock(.init(clientProxy: client, userSettings: settings))
+            let conversation = RoomScreenViewModel(userSession: session, roomProxy: room,
+                                                   initialSelectedPinnedEventID: nil, analyticsService: AnalyticsServiceMock(.init()),
+                                                   userIndicatorController: UserIndicatorControllerMock())
+            #expect(conversation.context.viewState.roomAvatar.hasURL)
+            viewModel.stop()
+            peer.avatarURL = nil
+            membersSubject.send(members)
+            #expect(!conversation.context.viewState.roomAvatar.hasURL)
+            #expect(summaryList.value.first?.avatar.hasURL == true)
+            let reopened = RoomDetailsScreenViewModel(roomProxy: room, userSession: session,
+                                                      analyticsService: AnalyticsServiceMock(.init()),
+                                                      userIndicatorController: UserIndicatorControllerMock(),
+                                                      notificationSettingsProxy: notifications,
+                                                      attributedStringBuilder: AttributedStringBuilder(mentionBuilder: MentionBuilder()))
+            #expect(reopened.context.viewState.contactAvatar == .heroes([profile.withAvatarURL(nil)]))
+            #expect(reopened.context.viewState.editableContact?.avatarURL == nil)
+        }
+        
         @Test("Chat Info drops a contact and any pending block action when the bridge member is replaced")
         mutating func changedBridgeMember() async throws {
             let members: [RoomMemberProxyMock] = [.mockMe, .mockBob, .mockDan]

@@ -194,7 +194,7 @@ enum FeatureSmokeFixtures {
         own.avatarURL = nil
         return [own,
                 .init(with: .init(userID: botID, displayName: "Relay Bridge Bot", avatarURL: .mockMXCImage, membership: .join)),
-                .init(with: .init(userID: contact.id, displayName: contact.displayName, avatarURL: contact.avatarURL, membership: .join))]
+                .init(with: .init(userID: contact.id, displayName: contact.displayName, avatarURL: summary.id == "smoke-inbox-legacy" ? nil : contact.avatarURL, membership: .join))]
     }
     
     private static func makeSmokeClientProxy(userID: String,

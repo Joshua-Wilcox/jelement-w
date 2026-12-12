@@ -118,7 +118,8 @@ struct RoomDetailsScreen: View {
                 .textSelection(.enabled)
             
             VStack(spacing: 3) {
-                Text([state.network?.name, L10n.commonMemberCount(state.joinedMembersCount)].compactMap { $0 }.joined(separator: " · "))
+                let description = state.dmRecipientInfo != nil ? L10n.commonDirectChat : L10n.commonMemberCount(state.joinedMembersCount)
+                Text([state.network?.name, description].compactMap { $0 }.joined(separator: " · "))
                     .accessibilityIdentifier("roomDetails.summary")
                 if let alias = details.canonicalAlias {
                     Text(alias).textSelection(.enabled)

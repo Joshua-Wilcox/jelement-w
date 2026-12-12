@@ -101,6 +101,9 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(element(containing: "Mira Stone", in: app).waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(element(containing: "Mira Stone + 2 others", in: app).exists)
         XCTAssertTrue(app.buttons[A11yIdentifiers.roomDetailsScreen.avatar].waitForExistence(timeout: Constants.timeout))
+        let summary = app.staticTexts["roomDetails.summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summary.label.contains("Direct chat"))
         attachScreen("Bridge chat info")
         let people = app.buttons[A11yIdentifiers.roomDetailsScreen.people]
         scrollToElement(people, in: app)
@@ -147,7 +150,9 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(avatar.waitForExistence(timeout: Constants.timeout))
         attachScreen("Bridge member photo")
         avatar.tap(.center)
-        XCTAssertTrue(app.navigationBars["Finn Lee"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        let image = app.images.matching(NSPredicate(format: "label == %@", "Finn Lee")).firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThan(image.frame.width, app.frame.width * 0.7)
         attachScreen("Bridge full-screen portrait")
     }
     

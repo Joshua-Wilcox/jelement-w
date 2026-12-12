@@ -116,6 +116,35 @@ struct RoomMemberDetailsViewModelTests {
         #expect(!clientProxy.directRoomForUserIDCalled)
     }
     
+    @Test("Profile opens an exact SDK hero photo when the member is sparse and honours a later bridge clear")
+    mutating func originalPicture() async throws {
+        let member = RoomMemberProxyMock.mockAlice
+        let source = UserProfile(member: member)
+        var room = RoomSummary.mock(id: roomProxyMock.id, name: "Portal", activeMembersCount: 3)
+        room.heroes = [UserProfile(member: RoomMemberProxyMock.mockMe), source.withAvatarURL(.mockMXCVideo)]
+        var bridge = BeeperRoomPresentation.direct(source)
+        let index = CurrentValueSubject<[RoomSummary], Never>([room.applying(bridge)])
+        let provider = RoomSummaryProviderMock(.init())
+        provider.roomListPublisher = index.asCurrentValuePublisher()
+        clientProxy.staticRoomSummaryProvider = provider
+        setupViewModel(roomMemberProxyMock: member)
+        try await deferFulfillment(context.$viewState) { $0.memberDetails != nil }.fulfill()
+        #expect(member.avatarURL == nil)
+        #expect(context.viewState.memberDetails?.avatarURL == .mockMXCVideo)
+        mediaProvider.loadFileFromSourceFilenameClosure = { _, _ in .success(.unmanaged(url: URL(filePath: "/portrait.jpg"))) }
+        let preview = deferFulfillment(context.$viewState) { $0.bindings.mediaPreviewItem != nil }
+        context.send(viewAction: .displayAvatar(.mockMXCVideo))
+        try await preview.fulfill()
+        #expect(mediaProvider.loadFileFromSourceFilenameReceivedArguments?.source.url == .mockMXCVideo)
+        
+        member.avatarURL = .mockMXCVideo
+        members.send([member])
+        bridge.avatarWasCleared = true
+        index.send([room.applying(bridge)])
+        #expect(context.mediaPreviewItem == nil)
+        #expect(context.viewState.memberDetails?.avatarURL == nil)
+    }
+    
     @Test("Tapping the refreshed portrait opens that file and clearing it dismisses the preview")
     mutating func portraitPreview() async throws {
         setupViewModel(roomMemberProxyMock: .mockAlice)

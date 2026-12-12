@@ -21,6 +21,7 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
     
     private var roomMemberProxy: RoomMemberProxyProtocol?
     private var avatarTask: Task<Void, Never>?
+    private var bridgePhoto: BridgeContactPhoto?
     private var isStopped = false
     
     var actions: AnyPublisher<RoomMemberDetailsScreenViewModelAction, Never> {
@@ -48,6 +49,16 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
             await loadMember()
             if !isStopped { hideMemberLoadingIndicator() }
         }
+        
+        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .map { [roomID = roomProxy.id] rooms in rooms.first { $0.id == roomID }?.bridgePhoto }
+            .removeDuplicates()
+            .sink { [weak self] photo in
+                guard let self else { return }
+                bridgePhoto = photo?.userID == userID ? photo : nil
+                if let roomMemberProxy { updateMember(roomMemberProxy) }
+            }
+            .store(in: &cancellables)
         
         roomProxy.membersPublisher
             .dropFirst()
@@ -134,7 +145,11 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
             state.isOwnMemberDetails = member.userID == roomProxy.ownUserID
         }
         roomMemberProxy = member
-        let details = RoomMemberDetails(withProxy: member)
+        var details = RoomMemberDetails(withProxy: member)
+        if let bridgePhoto, let photos = userSession.clientProxy.bridgeContactPhotos, member.membership == .join, !member.isServiceMember,
+           bridgePhoto.roster?.matches(roomProxy.infoPublisher.value, members: roomProxy.membersPublisher.value) != false {
+            details.avatarURL = photos.resolve(bridgePhoto, member: member)
+        }
         guard details != state.memberDetails else { return }
         if details.avatarURL != state.memberDetails?.avatarURL || details.isBanned {
             dismissAvatar()
