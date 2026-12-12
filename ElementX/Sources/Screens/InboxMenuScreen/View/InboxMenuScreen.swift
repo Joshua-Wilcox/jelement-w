@@ -27,7 +27,7 @@ struct InboxMenuScreen: View {
             }
             
             Section {
-                ForEach(context.viewState.labels) { label in
+                ForEach(context.viewState.labelReadError ? [] : context.viewState.labels) { label in
                     Button {
                         context.send(viewAction: .show(.folder(.label(label.id))))
                     } label: {
@@ -47,8 +47,9 @@ struct InboxMenuScreen: View {
                     .accessibilityActions { editLabel(label.id) }
                 }
                 if context.viewState.labelReadError {
-                    Text(UntranslatedL10n.screenLabelErrorLoadIos)
+                    Text(UntranslatedL10n.screenLabelReadFailedIos)
                         .foregroundStyle(.compound.textCriticalPrimary)
+                    Button(L10n.actionRetry) { context.send(viewAction: .appeared) }
                 } else {
                     ListRow(label: .default(title: UntranslatedL10n.screenLabelNewIos, icon: \.plus),
                             kind: .button { context.send(viewAction: .label(.init())) })

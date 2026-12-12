@@ -27,6 +27,7 @@ enum InboxFolder: Equatable {
         }
         guard !members.isEmpty else { return [] }
         return index.filter { room in
+            if case .label = self, room.isTombstoned { return false }
             guard members.contains(room.id), room.isJoined, room.joinRequestType == nil, !room.isSpace else { return false }
             return filters.allSatisfy {
                 switch $0 {

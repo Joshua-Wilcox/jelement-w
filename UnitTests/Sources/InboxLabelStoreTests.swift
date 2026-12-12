@@ -45,6 +45,22 @@ final class InboxLabelStoreTests {
         #expect(store.labelsPublisher.value == [label])
     }
     
+    @Test("Menu disables stale membership after a failed reload and retries protected data")
+    func reload() throws {
+        let store = InboxLabelStore(file: file)
+        try store.save(label)
+        let saved = try Data(contentsOf: file)
+        let menu = InboxMenuScreenViewModel(parameters: .init(labels: store, supportsArchive: false, appSettings: .volatile()))
+        try Data("invalid".utf8).write(to: file)
+        store.reload()
+        #expect(menu.context.viewState.labelReadError)
+        #expect(throws: InboxLabelStore.Failure.unavailable) { try store.toggle(roomID: "b", labelID: label.id) }
+        try saved.write(to: file)
+        menu.context.send(viewAction: .appeared)
+        #expect(!menu.context.viewState.labelReadError)
+        #expect(menu.context.viewState.labels == [label])
+    }
+    
     @Test("Unreadable labels are preserved and failed changes are never published")
     func corruptFile() throws {
         let bytes = Data("invalid".utf8)
@@ -121,6 +137,19 @@ struct InboxLabelEditorScreenViewModelTests {
         model.context.draft.name = "Family"
         model.context.send(viewAction: .save)
         #expect(store.labelsPublisher.value == [InboxLabel(id: original.id, name: "Family", roomIDs: ["a", "b"])])
+    }
+    
+    @Test("An existing unavailable member can be removed without losing missing rooms")
+    func removeUnavailable() throws {
+        let store = InboxLabelStore.inMemory()
+        let label = InboxLabel(name: "Reading", roomIDs: ["gone", "loading"])
+        try store.save(label)
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "gone", name: "Library", isSpace: true)])))
+        let model = InboxLabelEditorScreenViewModel(parameters: .init(store: store, staticRoomSummaryProvider: provider, mediaProvider: MediaProviderMock(.init()), labelID: label.id))
+        #expect(model.context.viewState.unavailableRooms.map(\.id) == ["gone"])
+        model.context.send(viewAction: .toggle("gone"))
+        model.context.send(viewAction: .save)
+        #expect(store.labelsPublisher.value.first?.roomIDs == ["loading"])
     }
     
     @Test("Deletion waits for confirmation and leaves the chat index unchanged")

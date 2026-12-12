@@ -45,6 +45,17 @@ struct InboxLabelEditorScreen: View {
                     .font(.compound.bodySM)
                     .foregroundStyle(Color.compound.textSecondary)
             }
+            if context.query.isEmpty, !state.unavailableRooms.isEmpty {
+                Section {
+                    ForEach(state.unavailableRooms, id: \.id) { room in
+                        row(room, selected: selected.contains(room.id))
+                    }
+                } header: {
+                    Text(UntranslatedL10n.screenLabelUnavailableChatsIos)
+                } footer: {
+                    Text(UntranslatedL10n.screenLabelUnavailableChatsDetailIos)
+                }
+            }
             if matches.isEmpty {
                 if !state.loaded, state.rooms.isEmpty {
                     ProgressView(L10n.commonLoading)

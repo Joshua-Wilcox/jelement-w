@@ -33,6 +33,7 @@ final class InboxLabelEditorScreenViewModel: StateStoreViewModelV2<InboxLabelEdi
                     return true
                 }
                 state.bindings.draft.roomIDs.subtract(ineligible.subtracting(original?.roomIDs ?? []))
+                state.unavailableRooms = rooms.filter { ineligible.contains($0.id) && original?.roomIDs.contains($0.id) == true }
                 if case .loaded(let count) = loadingState {
                     state.loaded = count == 0 || !rooms.isEmpty
                 } else {
@@ -45,7 +46,7 @@ final class InboxLabelEditorScreenViewModel: StateStoreViewModelV2<InboxLabelEdi
     override func process(viewAction: InboxLabelEditorScreenViewAction) {
         switch viewAction {
         case .toggle(let id):
-            guard state.rooms.contains(where: { $0.id == id }) else { return }
+            guard state.rooms.contains(where: { $0.id == id }) || state.unavailableRooms.contains(where: { $0.id == id }) else { return }
             state.bindings.draft.roomIDs.formSymmetricDifference([id])
         case .save:
             let draft = state.bindings.draft

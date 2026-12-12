@@ -29,6 +29,7 @@ enum HomeScreenViewModelAction {
 
 enum HomeScreenViewAction {
     case showInbox(InboxDestination)
+    case reloadLabels
     case toggleLabel(roomID: String, labelID: UUID)
     case archive(roomID: String, restore: Bool)
     case selectRoom(roomIdentifier: String)
@@ -111,6 +112,20 @@ struct HomeScreenViewState: BindableState {
     var folder: InboxFolder = .inbox
     var labels: [InboxLabel] = []
     var labelReadError = false
+    var indexReady = false
+    
+    enum FolderNotice { case loading, incomplete, labelsUnavailable, empty }
+    
+    var folderNotice: FolderNotice {
+        if case .label = folder, labelReadError { return .labelsUnavailable }
+        if inFolder, !indexReady { return .loading }
+        if folder == .archive {
+            if archive.isCatchingUp { return .loading }
+            if !archive.incompleteRoomIDs.isEmpty || !archive.archivedRoomIDs.isEmpty { return .incomplete }
+        }
+        return .empty
+    }
+    
     var supportsArchive = false
     var archive = BeeperInboxSnapshot()
     var inFolder: Bool { folder != .inbox && !bindings.isSearchFieldFocused }

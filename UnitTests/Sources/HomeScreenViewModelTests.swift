@@ -8,6 +8,7 @@
 
 import Combine
 @testable import ElementX
+import Foundation
 import class MatrixRustSDK.RoomList
 import Testing
 
@@ -93,6 +94,53 @@ final class HomeScreenViewModelTests {
         #expect(String(text.characters).contains("A saved reply"))
         drafts.invalidate()
         #expect(context.viewState.showsFolderEmptyState)
+    }
+    
+    @Test("Archive distinguishes a delayed full index, catch-up and incomplete history from an empty folder")
+    func archiveReadiness() async throws {
+        let index = RoomSummaryProviderMock(.init(state: .loading))
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let loaded = CurrentValueSubject<RoomSummaryProviderState, Never>(.notLoaded)
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        index.statePublisher = loaded.asCurrentValuePublisher()
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["cached"])))
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        #expect(context.viewState.folderNotice == .loading)
+        loaded.send(.loaded(totalNumberOfRooms: 10))
+        #expect(context.viewState.folderNotice == .loading)
+        let ready = deferFulfillment(context.$viewState) { $0.indexReady }
+        rooms.send([.mock(id: "another", name: "A")])
+        try await ready.fulfill()
+        #expect(context.viewState.folderNotice == .incomplete)
+        archive.snapshots.send(.init(isCatchingUp: true))
+        #expect(context.viewState.folderNotice == .loading)
+        archive.snapshots.send(.init(incompleteRoomIDs: ["a"]))
+        #expect(context.viewState.folderNotice == .incomplete)
+        archive.snapshots.send(.init())
+        #expect(context.viewState.folderNotice == .empty)
+    }
+    
+    @Test("Home can retry unavailable labels without showing stale chats")
+    func retryLabels() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = InboxLabelStore(file: url)
+        let label = InboxLabel(name: "Meetings", roomIDs: ["a"])
+        try store.save(label)
+        let saved = try Data(contentsOf: url)
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "a", name: "A")])))
+        setupViewModel(staticRoomSummaryProvider: index, labels: store)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        try Data("invalid".utf8).write(to: url)
+        store.reload()
+        #expect(context.viewState.labelReadError)
+        #expect(context.viewState.rooms.isEmpty)
+        #expect(context.viewState.folderNotice == .labelsUnavailable)
+        try saved.write(to: url)
+        context.send(viewAction: .reloadLabels)
+        #expect(!context.viewState.labelReadError)
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
     }
     
     @Test("Selecting a room asks to present it")

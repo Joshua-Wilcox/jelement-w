@@ -47,6 +47,7 @@ final class InboxLabelStore {
             subject.send(saved)
         } catch {
             hasLoadError = true
+            subject.send(subject.value)
         }
     }
     

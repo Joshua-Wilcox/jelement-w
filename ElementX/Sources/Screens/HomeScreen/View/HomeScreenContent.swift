@@ -50,7 +50,7 @@ struct HomeScreenContent: View {
                     LazyVStack(spacing: 0) {
                         Section {
                             if context.viewState.showsFolderEmptyState {
-                                InboxFolderEmptyView(folder: context.viewState.folder)
+                                InboxFolderEmptyView(folder: context.viewState.folder, notice: context.viewState.folderNotice) { context.send(viewAction: .reloadLabels) }
                                     .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
                             } else if context.viewState.shouldShowEmptyFilterState {
                                 RoomListFiltersEmptyStateView(state: context.filtersState)

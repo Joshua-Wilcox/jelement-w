@@ -62,7 +62,7 @@ struct HomeScreen: View {
     @ViewBuilder
     private var folderMenu: some View {
         let state = context.viewState
-        if case .label(let id) = state.folder {
+        if case .label(let id) = state.folder, !state.labelReadError {
             Button {
                 context.send(viewAction: .label(.init(id: id)))
             } label: {
@@ -81,13 +81,17 @@ struct HomeScreen: View {
             }
         }
         Section(UntranslatedL10n.screenInboxMenuLabelsIos) {
-            ForEach(state.labels) { label in
-                folderButton(.label(label.id), symbol: "tag")
-            }
-            Button {
-                context.send(viewAction: .label(.init()))
-            } label: {
-                Label(UntranslatedL10n.screenLabelNewIos, systemImage: "plus")
+            if state.labelReadError {
+                Button(UntranslatedL10n.screenLabelRetryIos) { context.send(viewAction: .reloadLabels) }
+            } else {
+                ForEach(state.labels) { label in
+                    folderButton(.label(label.id), symbol: "tag")
+                }
+                Button {
+                    context.send(viewAction: .label(.init()))
+                } label: {
+                    Label(UntranslatedL10n.screenLabelNewIos, systemImage: "plus")
+                }
             }
         }
     }

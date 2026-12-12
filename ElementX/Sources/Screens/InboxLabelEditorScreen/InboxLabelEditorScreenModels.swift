@@ -9,6 +9,7 @@ struct InboxLabelEditorScreenViewState: BindableState {
     var unavailable: Bool
     var loaded = false
     var rooms: [RoomSummary] = []
+    var unavailableRooms: [RoomSummary] = []
     var bindings: InboxLabelEditorScreenBindings
     
     var matches: [RoomSummary] {

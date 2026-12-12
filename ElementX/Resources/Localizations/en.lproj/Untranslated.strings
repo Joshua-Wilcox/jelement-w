@@ -112,3 +112,10 @@
 "screen_roomlist_add_label_ios" = "Add to label";
 "screen_label_error_reload_ios" = "This label has changed in another window. Reload to see the latest version.";
 "screen_label_reload_ios" = "Reload";
+
+"screen_label_read_failed_ios" = "Labels couldn’t be loaded.";
+"screen_label_retry_ios" = "Retry loading labels";
+"screen_label_unavailable_chats_ios" = "Unavailable chats";
+"screen_label_unavailable_chats_detail_ios" = "Deselect a chat to remove it from this label.";
+"screen_roomlist_archive_pending_ios" = "Some chats are still syncing";
+"screen_roomlist_archive_pending_detail_ios" = "Archived chats will appear here when their status is confirmed.";

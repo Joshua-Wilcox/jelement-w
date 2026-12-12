@@ -88,7 +88,7 @@ struct HomeScreenRoomList: View {
             .disabled(context.viewState.pendingRoomActions.contains(room.id) || context.viewState.pendingTagRoomIDs.contains(room.id) ||
                 context.viewState.archive.busyRoomIDs.contains(room.id))
         }
-        if !room.isTombstoned {
+        if !room.isTombstoned, !context.viewState.labelReadError {
             Menu {
                 ForEach(context.viewState.labels) { label in
                     Button {

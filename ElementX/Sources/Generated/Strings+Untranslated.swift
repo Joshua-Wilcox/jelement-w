@@ -142,14 +142,22 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenLabelLocalIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_local_ios") }
   /// New label
   internal static var screenLabelNewIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_new_ios") }
+  /// Labels couldn’t be loaded.
+  internal static var screenLabelReadFailedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_read_failed_ios") }
   /// Reload
   internal static var screenLabelReloadIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_reload_ios") }
+  /// Retry loading labels
+  internal static var screenLabelRetryIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_retry_ios") }
   /// Search chats
   internal static var screenLabelSearchIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_search_ios") }
   /// Selected (%1$d)
   internal static func screenLabelSelectedIos(_ p1: Int) -> String {
     return UntranslatedL10n.tr("Untranslated", "screen_label_selected_ios", p1)
   }
+  /// Deselect a chat to remove it from this label.
+  internal static var screenLabelUnavailableChatsDetailIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_unavailable_chats_detail_ios") }
+  /// Unavailable chats
+  internal static var screenLabelUnavailableChatsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_unavailable_chats_ios") }
   /// Chat background
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Add to label
@@ -162,6 +170,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomlistArchiveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_ios") }
   /// Marked as unread. The chat couldn’t be moved back to your inbox. Try Unarchive again.
   internal static var screenRoomlistArchivePartialIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_partial_ios") }
+  /// Archived chats will appear here when their status is confirmed.
+  internal static var screenRoomlistArchivePendingDetailIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_pending_detail_ios") }
+  /// Some chats are still syncing
+  internal static var screenRoomlistArchivePendingIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_pending_ios") }
   /// Your account doesn’t have permission to change the archive for this chat.
   internal static var screenRoomlistArchivePermissionIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_permission_ios") }
   /// Too many changes. Please try again in a moment.

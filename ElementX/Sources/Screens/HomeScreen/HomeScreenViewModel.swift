@@ -255,6 +255,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         case .dismissNewSoundBanner:
             userSettings.app.hasSeenNewSoundBanner = true
         case .screenAppeared:
+            userSession.inboxLabels.retryLoading()
             // Use a task otherwise the presentation isn't animated.
             Task { presentMultiAccountAnnouncementIfNeeded() }
         case .multiAccountAnnouncementAppeared:
@@ -262,6 +263,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             userSettings.app.hasSeenMultiAccountAnnouncement = true
         case .dismissMultiAccountAnnouncement:
             state.bindings.isPresentingMultiAccountAnnouncement = false
+        case .reloadLabels:
+            userSession.inboxLabels.retryLoading()
         case .showInbox(let destination):
             showInbox(destination)
         case .label(let request):
@@ -366,10 +369,15 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         let labels = userSession.inboxLabels
         state.labels = labels.labelsPublisher.value
         state.labelReadError = labels.hasLoadError
+        refreshIndexReadiness()
         labels.labelsPublisher.dropFirst().sink { [weak self] labels in
             guard let self else { return }
             state.labels = labels
             state.labelReadError = userSession.inboxLabels.hasLoadError
+            if state.labelReadError {
+                if case .label = state.folder { updateRooms() }
+                return
+            }
             guard case .label(let id) = state.folder else { return }
             if labels.contains(where: { $0.id == id }) {
                 updateRooms()
@@ -463,6 +471,12 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         }
     }
     
+    private func refreshIndexReadiness() {
+        let index = userSession.clientProxy.staticRoomSummaryProvider
+        let ready = index.statePublisher.value.isLoaded && (index.statePublisher.value.totalNumberOfRooms == 0 || !index.roomListPublisher.value.isEmpty)
+        if state.indexReady != ready { state.indexReady = ready }
+    }
+    
     private func setupRoomListSubscriptions() {
         guard let roomSummaryProvider else {
             MXLog.error("Room summary provider unavailable")
@@ -483,11 +497,17 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .sink { [weak self] _ in self?.refreshRoomListMode() }
             .store(in: &cancellables)
         
+        userSession.clientProxy.staticRoomSummaryProvider.statePublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshIndexReadiness() }
+            .store(in: &cancellables)
+        
         userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] rooms in
                 guard let self else { return }
                 confirmTagChanges(using: rooms)
+                refreshIndexReadiness()
                 if state.inFolder { updateRooms() }
                 if state.rooms.isEmpty, state.roomListMode != .rooms { refreshRoomListMode() }
             }
@@ -542,7 +562,9 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private func updateRoomListMode(with roomSummaryProviderState: RoomSummaryProviderState, hasRooms: Bool) {
         let isFiltering = state.bindings.filtersState.isFiltering || state.selectedSpaceFilter != nil || state.bindings.isSearchFieldFocused
         
-        let roomListMode: HomeScreenRoomListMode = if !roomSummaryProviderState.isLoaded {
+        let roomListMode: HomeScreenRoomListMode = if state.inFolder {
+            .rooms
+        } else if !roomSummaryProviderState.isLoaded {
             .skeletons // Still loading.
         } else if roomSummaryProviderState.totalNumberOfRooms == 0, !state.inFolder, state.archive.archivedRoomIDs.isEmpty {
             .empty // Loaded, there are no rooms at all.
@@ -586,7 +608,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         if state.inFolder {
             let source = userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value
             summaries = state.folder.rooms(in: source,
-                                           labels: state.labels,
+                                           labels: state.labelReadError ? [] : state.labels,
                                            archive: state.archive,
                                            drafts: draftPreviews,
                                            filters: state.bindings.filtersState.activeFilters.set)

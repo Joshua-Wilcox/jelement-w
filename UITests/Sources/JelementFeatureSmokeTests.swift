@@ -244,6 +244,29 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Friends"].firstMatch.waitForExistence(timeout: Constants.timeout))
     }
     
+    func testReturnToMenuFromSelectedSpace() throws {
+        let app = Application.launchForSmokeTest(.userSessionSpacesFlow)
+        try XCTSkipUnless(app.frame.width > 800, "The sidebar must remain visible alongside the selected space")
+        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: Constants.timeout))
+        menu.tap(.center)
+        let spaces = app.buttons["Spaces"].firstMatch
+        scrollToElement(spaces, in: app)
+        spaces.tap()
+        let space = app.buttons[A11yIdentifiers.spacesScreen.spaceRoomName("The Foundation")].firstMatch
+        XCTAssertTrue(space.waitForExistence(timeout: Constants.timeout))
+        space.tap()
+        XCTAssertTrue(app.staticTexts["The Foundation"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Space open beside sidebar")
+        let back = app.navigationBars["Spaces"].buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: Constants.timeout))
+        back.tap()
+        XCTAssertTrue(spaces.waitForExistence(timeout: Constants.timeout))
+        spaces.tap()
+        XCTAssertTrue(space.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Spaces reopened")
+    }
+    
     // MARK: - Global Search Navigation
     
     func testGlobalSearchBreadcrumbsAndRoomNavigation() {

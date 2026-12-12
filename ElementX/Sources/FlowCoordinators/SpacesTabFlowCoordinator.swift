@@ -26,6 +26,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
     private let detailNavigationStackCoordinator: NavigationStackCoordinator
     
     // periphery:ignore - retaining purpose
+    private var spaceSubscription: AnyCancellable?
     private var spaceFlowCoordinator: SpaceFlowCoordinator?
     // periphery:ignore - retaining purpose
     private var startChatFlowCoordinator: StartChatFlowCoordinator?
@@ -119,9 +120,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
             return .spacesScreen(selectedSpaceID: nil)
         } handler: { [weak self] _ in
             guard let self else { return }
-            navigationSplitCoordinator.setDetailCoordinator(nil) // If we forget to do this, the tab bar remains hidden.
-            selectedSpaceSubject.send(nil)
-            spaceFlowCoordinator = nil
+            clearSpace()
         }
         
         stateMachine.addRouteMapping { event, fromState, _ in
@@ -156,9 +155,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
             return .menu
         } handler: { [weak self] _ in
             guard let self else { return }
-            navigationSplitCoordinator.setDetailCoordinator(nil)
-            selectedSpaceSubject.send(nil)
-            spaceFlowCoordinator = nil
+            clearSpace()
         }
         stateMachine.addRoutes(event: .openSpaces, transitions: [.menu => .spacesScreen(selectedSpaceID: nil)]) { [weak self] _ in
             self?.presentSpacesScreen()
@@ -206,6 +203,14 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
         }
     }
     
+    private func clearSpace() {
+        // Clearing detail synchronously finishes its root. Disconnect before that callback can re-enter the state machine.
+        spaceSubscription = nil
+        spaceFlowCoordinator = nil
+        navigationSplitCoordinator.setDetailCoordinator(nil)
+        selectedSpaceSubject.send(nil)
+    }
+    
     private func startSpaceFlow(spaceRoomListProxy: SpaceRoomListProxyProtocol) {
         let coordinator = SpaceFlowCoordinator(entryPoint: .space(spaceRoomListProxy),
                                                spaceServiceProxy: userSession.clientProxy.spaceService,
@@ -213,7 +218,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
                                                navigationStackCoordinator: detailNavigationStackCoordinator,
                                                flowParameters: flowParameters)
         
-        coordinator.actionsPublisher
+        spaceSubscription = coordinator.actionsPublisher
             .sink { [weak self] action in
                 guard let self else { return }
                 
@@ -224,7 +229,6 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
                     stateMachine.tryEvent(.deselectSpace)
                 }
             }
-            .store(in: &cancellables)
         
         spaceFlowCoordinator = coordinator
         
