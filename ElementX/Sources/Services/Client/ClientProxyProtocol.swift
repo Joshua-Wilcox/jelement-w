@@ -121,6 +121,8 @@ protocol ClientProxyProtocol: AnyObject {
     
     // sourcery: mainActorStorage
     var beeperInbox: BeeperInboxServiceProtocol? { get }
+    // sourcery: mainActorStorage
+    var inboxTyping: InboxTypingServiceProtocol? { get }
     var localContactStore: LocalContactStore? { get }
     var userID: String { get }
     
@@ -320,4 +322,8 @@ protocol ClientProxyProtocol: AnyObject {
     /// Configures the client-owned presence used by future sync requests and shared with clones and notification children.
     /// When `sendImmediately` is `true` this also asks the SDK to send a direct presence update.
     func configurePresence(_ presence: ClientProxyPresence, sendImmediately: Bool) async -> Result<Void, ClientProxyError>
+}
+
+extension ClientProxyProtocol {
+    var inboxTyping: InboxTypingServiceProtocol? { nil }
 }
