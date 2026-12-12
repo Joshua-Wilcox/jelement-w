@@ -34,6 +34,49 @@ final class InboxLabelStoreTests {
         #expect(InboxLabelStore(file: file).labelsPublisher.value == [updated])
     }
     
+    @Test("Moving a label preserves concurrent edits, appearance and membership across relaunch")
+    func reorder() throws {
+        let store = InboxLabelStore(file: file)
+        let other = InboxLabel(name: "Trips", roomIDs: ["a", "missing"], icon: .pin, colour: .purple)
+        try store.save(label)
+        try store.save(other)
+        let order = [label.id, other.id]
+        #expect(store.labelsPublisher.value == [label, other])
+        var updated = label
+        updated.name = "Friends"
+        updated.roomIDs.insert("b")
+        try store.save(updated, replacing: label)
+        try store.move(from: IndexSet(integer: 0), to: 2, in: order)
+        #expect(InboxLabelStore(file: file).labelsPublisher.value == [other, updated])
+        #expect(throws: InboxLabelStore.Failure.stale) { try store.move(from: IndexSet(integer: 0), to: 2, in: order) }
+        #expect(store.labelsPublisher.value == [other, updated])
+    }
+    
+    @Test("Invalid offsets and a newer file cannot be overwritten by a drag")
+    func invalidMove() throws {
+        let store = InboxLabelStore(file: file)
+        let other = InboxLabel(name: "Trips", roomIDs: ["b"])
+        try store.save(label)
+        try store.save(other)
+        let order = [label.id, other.id]
+        #expect(store.labelsPublisher.value == [label, other])
+        for (index, destination) in [(2, 0), (0, -1), (0, 3)] {
+            #expect(throws: InboxLabelStore.Failure.stale) { try store.move(from: IndexSet(integer: index), to: destination, in: order) }
+        }
+        try InboxLabelStore(file: file).delete(other)
+        #expect(throws: InboxLabelStore.Failure.stale) { try store.move(from: IndexSet(integer: 0), to: 2, in: order) }
+        #expect(store.labelsPublisher.value == [label, other])
+        #expect(InboxLabelStore(file: file).labelsPublisher.value == [label])
+    }
+    
+    @Test("A missing directory prevents publishing unsaved labels")
+    func missingDirectory() {
+        let store = InboxLabelStore(file: file.appending(path: "labels.plist"))
+        #expect(store.labelsPublisher.value.isEmpty)
+        #expect(throws: (any Error).self) { try store.save(label) }
+        #expect(store.labelsPublisher.value.isEmpty)
+    }
+    
     @Test("A temporary file read error can recover on reopen without losing existing labels")
     func transientReadFailure() throws {
         try Data("temporary".utf8).write(to: file)
@@ -54,6 +97,9 @@ final class InboxLabelStoreTests {
         try Data("invalid".utf8).write(to: file)
         store.reload()
         #expect(menu.context.viewState.labelReadError)
+        menu.context.send(viewAction: .confirmDeleteLabel(label.id))
+        #expect(menu.context.alertInfo == nil)
+        #expect(throws: InboxLabelStore.Failure.unavailable) { try store.move(from: IndexSet(integer: 0), to: 1, in: [label.id]) }
         #expect(throws: InboxLabelStore.Failure.unavailable) { try store.toggle(roomID: "b", labelID: label.id) }
         try saved.write(to: file)
         menu.context.send(viewAction: .appeared)
@@ -70,6 +116,89 @@ final class InboxLabelStoreTests {
         #expect(throws: InboxLabelStore.Failure.unavailable) { try store.save(label) }
         #expect(store.labelsPublisher.value.isEmpty)
         #expect(try Data(contentsOf: file) == bytes)
+    }
+}
+
+struct InboxMenuScreenViewModelTests {
+    private let store = InboxLabelStore.inMemory()
+    private let first = InboxLabel(name: "Friends", roomIDs: ["a"])
+    private let second = InboxLabel(name: "Work", roomIDs: ["b"])
+    private let viewModel: InboxMenuScreenViewModel
+    
+    init() throws {
+        try store.save(first)
+        try store.save(second)
+        viewModel = InboxMenuScreenViewModel(parameters: .init(labels: store, supportsArchive: false, appSettings: .volatile()))
+    }
+    
+    @Test("A change to the list during a drag cancels reordering without moving another label")
+    func interruptedDrag() throws {
+        let context = viewModel.context
+        #expect(context.viewState.labels == [first, second])
+        context.send(viewAction: .setReordering(true))
+        context.send(viewAction: .moveLabels(IndexSet(integer: 1), to: 0, in: [first.id, second.id]))
+        #expect(context.viewState.labels == [second, first])
+        #expect(context.viewState.isReordering)
+        let third = InboxLabel(name: "Reading", roomIDs: [])
+        try store.save(third)
+        #expect(!context.viewState.isReordering)
+        context.send(viewAction: .moveLabels(IndexSet(integer: 1), to: 0, in: [second.id, first.id]))
+        #expect(store.labelsPublisher.value == [second, first, third])
+    }
+    
+    @Test("Duplicate labels have distinct names in both menus and the deletion confirmation", arguments: [true, false])
+    func sameName(removeFirst: Bool) throws {
+        let context = viewModel.context
+        #expect(InboxFolder.label(first.id).title(in: context.viewState.labels) == first.name)
+        let other = InboxLabel(name: first.name, roomIDs: ["c"], icon: .folder, colour: .red)
+        try store.save(other)
+        let labels = context.viewState.labels
+        let firstName = UntranslatedL10n.screenLabelDuplicateIndexIos(first.name, 1, 2)
+        let otherName = UntranslatedL10n.screenLabelDuplicateIndexIos(first.name, 2, 2)
+        #expect(InboxFolder.label(first.id).title(in: labels) == firstName)
+        #expect(InboxFolder.label(other.id).title(in: labels) == otherName)
+        #expect(first.displayName(in: labels) == firstName)
+        #expect(other.displayName(in: labels) == otherName)
+        #expect(context.alertInfo == nil)
+        context.send(viewAction: .confirmDeleteLabel(removeFirst ? first.id : other.id))
+        let alert = try #require(context.alertInfo)
+        #expect(alert.title == UntranslatedL10n.screenLabelDeleteTitleIos(removeFirst ? firstName : otherName))
+        let confirm = try #require(alert.primaryButton.action)
+        confirm()
+        #expect(context.viewState.labels == (removeFirst ? [second, other] : [first, second]))
+        #expect((removeFirst ? other : first).displayName(in: context.viewState.labels) == first.name)
+    }
+    
+    @Test("Menu only deletes the confirmed label and retains changes to other labels")
+    func confirmDelete() throws {
+        let context = viewModel.context
+        #expect(context.alertInfo == nil)
+        context.send(viewAction: .confirmDeleteLabel(first.id))
+        let alert = try #require(context.alertInfo)
+        #expect(alert.message == UntranslatedL10n.screenLabelDeleteMessageIos)
+        #expect(store.labelsPublisher.value == [first, second])
+        try store.toggle(roomID: "a", labelID: second.id)
+        let confirm = try #require(alert.primaryButton.action)
+        confirm()
+        var updated = second
+        updated.roomIDs.insert("a")
+        #expect(context.viewState.labels == [updated])
+    }
+    
+    @Test("Changes to the label under confirmation prevent deletion and report an error")
+    func staleDelete() async throws {
+        let context = viewModel.context
+        context.send(viewAction: .confirmDeleteLabel(first.id))
+        let confirm = try #require(context.alertInfo?.primaryButton.action)
+        context.alertInfo = nil
+        try store.toggle(roomID: "b", labelID: first.id)
+        let updated = store.labelsPublisher.value
+        #expect(updated != [first, second])
+        let failed = deferFulfillment(context.observe(\.viewState.bindings.alertInfo)) { $0 != nil }
+        confirm()
+        try await failed.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenLabelErrorChangeIos)
+        #expect(store.labelsPublisher.value == updated)
     }
 }
 

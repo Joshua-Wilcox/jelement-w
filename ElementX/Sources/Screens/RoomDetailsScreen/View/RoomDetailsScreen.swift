@@ -359,7 +359,7 @@ struct RoomDetailsScreen: View {
                     ForEach(state.labels) { label in
                         Toggle(isOn: Binding(get: { label.roomIDs.contains(state.details.id) },
                                              set: { context.send(viewAction: .setLabel(label.id, included: $0)) })) {
-                            Text(label.name)
+                            Text(label.displayName(in: state.labels))
                         }
                         .menuActionDismissBehavior(.disabled)
                     }
@@ -386,7 +386,7 @@ struct RoomDetailsScreen: View {
                     HStack(spacing: 12) {
                         InboxLabelIcon(label: label)
                             .accessibilityHidden(true)
-                        Text(label.name)
+                        Text(label.displayName(in: state.labels))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)

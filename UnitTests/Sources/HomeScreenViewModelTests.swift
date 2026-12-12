@@ -146,6 +146,55 @@ final class HomeScreenViewModelTests {
         #expect(context.viewState.showsFolderEmptyState)
     }
     
+    @Test("Label order preserves the selected network and chat order until confirmed deletion returns to Inbox")
+    func reorderLabels() throws {
+        let store = InboxLabelStore.inMemory()
+        let label = InboxLabel(name: "Trips", roomIDs: ["a", "b", "c"])
+        let other = InboxLabel(name: "Work", roomIDs: ["a"])
+        try store.save(label)
+        try store.save(other)
+        let network = ChatNetwork(id: "relay", name: "Relay")
+        var first = RoomSummary.mock(id: "c", name: "C")
+        var second = RoomSummary.mock(id: "a", name: "A")
+        first.network = network
+        second.network = network
+        let index = RoomSummaryProviderMock(.init(state: .loaded([first, .mock(id: "b", name: "B"), second])))
+        setupViewModel(staticRoomSummaryProvider: index, labels: store)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        context.send(viewAction: .setNetwork(network))
+        #expect(context.viewState.rooms.map(\.id) == ["c", "a"])
+        try store.move(from: IndexSet(integer: 0), to: 2, in: [label.id, other.id])
+        #expect(context.viewState.labels == [other, label])
+        #expect(context.viewState.rooms.map(\.id) == ["c", "a"])
+        #expect(userSettings.account.inboxSelection?.networkID == network.id)
+        #expect(userSettings.account.inboxSelection?.folder == .label(label.id))
+        context.send(viewAction: .confirmDeleteLabel(label.id))
+        let confirm = try #require(context.alertInfo?.primaryButton.action)
+        #expect(store.labelsPublisher.value == [other, label])
+        confirm()
+        #expect(store.labelsPublisher.value == [other])
+        #expect(context.viewState.folder == .inbox)
+        #expect(userSettings.account.inboxSelection?.folder == .inbox)
+        #expect(index.roomListPublisher.value.map(\.id) == ["c", "b", "a"])
+    }
+    
+    @Test("Switching away invalidates Home deletion and an unknown label cannot replace the new selection")
+    func switchDuringDeletion() throws {
+        let store = InboxLabelStore.inMemory()
+        let label = InboxLabel(name: "Work", roomIDs: ["a"])
+        try store.save(label)
+        setupViewModel(labels: store)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        context.send(viewAction: .confirmDeleteLabel(label.id))
+        let confirm = try #require(context.alertInfo?.primaryButton.action)
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        confirm()
+        #expect(store.labelsPublisher.value == [label])
+        context.send(viewAction: .showInbox(.folder(.label(UUID()))))
+        #expect(context.viewState.folder == .drafts)
+        #expect(userSettings.account.inboxSelection?.folder == .drafts)
+    }
+    
     @Test("Archive distinguishes a delayed full index, catch-up and incomplete history from an empty folder")
     func archiveReadiness() async throws {
         let index = RoomSummaryProviderMock(.init(state: .loading))

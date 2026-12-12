@@ -26,7 +26,7 @@ struct HomeScreen: View {
     
     var body: some View {
         HomeScreenContent(context: context, scrollViewAdapter: scrollViewAdapter)
-            .alert(item: $context.alertInfo)
+            .alert(item: presentedAlert)
             .alert(item: $context.leaveRoomAlertItem,
                    actions: leaveRoomAlertActions,
                    message: leaveRoomAlertMessage)
@@ -92,6 +92,21 @@ struct HomeScreen: View {
         }
     }
     
+    private var presentedAlert: Binding<AlertInfo<UUID>?> {
+        let presentedID = context.alertInfo?.id
+        return Binding(get: { context.alertInfo }, set: { value in
+            if let value {
+                context.alertInfo = value
+                return
+            }
+            // iOS can dismiss Cancel during a view update. Defer the publication without clearing a replacement alert.
+            Task {
+                guard let presentedID, context.alertInfo?.id == presentedID else { return }
+                context.alertInfo = nil
+            }
+        })
+    }
+    
     @ViewBuilder
     private var folderMenu: some View {
         let state = context.viewState
@@ -109,9 +124,28 @@ struct HomeScreen: View {
             } label: {
                 Label(UntranslatedL10n.screenLabelEditIos, systemImage: "pencil")
             }
+            Button(role: .destructive) {
+                context.send(viewAction: .confirmDeleteLabel(id))
+            } label: {
+                Label(UntranslatedL10n.screenLabelDeleteIos, icon: \.delete)
+            }
+            .accessibilityIdentifier("home.deleteLabel")
             Divider()
         }
         folderButton(.inbox, symbol: "tray")
+        if case .label = state.folder {
+            labelSection
+            Divider()
+            standardFolders
+        } else {
+            standardFolders
+            labelSection
+        }
+    }
+    
+    @ViewBuilder
+    private var standardFolders: some View {
+        let state = context.viewState
         folderButton(.drafts, symbol: "doc")
         if state.supportsArchive { folderButton(.archive, symbol: "archivebox") }
         if state.lowPriorityEnabled {
@@ -121,7 +155,11 @@ struct HomeScreen: View {
                 Label(RoomListFilter.lowPriority.localizedName, systemImage: "arrow.down.circle")
             }
         }
-        Section(UntranslatedL10n.screenInboxMenuLabelsIos) {
+    }
+    
+    private var labelSection: some View {
+        let state = context.viewState
+        return Section(UntranslatedL10n.screenInboxMenuLabelsIos) {
             if state.labelReadError {
                 Button(UntranslatedL10n.screenLabelRetryIos) { context.send(viewAction: .reloadLabels) }
             } else {
@@ -291,6 +329,14 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
     static let emptyViewModel = viewModel(.empty)
     static let loadedViewModel = viewModel(.rooms)
     
+    static let deleteLabelViewModel: HomeScreenViewModel = {
+        let label = InboxLabel(name: "Trips", roomIDs: ["trip"])
+        let model = Self.viewModel(.rooms, rooms: [.mock(id: "trip", name: "Travel plans")], label: label)
+        model.context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        model.context.send(viewAction: .confirmDeleteLabel(label.id))
+        return model
+    }()
+    
     static let lowPriorityViewModel: HomeScreenViewModel = {
         let viewModel = Self.viewModel(.rooms, rooms: [.mock(id: "quiet", name: "Weekend reading", isLowPriority: true)])
         viewModel.context.filtersState.activateFilter(.lowPriority)
@@ -327,9 +373,14 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
         }
         .snapshotPreferences(expect: lowPriorityViewModel.context.$viewState.map { $0.rooms.first?.isLowPriority == true })
         .previewDisplayName("Low Priority")
+        
+        ElementNavigationStack {
+            HomeScreen(context: deleteLabelViewModel.context)
+        }
+        .previewDisplayName("Delete label")
     }
     
-    static func viewModel(_ mode: HomeScreenRoomListMode, rooms: [RoomSummary] = .mockRooms) -> HomeScreenViewModel {
+    static func viewModel(_ mode: HomeScreenRoomListMode, rooms: [RoomSummary] = .mockRooms, label: InboxLabel? = nil) -> HomeScreenViewModel {
         let userID = "@alice:example.com"
         
         let roomSummaryProviderState: RoomSummaryProviderMockConfigurationState = switch mode {
@@ -345,6 +396,10 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
                                                 roomSummaryProvider: RoomSummaryProviderMock(.init(state: roomSummaryProviderState))))
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy))
+        if let label {
+            clientProxy.staticRoomSummaryProvider = RoomSummaryProviderMock(.init(state: roomSummaryProviderState))
+            try? userSession.inboxLabels.save(label)
+        }
         
         return HomeScreenViewModel(userSession: userSession,
                                    availableSessionsPublisher: .init([.init(userSession: userSession)]),

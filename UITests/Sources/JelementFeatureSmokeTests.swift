@@ -601,6 +601,116 @@ extension JelementFeatureSmokeTests {
         XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
     }
     
+    func testDeleteLabelFromHome() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let menu = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let weekend = app.buttons["Weekend"].firstMatch
+        XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
+        weekend.tap()
+        let library = app.buttons[A11yIdentifiers.homeScreen.roomName("Library")]
+        let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        XCTAssertTrue(library.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(finn.waitForNonExistence(timeout: Constants.timeout))
+        let remove = app.buttons["home.deleteLabel"]
+        let confirm = app.buttons[A11yIdentifiers.alertInfo.primaryButton].firstMatch
+        let cancel = app.buttons[A11yIdentifiers.alertInfo.secondaryButton].firstMatch
+        menu.tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: Constants.timeout))
+        remove.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Removing a label keeps your chats")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertFalse(finn.exists)
+        menu.tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: Constants.timeout))
+        remove.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: Constants.timeout))
+        confirm.tap()
+        XCTAssertTrue(finn.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Theatre crew")].exists)
+        menu.tap()
+        XCTAssertTrue(app.buttons["Projects"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(weekend.exists)
+        attachScreen("Remaining labels")
+    }
+    
+    func testDeleteLabelFromMenu() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let projects = app.buttons["Projects"].firstMatch
+        let remove = app.buttons["inboxMenu.deleteLabel"]
+        XCTAssertTrue(projects.waitForExistence(timeout: Constants.timeout))
+        scrollToElement(projects, in: app)
+        projects.press(forDuration: 1)
+        XCTAssertTrue(remove.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Label actions")
+        remove.tap(.center)
+        let confirm = app.buttons[A11yIdentifiers.alertInfo.primaryButton].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(element(containing: "Projects", in: app).exists)
+        confirm.tap(.center)
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(projects.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons["Weekend"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["inboxMenu.reorderLabels"].exists)
+    }
+    
+    func testReorderLabelsInMenu() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let weekend = app.buttons["Weekend"].firstMatch
+        let projects = app.buttons["Projects"].firstMatch
+        let reorder = app.buttons["inboxMenu.reorderLabels"]
+        XCTAssertTrue(reorder.waitForExistence(timeout: Constants.timeout))
+        scrollToElement(reorder, in: app)
+        XCTAssertLessThan(weekend.frame.midY, projects.frame.midY)
+        reorder.tap(.center)
+        let source = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'inboxMenu.movableLabel' AND label == 'Projects'")).firstMatch
+        let target = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'inboxMenu.movableLabel' AND label == 'Weekend'")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: Constants.timeout))
+        // Keep both labels clear of the navigation bar and bottom tabs at larger text sizes.
+        if source.frame.midY > app.frame.height * 0.78 {
+            let start = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.69))
+            let end = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.42))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        XCTAssertTrue(target.isHittable)
+        XCTAssertTrue(source.isHittable)
+        XCTAssertTrue(reorder.isHittable)
+        attachScreen("Arrange labels")
+        let handle = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Reorder' AND label CONTAINS 'Projects'")).firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: Constants.timeout))
+        let start = handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(.init(dx: 0, dy: target.frame.midY - source.frame.midY - 8))
+        start.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
+        XCTAssertLessThan(source.frame.midY, target.frame.midY)
+        attachScreen("Moved labels")
+        reorder.tap(.center)
+        XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
+        XCTAssertLessThan(projects.frame.midY, weekend.frame.midY)
+        attachScreen("Reordered labels")
+        projects.tap()
+        let folder = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: Constants.timeout))
+        folder.tap()
+        let inbox = app.buttons["Inbox"].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: Constants.timeout))
+        if !weekend.isHittable { inbox.swipeUp(velocity: .slow) }
+        XCTAssertTrue(weekend.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
+        XCTAssertTrue(projects.exists)
+        XCTAssertLessThan(projects.frame.midY, weekend.frame.midY)
+        attachScreen("Labels in Chats")
+        weekend.tap()
+        XCTAssertTrue(folder.wait(for: \.label, toEqual: "Weekend", timeout: Constants.timeout))
+    }
+    
     func testInboxMenuAndLabels() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let menu = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.spaces, "Menu")).firstMatch

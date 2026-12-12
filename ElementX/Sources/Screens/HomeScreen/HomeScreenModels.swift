@@ -32,6 +32,7 @@ enum HomeScreenViewAction {
     case showInbox(InboxDestination)
     case setNetwork(ChatNetwork?)
     case reloadLabels
+    case confirmDeleteLabel(UUID)
     case toggleLabel(roomID: String, labelID: UUID)
     case archive(roomID: String, restore: Bool)
     case selectRoom(roomIdentifier: String)

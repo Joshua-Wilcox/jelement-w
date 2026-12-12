@@ -24,6 +24,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var a11yLabelRedIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_red_ios") }
   /// Tag
   internal static var a11yLabelTagIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_label_tag_ios") }
+  /// Move label down
+  internal static var a11yMoveLabelDownIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_move_label_down_ios") }
+  /// Move label up
+  internal static var a11yMoveLabelUpIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_move_label_up_ios") }
   /// Show video
   internal static var a11yShowVideoIos: String { return UntranslatedL10n.tr("Untranslated", "a11y_show_video_ios") }
   /// Pause recording
@@ -104,6 +108,8 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenInboxMenuFiltersIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_filters_ios") }
   /// Labels
   internal static var screenInboxMenuLabelsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_labels_ios") }
+  /// Reorder
+  internal static var screenInboxMenuReorderIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_reorder_ios") }
   /// Menu
   internal static var screenInboxMenuTitleIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_menu_title_ios") }
   /// Networks
@@ -142,12 +148,22 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenLabelDeleteIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_delete_ios") }
   /// This removes the label from this device. Your chats and contacts will stay unchanged.
   internal static var screenLabelDeleteMessageIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_delete_message_ios") }
+  /// Delete “%1$@”?
+  internal static func screenLabelDeleteTitleIos(_ p1: Any) -> String {
+    return UntranslatedL10n.tr("Untranslated", "screen_label_delete_title_ios", String(describing: p1))
+  }
   /// Name and icon
   internal static var screenLabelDetailsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_details_ios") }
+  /// %1$@ (%2$d of %3$d)
+  internal static func screenLabelDuplicateIndexIos(_ p1: Any, _ p2: Int, _ p3: Int) -> String {
+    return UntranslatedL10n.tr("Untranslated", "screen_label_duplicate_index_ios", String(describing: p1), p2, p3)
+  }
   /// Edit label
   internal static var screenLabelEditIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_edit_ios") }
   /// Join a chat to add it to a label.
   internal static var screenLabelEmptyIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_empty_ios") }
+  /// Couldn’t save the label changes. Check your labels and try again.
+  internal static var screenLabelErrorChangeIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_error_change_ios") }
   /// This label is unavailable. Close the editor and try again.
   internal static var screenLabelErrorLoadIos: String { return UntranslatedL10n.tr("Untranslated", "screen_label_error_load_ios") }
   /// This label has changed in another window. Reload to see the latest version.

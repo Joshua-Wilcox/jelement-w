@@ -45,7 +45,7 @@ struct InboxSelectionBar: View {
                 if !state.labelReadError, !state.labels.isEmpty {
                     Menu {
                         ForEach(state.labels) { label in
-                            Button(label.name) { send(.addToLabel(label.id)) }
+                            Button(label.displayName(in: state.labels)) { send(.addToLabel(label.id)) }
                                 .disabled(label.roomIDs.isSuperset(of: selection.ids))
                         }
                     } label: {

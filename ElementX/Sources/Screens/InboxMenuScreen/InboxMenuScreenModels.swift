@@ -54,7 +54,7 @@ extension InboxFolder {
         case .inbox: UntranslatedL10n.screenInboxPreferencesTitleIos
         case .archive: UntranslatedL10n.screenInboxMenuArchiveIos
         case .drafts: UntranslatedL10n.screenInboxMenuDraftsIos
-        case .label(let id): labels.first { $0.id == id }?.name ?? UntranslatedL10n.screenInboxMenuLabelsIos
+        case .label(let id): labels.first { $0.id == id }?.displayName(in: labels) ?? UntranslatedL10n.screenInboxMenuLabelsIos
         }
     }
 }
@@ -76,6 +76,26 @@ struct InboxMenuScreenViewState: BindableState {
     var labelReadError = false
     var supportsArchive = false
     var lowPriorityEnabled = false
+    var isReordering = false
+    var bindings = InboxMenuScreenBindings()
+}
+
+struct InboxMenuScreenBindings {
+    var alertInfo: AlertInfo<UUID>?
+}
+
+extension AlertInfo where T == UUID {
+    static func deleteLabel(_ title: String, confirm: @escaping () -> Void) -> Self {
+        .init(id: UUID(),
+              title: UntranslatedL10n.screenLabelDeleteTitleIos(title),
+              message: UntranslatedL10n.screenLabelDeleteMessageIos,
+              primaryButton: .init(title: L10n.actionDelete, role: .destructive, action: confirm),
+              secondaryButton: .init(title: L10n.actionCancel, role: .cancel, action: nil))
+    }
+    
+    static var labelChangeFailed: Self {
+        .init(id: UUID(), title: L10n.commonError, message: UntranslatedL10n.screenLabelErrorChangeIos)
+    }
 }
 
 enum InboxMenuScreenViewAction {
@@ -84,6 +104,9 @@ enum InboxMenuScreenViewAction {
     case spaces
     case settings
     case appeared
+    case setReordering(Bool)
+    case moveLabels(IndexSet, to: Int, in: [UUID])
+    case confirmDeleteLabel(UUID)
 }
 
 enum InboxMenuScreenCoordinatorAction {

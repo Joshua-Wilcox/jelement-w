@@ -167,7 +167,7 @@ struct HomeScreenRoomList: View {
                     Button {
                         context.send(viewAction: .toggleLabel(roomID: room.id, labelID: label.id))
                     } label: {
-                        Label(label.name, systemImage: label.roomIDs.contains(room.id) ? "checkmark" : "tag")
+                        Label(label.displayName(in: context.viewState.labels), systemImage: label.roomIDs.contains(room.id) ? "checkmark" : "tag")
                     }
                 }
                 Button {
