@@ -162,7 +162,7 @@ import {{ import }}
         {% endif %}
 {% endmacro %}
 {% macro mockOptionalVariable variable %}
-    {% if variable.name == 'delegate' %}weak {% endif %}{% call accessLevel variable.readAccess %}nonisolated(unsafe) var {% call mockedVariableName variable %}: {{ variable.typeName }}
+    {% if variable.name == 'delegate' %}weak {% endif %}{% call accessLevel variable.readAccess %}{% if variable.annotations.mainActorStorage %}@MainActor{% else %}nonisolated(unsafe){% endif %} var {% call mockedVariableName variable %}: {{ variable.typeName }}
 {% endmacro %}
 {% macro mockNonOptionalArrayOrDictionaryVariable variable %}
     {% call accessLevel variable.readAccess %}nonisolated(unsafe) var {% call mockedVariableName variable %}: {{ variable.typeName }} = {% if variable.isArray %}[]{% elif variable.isDictionary %}[:]{% endif %}
@@ -216,7 +216,7 @@ import {{ import }}
 {% macro mockedVariableName variable %}{{ variable.name }}{% endmacro %}
 {% for type in types.protocols where type.based.AutoMockable or type|annotated:"AutoMockable" %}{% if type.name != "AutoMockable" %}
 {% call accessLevel type.accessLevel %}nonisolated class {{ type.name | replace:"Protocol","" }}Mock: {{ type.name }}, @unchecked Sendable {
-    {% if type.accessLevel == "public" %}public init() {}{% endif %}
+    {% if type.allVariables|annotated:"mainActorStorage"|count != 0 %}@MainActor {% call accessLevel type.accessLevel %}init() {}{% elif type.accessLevel == "public" %}public init() {}{% endif %}
 {% for variable in type.allVariables|!definedInExtension %}
     {% if variable.isAsync or variable.throws %}{% call mockAsyncOrThrowingVariable variable %}{% elif variable.isOptional %}{% call mockOptionalVariable variable %}{% elif variable.isArray or variable.isDictionary %}{% call mockNonOptionalArrayOrDictionaryVariable variable %}{% else %}{% call mockNonOptionalVariable variable %}{% endif %}
 {% endfor %}

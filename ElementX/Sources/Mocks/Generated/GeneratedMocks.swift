@@ -2552,6 +2552,7 @@ nonisolated class ClientFactoryMock: ClientFactoryProtocol, @unchecked Sendable 
     }
 }
 nonisolated class ClientProxyMock: ClientProxyProtocol, @unchecked Sendable {
+    @MainActor init() {}
     var actionsPublisher: AnyPublisher<ClientProxyAction, Never> {
         get { return underlyingActionsPublisher }
         set(value) { underlyingActionsPublisher = value }
@@ -2572,6 +2573,7 @@ nonisolated class ClientProxyMock: ClientProxyProtocol, @unchecked Sendable {
         set(value) { underlyingHomeserverReachabilityPublisher = value }
     }
     nonisolated(unsafe) var underlyingHomeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>!
+    @MainActor var beeperInbox: BeeperInboxServiceProtocol?
     nonisolated(unsafe) var localContactStore: LocalContactStore?
     var userID: String {
         get { return underlyingUserID }

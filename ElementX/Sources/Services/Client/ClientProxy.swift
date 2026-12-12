@@ -33,6 +33,8 @@ class ClientProxy: ClientProxyProtocol {
     private var syncService: SyncService
     private let usesClassicSync: Bool
     private var classicSyncTask: Task<Void, Never>?
+    private let inboxService: BeeperInboxService?
+    var beeperInbox: BeeperInboxServiceProtocol? { inboxService }
     private var beeperMetadataTask: Task<Void, Never>?
     // periphery: ignore - only for retain
     private var syncServiceStateUpdateTaskHandle: TaskHandle?
@@ -129,7 +131,8 @@ class ClientProxy: ClientProxyProtocol {
         // Stop the sync and cancel the delegate (in that order) before the client is released. No need to pause
         // the client as it's being deallocated, so the SDK tears it down anyway. Capture the sync service strongly
         // as `self` is being deallocated.
-        Task { [syncService, delegateHandle] in
+        Task { [syncService, delegateHandle, inboxService] in
+            await inboxService?.stop()
             await syncService.stop()
             
             // The delegate handle needs to be cancelled always after the sync stops
@@ -180,7 +183,7 @@ class ClientProxy: ClientProxyProtocol {
          networkMonitor: NetworkMonitorProtocol,
          userSettings: UserSettings,
          analyticsService: AnalyticsServiceProtocol,
-         localContactStore: LocalContactStore? = nil) async throws {
+         localContactStore: LocalContactStore? = nil, inboxCacheURL: URL? = nil) async throws {
         self.localContactStore = localContactStore
         self.client = client
         self.networkMonitor = networkMonitor
@@ -217,6 +220,7 @@ class ClientProxy: ClientProxyProtocol {
         // Beeper excludes bridged rooms from Sliding Sync, including explicit room subscriptions.
         let usesClassicSync = URL(string: client.homeserver())?.host() == "matrix.beeper.com"
         self.usesClassicSync = usesClassicSync
+        inboxService = usesClassicSync ? try BeeperInboxService(client: client, cacheURL: inboxCacheURL) : nil
         let configuredAppService = try await ClientProxyServices(client: client,
                                                                  notificationSettings: notificationSettings,
                                                                  userSettings: userSettings,
@@ -771,6 +775,10 @@ class ClientProxy: ClientProxyProtocol {
     }
     
     func logout() async {
+        if usesClassicSync {
+            hasEncounteredAuthError = true
+            await transitionServices(to: .suspended).value
+        }
         do {
             try await client.logout()
         } catch {
@@ -1164,6 +1172,7 @@ class ClientProxy: ClientProxyProtocol {
                 beeperMetadataTask = nil
                 metadataTask?.cancel()
                 task?.cancel()
+                await inboxService?.stop()
                 await task?.value
                 await metadataTask?.value
             } else {
@@ -1185,15 +1194,19 @@ class ClientProxy: ClientProxyProtocol {
     
     private func startClassicSync() {
         guard classicSyncTask == nil else { return }
-        startBeeperMetadataSync()
+        let (anchors, observer) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        startBeeperMetadataSync(anchors: anchors)
         if !roomSummaryProvider.statePublisher.value.isLoaded {
             loadingStateSubject.send(.loading)
         }
         
         classicSyncTask = Task { [weak self, client] in
+            defer { observer.finish() }
             while !Task.isCancelled {
-                let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] _ in
-                    self?.didReceiveClassicSync()
+                let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] response in
+                    defer { self?.didReceiveClassicSync() }
+                    if case .terminated = observer.yield(response.nextBatch) { return }
+                    self?.inboxService?.receivedSDKAnchor(response.nextBatch, updatedRooms: response.rooms.joined + response.rooms.left)
                 }
                 let sync = client.syncV2(settings: .init(), listener: listener)
                 await withTaskCancellationHandler {
@@ -1220,49 +1233,16 @@ class ClientProxy: ClientProxyProtocol {
         }
     }
     
-    private func startBeeperMetadataSync() {
-        beeperMetadataTask = Task { [weak self, client] in
-            var metadata = BeeperRoomMetadata()
-            var since: String?
-            let network = URLSession(configuration: .ephemeral)
-            defer { network.invalidateAndCancel() }
-            
-            while !Task.isCancelled {
-                do {
-                    let session = try client.session()
-                    var components = URLComponents()
-                    components.scheme = "https"
-                    components.host = "matrix.beeper.com"
-                    components.path = "/_matrix/client/v3/sync"
-                    components.queryItems = [
-                        .init(name: "filter", value: BeeperRoomMetadata.syncFilter),
-                        .init(name: "timeout", value: since == nil ? "0" : "30000"),
-                        .init(name: "set_presence", value: "offline")
-                    ]
-                    if let since {
-                        components.queryItems?.append(.init(name: "since", value: since))
-                    }
-                    guard let url = components.url else { return }
-                    var request = URLRequest(url: url)
-                    request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-                    let (data, response) = try await network.data(for: request)
-                    try Task.checkCancellation()
-                    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                        throw URLError(.badServerResponse)
-                    }
-                    let update = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: data)
-                    since = update.nextBatch
-                    let presentations = metadata.apply(update, ownUserID: session.userId)
-                    guard let self else { return }
-                    mainRoomSummaryProvider.setBeeperPresentations(presentations)
-                    secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
-                    allRoomSummaryProvider.setBeeperPresentations(presentations)
-                    searchRoomSummaryProvider.setBeeperPresentations(presentations)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    MXLog.verbose("Beeper room metadata sync failed")
-                    try? await Task.sleep(for: .seconds(10))
-                }
+    private func startBeeperMetadataSync(anchors: AsyncStream<String>) {
+        guard let inboxService else { return }
+        inboxService.start()
+        beeperMetadataTask = Task { [weak self] in
+            await inboxService.sync(anchors: anchors) { [weak self] presentations in
+                guard let self else { return }
+                mainRoomSummaryProvider.setBeeperPresentations(presentations)
+                secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
+                allRoomSummaryProvider.setBeeperPresentations(presentations)
+                searchRoomSummaryProvider.setBeeperPresentations(presentations)
             }
         }
     }

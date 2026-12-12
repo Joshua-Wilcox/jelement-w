@@ -14,14 +14,13 @@ nonisolated enum BeeperRoomPresentation: Equatable {
 nonisolated struct BeeperRoomMetadata {
     private static let functionalMembersType = "io.element.functional_members"
     
-    // The Swift SDK's classic sync listener exposes room IDs but omits custom state.
-    // Fetch just the state needed for chat classification through a separate sync cursor.
+    // The SDK callback omits custom room state, account data and raw timeline order.
     static let syncFilter = """
     {
       "presence":{"types":[]},"account_data":{"types":["m.direct"]},
       "room": {
-        "ephemeral":{"types":[]},"account_data":{"types":[]},
-        "timeline":{"limit":20,"types":["m.bridge","uk.half-shot.bridge","io.element.functional_members","m.room.member"]},
+        "ephemeral":{"types":[]},"account_data":{"types":["com.beeper.inbox.done","m.marked_unread","com.famedly.marked_unread"]},
+        "timeline":{"limit":50,"types":["m.room.message","m.sticker","m.reaction","m.room.encrypted","m.bridge","uk.half-shot.bridge","io.element.functional_members","m.room.member"]},
         "state":{"types":["m.bridge","uk.half-shot.bridge","io.element.functional_members","m.room.member"]}
       }
     }
@@ -31,9 +30,9 @@ nonisolated struct BeeperRoomMetadata {
     private var directTargets: [String: Set<String>] = [:]
     
     mutating func apply(_ response: Response, ownUserID: String) -> [String: BeeperRoomPresentation] {
-        if let direct = response.accountData?.events.last(where: { $0.type == "m.direct" }) {
+        if let direct = response.accountData?.events.last(where: { $0.type == "m.direct" })?.content.direct {
             directTargets.removeAll(keepingCapacity: true)
-            for (userID, roomIDs) in direct.content.direct ?? [:] {
+            for (userID, roomIDs) in direct {
                 for roomID in roomIDs {
                     directTargets[roomID, default: []].insert(userID)
                 }
@@ -113,22 +112,69 @@ nonisolated struct BeeperRoomMetadata {
     
     struct Rooms: Decodable {
         let join: [String: JoinedRoom]?
-        let leave: [String: JoinedRoom]?
+        let leave: [String: LossyRecord<JoinedRoom>]?
+        
+        enum CodingKeys: String, CodingKey { case join, leave }
+        
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            join = try container.decodeIfPresent([String: LossyRecord<JoinedRoom>].self, forKey: .join)?.compactMapValues(\.value)
+            leave = try container.decodeIfPresent([String: LossyRecord<JoinedRoom>].self, forKey: .leave)
+        }
     }
     
     struct JoinedRoom: Decodable {
         let state: Events?
         let timeline: Events?
+        let accountData: Events?
+        
+        enum CodingKeys: String, CodingKey {
+            case state, timeline
+            case accountData = "account_data"
+        }
+        
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            state = try? fields.decode(Events.self, forKey: .state)
+            timeline = try? fields.decode(Events.self, forKey: .timeline)
+            accountData = try? fields.decode(Events.self, forKey: .accountData)
+        }
     }
     
     struct Events: Decodable {
         let events: [Event]
+        let limited: Bool?
+        let hasMalformedEvents: Bool
+        let previousBatch: String?
+        
+        enum CodingKeys: String, CodingKey {
+            case events, limited
+            case previousBatch = "prev_batch"
+        }
+        
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let records = try container.decode([LossyRecord<Event>].self, forKey: .events)
+            events = records.compactMap(\.value)
+            hasMalformedEvents = events.count != records.count || events.contains { $0.inbox == nil }
+            limited = try container.decodeIfPresent(Bool.self, forKey: .limited)
+            previousBatch = try container.decodeIfPresent(String.self, forKey: .previousBatch)
+        }
     }
     
     struct Event: Decodable {
         let type: String
         let stateKey: String?
         let content: Content
+        let inbox: BeeperInboxEvent?
+        
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = try container.decode(String.self, forKey: .type)
+            stateKey = try container.decodeIfPresent(String.self, forKey: .stateKey)
+            content = try container.decode(Content.self, forKey: .content)
+            inbox = try? BeeperInboxEvent(from: decoder)
+        }
         
         enum CodingKeys: String, CodingKey {
             case type, content
