@@ -135,8 +135,10 @@ final class HomeScreenViewModelTests {
         #expect(context.viewState.rooms.map(\.id) == ["low", "a"])
         context.send(viewAction: .toggleLabel(roomID: "a", labelID: label.id))
         #expect(context.viewState.rooms.map(\.id) == ["low"])
+        context.send(viewAction: .showInbox(.filter(.unreads)))
+        #expect(context.filtersState.isFiltering)
         try labels.delete(#require(labels.labelsPublisher.value.first))
-        #expect(context.viewState.folder == .inbox)
+        #expect(context.viewState.inboxSelection == SavedInboxFilters())
         #expect(userSettings.account.inboxSelection?.folder == .inbox)
         context.send(viewAction: .showInbox(.folder(.drafts)))
         #expect(context.viewState.rooms.map(\.id) == ["low"])
@@ -1120,6 +1122,132 @@ extension HomeScreenViewModelTests {
         #expect(context.filtersState.activeFilters == [.unanswered, .people])
     }
     
+    @Test("Weekend, Origin and Unread intersect in either order and restore together", arguments: [false, true])
+    func menuIntersection(reversed: Bool) async throws {
+        let label = InboxLabel(name: "Weekend", roomIDs: ["match", "read", "other"])
+        let labels = InboxLabelStore.inMemory()
+        try labels.save(label)
+        let origin = ChatNetwork(id: "origin", name: "Origin")
+        let rooms = ["match", "read", "other", "outside"].map { id in
+            var room = RoomSummary.mock(id: id, name: id)
+            room.network = id == "other" ? nil : origin
+            room.isMarkedUnread = id != "read"
+            return room
+        }
+        let index = RoomSummaryProviderMock(.init(state: .loaded(rooms)))
+        setupViewModel(staticRoomSummaryProvider: index, labels: labels)
+        #expect(context.viewState.inboxSelection == SavedInboxFilters())
+        var destinations: [InboxDestination] = [.folder(.label(label.id)), .network(origin), .filter(.unreads)]
+        if reversed { destinations.reverse() }
+        for destination in destinations {
+            context.send(viewAction: .showInbox(destination))
+        }
+        let expected = SavedInboxFilters(folder: .label(label.id), networkID: origin.id, filters: ["unreads"])
+        #expect(context.viewState.inboxSelection == expected)
+        #expect(context.viewState.rooms.map(\.id) == ["match"])
+        let menu = InboxMenuScreenViewState(selection: context.viewState.inboxSelection)
+        #expect(menu.isSelected(.folder(.label(label.id))))
+        #expect(menu.isSelected(.network(origin)))
+        #expect(menu.isSelected(.filter(.unreads)))
+        #expect(!menu.isSelected(.folder(.inbox)))
+        #expect(!menu.isSelected(.filter(.favourites)))
+        #expect(userSettings.account.inboxSelection == expected)
+        
+        setupViewModel(staticRoomSummaryProvider: index, labels: labels, observeNetworks: true)
+        let restored = deferFulfillment(context.$viewState) { $0.inboxSelection == expected }
+        try await restored.fulfill()
+        #expect(context.viewState.rooms.map(\.id) == ["match"])
+        context.filtersState.clearFilters()
+        context.send(viewAction: .setNetwork(nil))
+        #expect(context.viewState.inboxSelection == SavedInboxFilters(folder: .label(label.id)))
+        #expect(context.viewState.rooms.map(\.id) == ["match", "read", "other"])
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+    }
+    
+    @Test("Menu toggles remove only the active choice and use protocol IDs")
+    func menuToggles() {
+        setupViewModel()
+        #expect(context.viewState.inboxSelection == SavedInboxFilters())
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        context.send(viewAction: .showInbox(.network(.init(id: "one", name: "Origin"))))
+        context.filtersState.activateFilter(.unreads)
+        context.send(viewAction: .showInbox(.filter(.people)))
+        #expect(context.filtersState.activeFilters == [.unreads, .people])
+        context.send(viewAction: .showInbox(.filter(.unreads)))
+        #expect(context.filtersState.activeFilters == [.people])
+        #expect(context.viewState.selectedNetwork?.id == "one")
+        context.send(viewAction: .showInbox(.network(.init(id: "one", name: "Renamed"))))
+        #expect(context.viewState.inboxSelection == SavedInboxFilters(folder: .drafts, filters: ["people"]))
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        #expect(context.viewState.inboxSelection == SavedInboxFilters())
+    }
+    
+    @Test("Menu replaces conflicting categories, skips disabled Low Priority and isolates Invites")
+    func menuConflicts() {
+        userSettings.app.lowPriorityFilterEnabled = false
+        setupViewModel(invites: .rooms)
+        #expect(!context.filtersState.isFiltering)
+        context.send(viewAction: .showInbox(.filter(.favourites)))
+        context.send(viewAction: .showInbox(.filter(.lowPriority)))
+        #expect(context.filtersState.activeFilters == [.favourites])
+        userSettings.app.lowPriorityFilterEnabled = true
+        context.send(viewAction: .showInbox(.filter(.lowPriority)))
+        context.filtersState.activateFilter(.unanswered)
+        context.filtersState.activateFilter(.people)
+        #expect(context.filtersState.activeFilters == [.lowPriority, .unanswered, .people])
+        context.send(viewAction: .showInbox(.filter(.rooms)))
+        #expect(context.filtersState.activeFilters == [.lowPriority, .rooms])
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        context.send(viewAction: .showInbox(.network(.init(id: "one", name: "Origin"))))
+        #expect(context.filtersState.joinedOnly)
+        context.send(viewAction: .showInbox(.filter(.invites)))
+        #expect(context.viewState.inboxSelection == SavedInboxFilters(filters: ["invites"]))
+        #expect(!context.filtersState.joinedOnly)
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        #expect(context.viewState.inboxSelection == SavedInboxFilters(folder: .drafts))
+    }
+    
+    @Test("A Menu choice leaves a Matrix Space without adopting Space pills or another window's saved folder")
+    func spaceMenu() throws {
+        let space = SpaceServiceFilter(room: .mock(id: "space", isSpace: true), level: 0, descendants: ["a"])
+        setupViewModel(spaceFilters: [space])
+        let first = try #require(viewModel)
+        first.context.filtersState.activateFilter(.unreads)
+        first.context.send(viewAction: .spaceFilters)
+        let picker = try #require(first.context.spaceFiltersViewModel)
+        picker.context.send(viewAction: .confirm(space))
+        first.context.filtersState.activateFilter(.people)
+        #expect(first.context.viewState.inboxSelection == nil)
+        setupViewModel()
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        #expect(context.viewState.folder == .drafts)
+        first.context.send(viewAction: .showInbox(.filter(.favourites)))
+        #expect(first.context.viewState.inboxSelection == SavedInboxFilters(filters: ["favourites"]))
+        #expect(context.viewState.inboxSelection == SavedInboxFilters(folder: .drafts, filters: ["unreads"]))
+    }
+    
+    @Test("A window restores its own pending network after another window changes the account preference")
+    func windowRestoration() async throws {
+        var room = RoomSummary.mock(id: "chat", name: "Chat")
+        room.network = ChatNetwork(id: "origin", name: "Origin")
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let index = RoomSummaryProviderMock(.init())
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        userSettings.account.inboxSelection = .init(networkID: "origin")
+        setupViewModel(staticRoomSummaryProvider: index, observeNetworks: true)
+        let first = try #require(viewModel)
+        #expect(first.context.viewState.selectedNetwork == nil)
+        setupViewModel()
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        let arrived = deferFulfillment(first.context.$viewState) { !$0.networks.isEmpty }
+        rooms.send([room])
+        try await arrived.fulfill()
+        #expect(first.context.viewState.selectedNetwork == room.network)
+        #expect(context.viewState.inboxSelection == SavedInboxFilters(folder: .drafts))
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters(folder: .drafts))
+    }
+    
     @Test("Unknown, disabled and incompatible choices are ignored without rewriting saved intent")
     func unavailableChoices() {
         userSettings.app.lowPriorityFilterEnabled = false
@@ -1250,6 +1378,9 @@ extension HomeScreenViewModelTests {
         userSettings.app.lowPriorityFilterEnabled = false
         #expect(!context.filtersState.isFiltering)
         #expect(userSettings.account.inboxSelection?.filters == ["lowPriority"])
+        let menu = InboxMenuScreenViewState(selection: context.viewState.inboxSelection)
+        #expect(!menu.isSelected(.filter(.lowPriority)))
+        #expect(menu.isSelected(.folder(.inbox)))
         userSettings.app.lowPriorityFilterEnabled = true
         #expect(context.filtersState.isFilterActive(.lowPriority))
         userSettings.app.lowPriorityFilterEnabled = false

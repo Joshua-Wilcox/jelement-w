@@ -43,6 +43,9 @@ class ChatsTabFlowCoordinator: FlowCoordinatorProtocol {
     
     private let sidebarNavigationStackCoordinator: NavigationStackCoordinator
     
+    private let inboxSelectionSubject = CurrentValueSubject<SavedInboxFilters?, Never>(nil)
+    var inboxSelectionPublisher: CurrentValuePublisher<SavedInboxFilters?, Never> { inboxSelectionSubject.asCurrentValuePublisher() }
+    
     private let selectedRoomSubject = CurrentValueSubject<String?, Never>(nil)
     
     private let actionsSubject: PassthroughSubject<ChatsTabFlowCoordinatorAction, Never> = .init()
@@ -377,6 +380,9 @@ class ChatsTabFlowCoordinator: FlowCoordinatorProtocol {
                                                          analyticsService: flowParameters.analytics,
                                                          userIndicatorController: flowParameters.userIndicatorController)
         let coordinator = HomeScreenCoordinator(parameters: parameters)
+        coordinator.inboxSelectionPublisher
+            .sink { [weak self] in self?.inboxSelectionSubject.send($0) }
+            .store(in: &cancellables)
         
         coordinator.actions
             .sink { [weak self] action in

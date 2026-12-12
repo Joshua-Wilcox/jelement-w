@@ -28,24 +28,9 @@ struct InboxMenuScreen: View {
             
             Section {
                 ForEach(context.viewState.labelReadError ? [] : context.viewState.labels) { label in
-                    Button {
-                        context.send(viewAction: .show(.folder(.label(label.id))))
-                    } label: {
-                        HStack(spacing: 12) {
-                            InboxLabelIcon(label: label)
-                            Text(label.name)
-                                .foregroundStyle(.compound.textPrimary)
-                            Spacer()
-                            CompoundIcon(\.chevronRight, size: .small, relativeTo: .body)
-                                .foregroundStyle(.compound.iconTertiary)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: JelementStyle.minimumHitSize)
-                        .contentShape(Rectangle())
-                    }
-                    .listRowBackground(Color.compound.bgCanvasDefaultLevel1)
-                    .contextMenu { editLabel(label.id) }
-                    .accessibilityActions { editLabel(label.id) }
+                    shortcut(.folder(.label(label.id)), title: label.name, icon: InboxLabelIcon(label: label))
+                        .contextMenu { editLabel(label.id) }
+                        .accessibilityActions { editLabel(label.id) }
                 }
                 if context.viewState.labelReadError {
                     Text(UntranslatedL10n.screenLabelReadFailedIos)
@@ -64,21 +49,7 @@ struct InboxMenuScreen: View {
             if !context.viewState.networks.isEmpty {
                 Section {
                     ForEach(context.viewState.networks) { network in
-                        Button {
-                            context.send(viewAction: .show(.network(network)))
-                        } label: {
-                            HStack(spacing: 12) {
-                                InboxNetworkBadge(network: network).accessibilityHidden(true)
-                                Text(network.name).foregroundStyle(.compound.textPrimary)
-                                Spacer()
-                                CompoundIcon(\.chevronRight, size: .small, relativeTo: .body)
-                                    .foregroundStyle(.compound.iconTertiary)
-                                    .accessibilityHidden(true)
-                            }
-                            .frame(minHeight: JelementStyle.minimumHitSize)
-                            .contentShape(Rectangle())
-                        }
-                        .listRowBackground(Color.compound.bgCanvasDefaultLevel1)
+                        shortcut(.network(network), title: network.name, icon: InboxNetworkBadge(network: network).accessibilityHidden(true))
                     }
                 } header: {
                     Text(UntranslatedL10n.screenInboxNetworksIos).compoundListSectionHeader()
@@ -106,8 +77,14 @@ struct InboxMenuScreen: View {
     }
     
     private func shortcut(_ destination: InboxDestination, title: String, icon: KeyPath<CompoundIcons, Image>) -> some View {
-        ListRow(label: .default(title: title, icon: icon),
-                kind: .navigationLink { context.send(viewAction: .show(destination)) })
+        shortcut(destination, title: title, icon: CompoundIcon(icon))
+    }
+    
+    private func shortcut(_ destination: InboxDestination, title: String, icon: some View) -> some View {
+        let selected = context.viewState.isSelected(destination)
+        return ListRow(label: .default(title: title, icon: icon, iconAlignment: .center),
+                       kind: .selection(isSelected: selected) { context.send(viewAction: .show(destination)) })
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
     
     private func editLabel(_ id: UUID) -> some View {
@@ -133,8 +110,13 @@ struct InboxMenuScreen_Previews: PreviewProvider, TestablePreview {
     
     private static func content(withLabels: Bool) -> some View {
         let store = InboxLabelStore.inMemory()
-        if withLabels { try? store.save(.init(name: "Trips", roomIDs: ["one", "two"])) }
-        let viewModel = InboxMenuScreenViewModel(parameters: .init(labels: store, supportsArchive: withLabels, appSettings: .volatile()))
+        let label = InboxLabel(name: "Weekend", roomIDs: ["one", "two"])
+        let network = ChatNetwork(id: "origin", name: "Origin")
+        if withLabels { try? store.save(label) }
+        let selection = withLabels ? SavedInboxFilters(folder: .label(label.id), networkID: network.id, filters: ["unreads"]) : SavedInboxFilters()
+        let parameters = InboxMenuScreenCoordinatorParameters(labels: store, supportsArchive: withLabels, appSettings: .volatile(), selectionPublisher: .init(selection))
+        let viewModel = InboxMenuScreenViewModel(parameters: parameters)
+        if withLabels { viewModel.state.networks = [network] }
         return ElementNavigationStack {
             InboxMenuScreen(context: viewModel.context)
         }

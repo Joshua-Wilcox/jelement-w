@@ -160,6 +160,20 @@ struct RoomListFiltersState {
         activeFilters.append(filter)
     }
     
+    mutating func toggleMenuFilter(_ filter: RoomListFilter) -> Bool {
+        if isFilterActive(filter) {
+            deactivateFilter(filter)
+            return true
+        }
+        guard filter != .lowPriority || userSettings.app.lowPriorityFilterEnabled,
+              filter != .mentions || userSettings.app.mentionsFilterEnabled else { return false }
+        for incompatible in filter.incompatibleFilters {
+            deactivateFilter(incompatible)
+        }
+        activateFilter(filter)
+        return true
+    }
+    
     mutating func deactivateFilter(_ filter: RoomListFilter) {
         activeFilters.remove(filter)
     }

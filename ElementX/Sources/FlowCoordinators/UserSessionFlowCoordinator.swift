@@ -109,6 +109,7 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
         
         let spacesSplitCoordinator = NavigationSplitCoordinator(placeholderCoordinator: InboxDetailPlaceholderCoordinator())
         spacesTabFlowCoordinator = SpacesTabFlowCoordinator(navigationSplitCoordinator: spacesSplitCoordinator,
+                                                            inboxSelectionPublisher: chatsTabFlowCoordinator.inboxSelectionPublisher,
                                                             flowParameters: flowParameters)
         spacesTabDetails = .init(tag: HomeTab.spaces,
                                  title: UntranslatedL10n.screenInboxMenuTitleIos,

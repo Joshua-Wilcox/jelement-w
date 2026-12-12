@@ -43,6 +43,10 @@ final class HomeScreenCoordinator: CoordinatorProtocol {
     private let actionsSubject: PassthroughSubject<HomeScreenCoordinatorAction, Never> = .init()
     private var cancellables = Set<AnyCancellable>()
     
+    var inboxSelectionPublisher: AnyPublisher<SavedInboxFilters?, Never> {
+        viewModel.context.$viewState.map(\.inboxSelection).removeDuplicates().eraseToAnyPublisher()
+    }
+    
     var actions: AnyPublisher<HomeScreenCoordinatorAction, Never> {
         actionsSubject.eraseToAnyPublisher()
     }

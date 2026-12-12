@@ -25,6 +25,9 @@ final class InboxMenuScreenViewModel: StateStoreViewModelV2<InboxMenuScreenViewS
                 state.labelReadError = self.labels.hasLoadError
             }
             .store(in: &cancellables)
+        parameters.selectionPublisher
+            .weakAssign(to: \.state.selection, on: self)
+            .store(in: &cancellables)
         parameters.networks?.publisher
             .weakAssign(to: \.state.networks, on: self)
             .store(in: &cancellables)

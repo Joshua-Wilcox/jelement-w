@@ -61,6 +61,7 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
     private let stateMachine: StateMachine<State, Event>
     private var cancellables: Set<AnyCancellable> = []
     
+    private let inboxSelectionPublisher: CurrentValuePublisher<SavedInboxFilters?, Never>
     private let selectedSpaceSubject = CurrentValueSubject<String?, Never>(nil)
     
     private let actionsSubject: PassthroughSubject<SpacesTabFlowCoordinatorAction, Never> = .init()
@@ -68,7 +69,10 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
         actionsSubject.eraseToAnyPublisher()
     }
     
-    init(navigationSplitCoordinator: NavigationSplitCoordinator, flowParameters: CommonFlowParameters) {
+    init(navigationSplitCoordinator: NavigationSplitCoordinator,
+         inboxSelectionPublisher: CurrentValuePublisher<SavedInboxFilters?, Never>,
+         flowParameters: CommonFlowParameters) {
+        self.inboxSelectionPublisher = inboxSelectionPublisher
         userSession = flowParameters.userSession
         self.navigationSplitCoordinator = navigationSplitCoordinator
         self.flowParameters = flowParameters
@@ -166,7 +170,8 @@ class SpacesTabFlowCoordinator: FlowCoordinatorProtocol {
         let coordinator = InboxMenuScreenCoordinator(parameters: .init(labels: userSession.inboxLabels,
                                                                        supportsArchive: userSession.clientProxy.beeperInbox != nil,
                                                                        appSettings: userSession.userSettings.app,
-                                                                       networks: userSession.inboxNetworks))
+                                                                       networks: userSession.inboxNetworks,
+                                                                       selectionPublisher: inboxSelectionPublisher))
         coordinator.actionsPublisher.sink { [weak self] action in
             guard let self else { return }
             switch action {

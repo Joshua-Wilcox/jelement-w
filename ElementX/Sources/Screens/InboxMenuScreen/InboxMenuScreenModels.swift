@@ -70,12 +70,30 @@ struct InboxLabelRequest {
     var roomIDs: Set<String> = []
 }
 
+extension HomeScreenViewState {
+    var inboxSelection: SavedInboxFilters? {
+        guard selectedSpaceFilter == nil else { return nil }
+        return SavedInboxFilters(folder: folder, networkID: selectedNetwork?.id, filters: bindings.filtersState.activeFilters.map(\.rawValue))
+    }
+}
+
 struct InboxMenuScreenViewState: BindableState {
     var labels: [InboxLabel] = []
     var networks: [ChatNetwork] = []
     var labelReadError = false
     var supportsArchive = false
     var lowPriorityEnabled = false
+    var selection: SavedInboxFilters?
+    
+    func isSelected(_ destination: InboxDestination) -> Bool {
+        guard let selection else { return false }
+        switch destination {
+        case .folder(.inbox): return selection == SavedInboxFilters()
+        case .folder(let folder): return selection.folder == folder
+        case .network(let network): return selection.networkID == network.id
+        case .filter(let filter): return selection.filters.contains(filter.rawValue)
+        }
+    }
 }
 
 enum InboxMenuScreenViewAction {

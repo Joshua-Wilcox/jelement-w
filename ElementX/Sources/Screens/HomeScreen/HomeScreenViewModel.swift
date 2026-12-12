@@ -46,6 +46,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private var indexedPins: [HomeScreenRoom] = []
     private var hadVisibleRooms = false
     
+    // Other windows can change the launch preference while this window is awaiting metadata.
+    private var savedSelection: SavedInboxFilters?
     private var applyingSelection = false
     private var usingIndex = false
     private var shouldUseIndex: Bool {
@@ -80,6 +82,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         self.analyticsService = analyticsService
         self.bugReportService = bugReportService
         userSettings = userSession.userSettings
+        savedSelection = userSession.userSettings.account.inboxSelection
         self.userIndicatorController = userIndicatorController
         
         spaceFilterSubject = CurrentValueSubject<SpaceServiceFilter?, Never>(nil)
@@ -212,7 +215,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             }
             .store(in: &cancellables)
         observeFolders()
-        if userSettings.account.inboxSelection != nil { restoreInbox() }
+        if savedSelection != nil { restoreInbox() }
         observeNetworks()
         observeFilterSelection()
         if let service = userSession.clientProxy.inboxTyping, let mainContentVisiblePublisher {
@@ -399,7 +402,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                     next.bindings.filtersState.deactivateFilter(.lowPriority)
                     applySelection(next)
                 } else if isEnabled, state.selectedSpaceFilter == nil,
-                          userSettings.account.inboxSelection?.filters.contains(RoomListFilter.lowPriority.rawValue) == true {
+                          savedSelection?.filters.contains(RoomListFilter.lowPriority.rawValue) == true {
                     restoreInbox()
                 } else if usingIndex {
                     updateRooms()
@@ -432,7 +435,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func restoreInbox() {
-        let selection = userSettings.account.inboxSelection ?? SavedInboxFilters()
+        let selection = savedSelection ?? SavedInboxFilters()
         var next = state
         next.selectedSpaceFilter = nil
         next.folder = selection.folder
@@ -472,9 +475,8 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func saveSelection(_ next: HomeScreenViewState) {
-        userSettings.account.inboxSelection = SavedInboxFilters(folder: next.folder,
-                                                                networkID: next.selectedNetwork?.id,
-                                                                filters: next.bindings.filtersState.activeFilters.map(\.rawValue))
+        savedSelection = next.inboxSelection
+        userSettings.account.inboxSelection = savedSelection
     }
     
     private func applySelection(_ next: HomeScreenViewState) {
@@ -491,7 +493,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 state.networks = networks
                 // A partial catalog cannot disprove a saved ID. Recheck intent after every explicit choice.
                 guard state.selectedSpaceFilter == nil,
-                      let id = state.selectedNetwork?.id ?? userSettings.account.inboxSelection?.networkID,
+                      let id = state.selectedNetwork?.id ?? savedSelection?.networkID,
                       let network = networks.first(where: { $0.id == id }),
                       network != state.selectedNetwork else { return }
                 var next = state
@@ -560,20 +562,28 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         var next = state
         next.bindings.isSearchFieldFocused = false
         next.bindings.searchQuery = ""
-        next.bindings.filtersState.clearFilters()
-        next.selectedSpaceFilter = nil
-        next.selectedNetwork = nil
+        if next.selectedSpaceFilter != nil {
+            next.selectedSpaceFilter = nil
+            next.bindings.filtersState.clearFilters()
+        }
         switch destination {
         case .folder(let folder):
             next.folder = folder
+            if folder == .inbox {
+                next.selectedNetwork = nil
+                next.bindings.filtersState.clearFilters()
+            }
         case .network(let network):
-            next.folder = .inbox
-            next.selectedNetwork = network
+            next.selectedNetwork = next.selectedNetwork?.id == network.id ? nil : network
         case .filter(let filter):
-            next.folder = .inbox
-            next.bindings.filtersState.activateFilter(filter)
+            if filter == .invites {
+                next.folder = .inbox
+                next.selectedNetwork = nil
+            }
+            guard next.bindings.filtersState.toggleMenuFilter(filter) else { return }
         }
         next.bindings.filtersState.joinedOnly = next.inFolder
+        if next.inFolder { next.bindings.filtersState.deactivateFilter(.invites) }
         if spaceFilterSubject.value != nil { spaceFilterSubject.send(nil) }
         saveSelection(next)
         applySelection(next)
@@ -714,7 +724,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 guard let self else { return }
                 state.bindings.filtersState.hasInvites = hasInvites
                 guard hasInvites != false, state.selectedSpaceFilter == nil, !state.bindings.filtersState.isFiltering,
-                      let saved = userSettings.account.inboxSelection, saved.folder == .inbox, saved.networkID == nil,
+                      let saved = savedSelection, saved.folder == .inbox, saved.networkID == nil,
                       saved.filters.contains(RoomListFilter.invites.rawValue) else { return }
                 restoreInbox()
             }

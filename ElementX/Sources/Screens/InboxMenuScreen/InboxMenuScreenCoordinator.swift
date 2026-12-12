@@ -13,6 +13,7 @@ struct InboxMenuScreenCoordinatorParameters {
     let supportsArchive: Bool
     let appSettings: AppSettings
     var networks: InboxNetworkCatalog?
+    var selectionPublisher: CurrentValuePublisher<SavedInboxFilters?, Never> = .init(nil)
 }
 
 final class InboxMenuScreenCoordinator: CoordinatorProtocol {
