@@ -149,3 +149,13 @@
 
 "action_show_transcript_ios" = "Show transcript";
 "action_hide_transcript_ios" = "Hide transcript";
+
+"screen_bookmarks_title_ios" = "Bookmarks";
+"screen_bookmarks_local_ios" = "On this device";
+"screen_bookmarks_empty_ios" = "No bookmarks yet";
+"screen_bookmarks_unavailable_ios" = "Chat unavailable";
+"screen_bookmarks_error_load_ios" = "Couldn’t load bookmarks.";
+"screen_bookmarks_error_remove_ios" = "Couldn’t remove this bookmark. Please try again.";
+"action_remove_bookmark_ios" = "Remove bookmark";
+// Localazy: change %1$@ -> %1$s
+"screen_bookmarks_saved_ios" = "Saved %1$@";
