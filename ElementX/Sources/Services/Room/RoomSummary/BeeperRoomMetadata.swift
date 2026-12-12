@@ -45,6 +45,17 @@ nonisolated struct BeeperRoomMetadata {
     private var rooms: [String: RoomState] = [:]
     private var directTargets: [String: Set<String>] = [:]
     
+    mutating func retainJoinedRooms(_ ids: Set<String>) {
+        discardRooms(Set(rooms.keys).union(directTargets.keys).subtracting(ids))
+    }
+    
+    mutating func discardRooms(_ ids: Set<String>) {
+        for id in ids {
+            rooms[id] = nil
+            directTargets[id] = nil
+        }
+    }
+    
     mutating func apply(_ response: Response, ownUserID: String) -> [String: BeeperRoomPresentation] {
         if let direct = response.accountData?.events.last(where: { $0.type == "m.direct" })?.content.direct {
             directTargets.removeAll(keepingCapacity: true)
@@ -55,9 +66,7 @@ nonisolated struct BeeperRoomMetadata {
             }
         }
         
-        for roomID in (response.rooms?.leave ?? [:]).keys {
-            rooms.removeValue(forKey: roomID)
-        }
+        discardRooms(Set((response.rooms?.leave ?? [:]).keys))
         for (roomID, room) in response.rooms?.join ?? [:] {
             for event in (room.state?.events ?? []) + (room.timeline?.events ?? []) {
                 guard let key = event.stateKey else { continue }

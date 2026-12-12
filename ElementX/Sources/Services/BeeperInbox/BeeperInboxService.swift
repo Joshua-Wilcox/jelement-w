@@ -14,6 +14,7 @@ protocol BeeperInboxServiceProtocol {
 }
 
 final class BeeperInboxService: BeeperInboxServiceProtocol {
+    typealias Present = @MainActor ([String: BeeperRoomPresentation]) -> Void
     typealias Decrypt = (String, String) async -> Bool?
     
     private struct Cache: Codable {
@@ -37,9 +38,12 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     private var proofs: [BeeperInboxMessageProof] = []
     private let retryDelay: () async throws -> Void
     private let refreshInterval: Duration
+    private let bootstrapDelay: Duration
     private var nextRefresh: ContinuousClock.Instant?
     private var metadata = BeeperRoomMetadata()
+    private var publishedMetadata: [String: BeeperRoomPresentation] = [:]
     private var needsBootstrap = true
+    private var pendingRosters = Set<String>()
     private var latestAnchor: String?
     private var coveredAnchor: String?
     private var sdkGeneration = 0
@@ -66,11 +70,12 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     
     private var isCurrent: Bool { active && coveredAnchor != nil && coveredAnchor == latestAnchor }
     
-    init(transport: BeeperInboxTransport, cacheURL: URL?, refreshInterval: Duration = .seconds(10),
+    init(transport: BeeperInboxTransport, cacheURL: URL?, refreshInterval: Duration = .seconds(10), bootstrapDelay: Duration = .milliseconds(500),
          now: @escaping () -> ContinuousClock.Instant = { .now }, retryDelay: @escaping () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }, decrypt: @escaping Decrypt) {
         self.transport = transport
         self.cacheURL = cacheURL
         self.refreshInterval = refreshInterval
+        self.bootstrapDelay = bootstrapDelay
         self.now = now
         self.retryDelay = retryDelay
         self.decrypt = decrypt
@@ -107,6 +112,9 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     func start() {
         guard !active else { return }
         active = true
+        metadata = BeeperRoomMetadata()
+        publishedMetadata.removeAll()
+        pendingRosters.removeAll()
         needsBootstrap = true
         nextRefresh = nil
         latestAnchor = nil
@@ -174,8 +182,17 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
     
-    func sync(anchors: AsyncStream<String>, present: ([String: BeeperRoomPresentation]) -> Void) async {
+    func sync(anchors: AsyncStream<String>, present: Present) async {
         let currentSession = session
+        // The SDK may not have produced a position yet. Never use the presentation token for archive coverage.
+        while active, session == currentSession, !Task.isCancelled, latestAnchor == nil, needsBootstrap {
+            do {
+                try await bootstrapMetadata(present: present)
+            } catch {
+                guard active, session == currentSession, !Task.isCancelled, latestAnchor == nil else { break }
+                do { try await retryDelay() } catch { return }
+            }
+        }
         for await anchor in anchors {
             guard session == currentSession, active, !Task.isCancelled else { return }
             guard latestAnchor == anchor, coveredAnchor != anchor || needsBootstrap else { continue }
@@ -183,47 +200,112 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         }
     }
     
-    private func synchronize(_ anchor: String, present: ([String: BeeperRoomPresentation]) -> Void) async {
+    private func synchronize(_ anchor: String, present: Present) async {
         let currentSession = session
         let generation = sdkGeneration
         var retryUnchanged = true
         while active, session == currentSession, !Task.isCancelled, latestAnchor == anchor {
             do {
-                try await bootstrapMetadata(present: present)
                 let since = rejectedCursor == nil ? cache.projection.checkpoint : nil
+                if needsBootstrap, since != nil { try await bootstrapMetadata(present: present) }
                 let started = revision
-                let batch = try await fetch(since: since)
+                let readGeneration = sdkGeneration
+                let batch = try await fetchArchive(since: since, present: present)
+                // The delayed state request may have been unwinding since the archive response was checked.
+                try validateSession(currentSession)
                 let coverage = BeeperSyncCoverage(since: since, sdkAnchor: anchor, response: batch.response.nextBatch)
-                if rejectedCursor != nil {
-                    for id in cache.projection.rooms.keys { cache.projection.rooms[id]?.resetHistory() }
+                // Initial reads can complete partial bridge state even while the archive barrier is unavailable.
+                if since == nil || coverage == .covered {
+                    applyMetadata(batch, snapshot: since == nil && (coverage == .covered || rejectedCursor != nil),
+                                  generation: readGeneration, present: present)
                 }
-                if rejectedCursor != nil, coverage != .covered {
-                    replaceInvalidCursor(with: batch, started: started, present: present)
-                    if rejectedCursor == anchor { return }
+                if let rejectedCursor {
+                    replaceInvalidCursor(with: batch, coverage: coverage, started: started)
+                    if coverage != .covered, rejectedCursor == anchor { return }
                 }
                 if coverage == .retry, retryUnchanged {
                     retryUnchanged = false
                     try await retryDelay()
                     continue
                 }
-                try await project(batch, coverage: coverage, anchor: anchor, since: since, started: started, present: present)
+                try await project(batch, coverage: coverage, anchor: anchor, since: since, started: started, generation: readGeneration, present: present)
                 try await finishSync(at: anchor, generation: generation, session: currentSession)
                 return
             } catch BeeperInboxTransport.SyncError.rejectedCursor(let token) {
                 rejectedCursor = token
             } catch {
-                guard !Task.isCancelled, session == currentSession else { return }
+                guard active, !Task.isCancelled, session == currentSession else { return }
                 do { try await retryDelay() } catch { return }
             }
         }
     }
     
-    private func bootstrapMetadata(present: ([String: BeeperRoomPresentation]) -> Void) async throws {
-        guard needsBootstrap, rejectedCursor == nil, cache.projection.checkpoint != nil else { return }
-        let initial = try await fetch(since: nil)
-        metadata = BeeperRoomMetadata()
-        present(metadata.apply(initial.response, ownUserID: transport.scope.userID))
-        needsBootstrap = false
+    private func bootstrapMetadata(present: Present) async throws {
+        let currentSession = session
+        // One immediate retry covers a racing initial sync. Continuous activity must not starve Archive.
+        for _ in 0..<2 {
+            guard active, session == currentSession, needsBootstrap, !Task.isCancelled else { return }
+            let generation = sdkGeneration
+            let initial = try await fetch(since: nil, filter: BeeperInboxBatch.presentationFilter)
+            guard needsBootstrap else { return }
+            applyMetadata(initial, snapshot: true, generation: generation, present: present)
+        }
+    }
+    
+    private func fetchArchive(since: String?, present: Present) async throws -> BeeperInboxBatch {
+        guard needsBootstrap, since == nil else { return try await fetch(since: since) }
+        let currentSession = session
+        do {
+            // Allow a fast archive response to supply identities without issuing another request.
+            async let _: Void = delayedBootstrap(session: currentSession, present: present)
+            return try await fetch(since: nil)
+        } catch {
+            if needsBootstrap, active, currentSession == session, !Task.isCancelled {
+                try? await bootstrapMetadata(present: present)
+            }
+            throw error
+        }
+    }
+    
+    private func delayedBootstrap(session: Int, present: Present) async {
+        do {
+            try await Task.sleep(for: bootstrapDelay)
+            while active, self.session == session, needsBootstrap, !Task.isCancelled {
+                do {
+                    try await bootstrapMetadata(present: present)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // A transient state failure must not make identity wait for the archive response.
+                }
+                guard active, self.session == session, needsBootstrap, !Task.isCancelled else { return }
+                try await retryDelay()
+            }
+        } catch { }
+    }
+    
+    private func applyMetadata(_ batch: BeeperInboxBatch, snapshot: Bool, generation: Int, present: Present) {
+        if snapshot { metadata.retainJoinedRooms(batch.joinedRoomIDs) }
+        var presentations = metadata.apply(batch.response, ownUserID: transport.scope.userID)
+        // SDK callbacks also report messages and receipts. Only a new, overtaken identity needs another snapshot.
+        let stale = Set(changedRooms.compactMap { id, updated -> String? in
+            guard updated > generation, case .direct(let peer) = presentations[id]?.kind,
+                  publishedMetadata[id]?.kind != .direct(peer) else { return nil }
+            return id
+        })
+        // An empty room entry in a filtered barrier is not evidence of current membership.
+        pendingRosters = pendingRosters.filter { id in
+            if (changedRooms[id] ?? 0) > generation { return true }
+            if batch.response.rooms?.leave?[id] != nil || (snapshot && !batch.joinedRoomIDs.contains(id)) { return false }
+            guard snapshot, let room = batch.response.rooms?.join?[id] else { return true }
+            return room.state?.events.contains { $0.type == "m.room.member" && $0.stateKey == transport.scope.userID && $0.content.membership == "join" } != true
+        }
+        pendingRosters.formUnion(stale)
+        metadata.discardRooms(pendingRosters)
+        for id in pendingRosters { presentations[id] = nil }
+        needsBootstrap = !pendingRosters.isEmpty
+        publishedMetadata = presentations
+        present(presentations)
     }
     
     private func finishSync(at anchor: String, generation: Int, session: Int) async throws {
@@ -231,9 +313,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             _ = try await readMarker(id)
             racedMarkerReads.remove(id)
         }
-        try Task.checkCancellation()
-        guard active, self.session == session else { throw CancellationError() }
-        needsBootstrap = false
+        try validateSession(session)
         for proof in proofs { apply(proof) }
         cache.projection.checkpoint = anchor
         coveredAnchor = anchor
@@ -243,22 +323,19 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         scheduleReconciliation()
     }
     
-    private func replaceInvalidCursor(with batch: BeeperInboxBatch, started: Int, present: ([String: BeeperRoomPresentation]) -> Void) {
+    private func replaceInvalidCursor(with batch: BeeperInboxBatch, coverage: BeeperSyncCoverage, started: Int) {
+        for id in cache.projection.rooms.keys { cache.projection.rooms[id]?.resetHistory() }
+        guard coverage != .covered else { return }
         accept(batch, since: nil, snapshot: true, started: started, potentiallyAhead: true)
-        metadata = BeeperRoomMetadata()
-        present(metadata.apply(batch.response, ownUserID: transport.scope.userID))
         cache.projection.checkpoint = nil
         coveredAnchor = nil
-        needsBootstrap = false
         publish()
     }
     
     private func project(_ batch: BeeperInboxBatch, coverage: BeeperSyncCoverage, anchor: String, since: String?, started: Int,
-                         present: ([String: BeeperRoomPresentation]) -> Void) async throws {
+                         generation: Int, present: Present) async throws {
         if coverage == .covered {
             accept(batch, since: since, snapshot: since == nil, started: started)
-            if since == nil { metadata = BeeperRoomMetadata() }
-            present(metadata.apply(batch.response, ownUserID: transport.scope.userID))
             return
         }
         
@@ -284,14 +361,14 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             // Full-state timelines start at the supplied SDK position. Preserve the missing interval separately.
             cache.projection.rooms[id]?.enqueue(.init(from: anchor, to: since))
         }
-        if changed == nil { metadata = BeeperRoomMetadata() }
-        _ = metadata.apply(batch.response, ownUserID: transport.scope.userID)
-        present(metadata.apply(barrier.response, ownUserID: transport.scope.userID))
+        // A sparse barrier can still depend on the earlier delta. Validate the combined result against the older read.
+        if since != nil { _ = metadata.apply(batch.response, ownUserID: transport.scope.userID) }
+        applyMetadata(barrier, snapshot: true, generation: generation, present: present)
     }
     
-    private func fetch(since: String?, refreshFilter: String? = nil) async throws -> BeeperInboxBatch {
+    private func fetch(since: String?, filter: String = BeeperRoomMetadata.syncFilter, refreshFilter: String? = nil) async throws -> BeeperInboxBatch {
         let currentSession = session
-        var query = [URLQueryItem(name: "filter", value: refreshFilter ?? BeeperRoomMetadata.syncFilter), .init(name: "timeout", value: "0"), .init(name: "set_presence", value: "offline")]
+        var query = [URLQueryItem(name: "filter", value: refreshFilter ?? filter), .init(name: "timeout", value: "0"), .init(name: "set_presence", value: "offline")]
         if let since { query.append(.init(name: "since", value: since)) }
         if refreshFilter != nil {
             let clock = ContinuousClock()
@@ -301,9 +378,13 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             query.append(.init(name: "full_state", value: "true"))
         }
         let data = try await transport.request(.sync, query: query)
-        try Task.checkCancellation()
-        guard active, session == currentSession else { throw CancellationError() }
+        try validateSession(currentSession)
         return try JSONDecoder().decode(BeeperInboxBatch.self, from: data)
+    }
+    
+    private func validateSession(_ expected: Int) throws {
+        try Task.checkCancellation()
+        guard active, session == expected else { throw CancellationError() }
     }
     
     private func accept(_ batch: BeeperInboxBatch, since: String?, snapshot: Bool, started: Int, timelineRooms: Set<String>? = nil, potentiallyAhead: Bool = false) {

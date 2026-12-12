@@ -41,6 +41,16 @@ nonisolated struct BeeperInboxBatch: Decodable {
         }
     }
     
+    static var presentationFilter: String {
+        get throws {
+            var filter = try JSONDecoder().decode(Filter.self, from: Data(BeeperRoomMetadata.syncFilter.utf8))
+            filter.room.accountData.types = []
+            filter.room.timeline.types = filter.room.state.types
+            filter.room.timeline.limit = 20
+            return try filter.encoded()
+        }
+    }
+    
     static func refreshFilter(changedRooms: Set<String>?) throws -> String {
         var filter = try JSONDecoder().decode(Filter.self, from: Data(BeeperRoomMetadata.syncFilter.utf8))
         filter.accountData.types.append("m.push_rules")
@@ -50,8 +60,7 @@ nonisolated struct BeeperInboxBatch: Decodable {
             filter.room.state.rooms = rooms
             filter.room.timeline.rooms = rooms
         }
-        guard let json = try String(data: JSONEncoder().encode(filter), encoding: .utf8) else { throw BeeperInboxError.unavailable }
-        return json
+        return try filter.encoded()
     }
     
     private struct Filter: Codable {
@@ -60,6 +69,11 @@ nonisolated struct BeeperInboxBatch: Decodable {
         var room: Room
         
         enum CodingKeys: String, CodingKey { case presence, room, accountData = "account_data" }
+        
+        func encoded() throws -> String {
+            guard let json = try String(data: JSONEncoder().encode(self), encoding: .utf8) else { throw BeeperInboxError.unavailable }
+            return json
+        }
         
         struct Room: Codable {
             var state, timeline, accountData, ephemeral: Events

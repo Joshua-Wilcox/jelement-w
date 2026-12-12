@@ -279,7 +279,9 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Remember selections | [#38](https://github.com/Joshua-Wilcox/jelement-w/pull/38) merged `be8089a01`, head `4d4d95944` | [Acceptance](beeper-research/inbox-restoration.md). 494 cases in 34 suites and three UI cases. Checked light, dark and large text. |
 | Select Chats | [#39](https://github.com/Joshua-Wilcox/jelement-w/pull/39) merged `f68f654f9`, head `26fa19171` | [Evidence](beeper-research/select-chats.md). 508 unit cases in 36 suites and seven UI runs. Includes a fix for dynamic colour resolution off the main actor. |
 | Visible typing | [#45](https://github.com/Joshua-Wilcox/jelement-w/pull/45) merged `fa8f8dd0b`, head `06456f4a1` | [Typing, screenshots and privacy](beeper-research/typing.md). 685 iOS cases, pin ordering and network/label intersection, typing in three appearances and the accessibility audit passed. Verify real bridge timing, iPad lock behaviour and power consumption. |
-| Local room search | In acceptance | [Scope, navigation and screenshots](../Tools/SDKPatches/BeeperFLOE/room-search.md). 30 Rust cases and 18 preparation tests passed. Original 733 iOS unit cases and the three mock iPhone flows in light, dark and accessibility text passed with the same Swift API. Repeat against the final compiled patch. |
+| Local room search | [#47](https://github.com/Joshua-Wilcox/jelement-w/pull/47) merged `b57173f34`, head `bae351061` | [Scope, navigation and screenshots](../Tools/SDKPatches/BeeperFLOE/room-search.md). 30 Rust cases, 18 preparation tests, 733 iOS unit cases and five search and Chat Info flows passed on the final compiled patch. Check live backfill on a device. |
+| Disk reserve | [#49](https://github.com/Joshua-Wilcox/jelement-w/pull/49) merged `72268e83b` | [Recovery and limits](#workspace-storage). Four Python tests cover preflight and estimation. Use the guard for each build and agent wave. |
+| Bridge identity | [#48](https://github.com/Joshua-Wilcox/jelement-w/pull/48) startup | [Evidence and reproduction](beeper-research/bridge-dms.md). First restore identity before Archive has confirmed its checkpoint. Then test the exact self, bot and recipient roster across legacy bridge versions, both filters and the chat header. |
 | Chat Info | [#46](https://github.com/Joshua-Wilcox/jelement-w/pull/46) merged `5529d0979`, head `e1e59024c` | [Shortcuts, labels and cached pin counts](beeper-research/chat-info.md). 704 unit cases, both member navigation routes, label assignment, Archive, Low Priority and pinned messages. Check ownership on real bridged chats. |
 | Bookmarks | In development | S35 and S42 confirm private sync, long press, Search and Chat Info. No public schema found. Keep IDs and save time on this device, display only current previews, and open originals on request. |
 | Preview icons | Source candidate | S44 confirms icons on pins. Verify glyphs for ordinary previews, caption layout and accessibility. |
@@ -351,6 +353,17 @@ No credential is currently required for independent implementation. Keep unanswe
 - CI secrets/runner configuration remain outside product implementation; record normal Tests package-resolution failure and unavailable Enterprise/Codecov tokens. No credentials in logs or documents.
 - Unknown shared bookmark/customization/reminder/draft/label/merge semantics and bridged new-chat APIs remain work, not shipped parity. Send Later requires originating device running/online; no silent background-delivery promise.
 
+## Phone delivery · 12 December 2026
+
+At 18:10 UTC, installed the latest merged `origin/beeper-ux/integration` at `5529d097972a3c20e7715ef9577ad64f0c24868c` (through [#46](https://github.com/Joshua-Wilcox/jelement-w/pull/46)) on the paired iPhone 15 Pro Max running iOS 27.2. This supersedes the 11 December phone checkpoint. The installed build is ElementX Debug 26.12.0 (1), `com.joshwilcox.elementx`. Future integration changes need a new installation.
+
+- Exported the exact commit with `git archive`, omitting snapshot reference PNGs. Used that tree’s own XcodeGen project, resolved packages and the matching local bounded-media FLOE SDK. Its preparation verifier passed for arm64 device and simulator. The development checkout kept its separate search SDK and its staged and unstaged edits.
+- Ran `xcodebuild` for the ElementX scheme, Debug, generic iOS device, existing signing and entitlements, with isolated Derived Data. Verified the app with `codesign --verify --deep --strict`. After reconnecting over USB, `devicectl device install app` succeeded. A separate `device info apps --bundle-id` query matched the device, installation URL, bundle ID, version and build number. No uninstall, launch, real account inspection or live chat test.
+- This build includes the pin grid, local labels, Menu, network and Unanswered filters, swipe actions, multi-selection, archive and drafts, the blue conversation and composer styling, linked replies, voice synthesis, video posters, visible typing and Chat Info. Scoped search, local label rearrangement and subsequent changes are outside this installation.
+- To reproduce it, export the commit into an empty path, link the SDK matching **that commit’s** manifest as `matrix-rust-components-swift`, verify both slices and run `xcodegen` there. Use the [build recipe](beeper-research/worktree-pilot.md) with `-destination 'generic/platform=iOS'` and a dedicated Derived Data path. Always rebuild from source if temporary caches have gone. Keep device identifiers, signing output and installation receipts local.
+
+The following device report concerns the #46 installation. Bridged conversations with one recipient, the signed-in account and a bridge bot appeared under Groups with a generated three-person name. Direct chats incorrectly appeared empty. No account messages or live Matrix state were inspected. Validate both cold and resumed launches after installing the [bridge identity repair](beeper-research/bridge-dms.md).
+
 ## Historical phone checkpoint — 11 December 2026
 
 The user explicitly paused wider delivery. No new agents or features are authorized until resumed. All delegates stopped; completed archive/draft repair commits are preserved. The final relation-classification research was interrupted cleanly with no uncommitted work.
@@ -376,7 +389,7 @@ Useful scratch and evidence are committed on origin/beeper-ux/inbox-presentation
 4. Restore build caches if absent: follow worktree-pilot.md, link/verify the persistent local FLOE SDK, then regenerate the project. Reuse one build slot. Do not assume /private/tmp products still exist.
 5. Resume the broader goal only on user instruction. Never merge develop or push upstream; integration currently contains research only, and held features remain excluded.
 
-### Phone delivery verified
+### Previous delivery verified on 11 December
 
 `ElementX`, Debug, iOS device build succeeded at phone branch commit11c3557b2f4690d54c586a9988b85ca54251aa79 using the verified local FLOE device slice and unchanged signing. Installed successfully on Josh’s iPhone15ProMax, bundle com.joshwilcox.elementx. The retry used the program DerivedData/SourcePackages after the older cache failed stale YbridOgg/YbridOpus module resolution. App launch was requested without console capture. All simulators were shut down. Device build success is not a claim of live cross-client behavior or a passing combined unit run.
 
