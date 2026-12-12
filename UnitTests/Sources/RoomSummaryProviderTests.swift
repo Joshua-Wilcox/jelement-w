@@ -6,6 +6,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import Combine
 @testable import ElementX
 import Foundation
 import MatrixRustSDK
@@ -41,7 +42,7 @@ struct RoomSummaryProviderTests {
     @Test("Joined-only providers append the joined filter to default and search filters")
     mutating func joinedRoomsOnlyRustFilters() {
         // Given a new room provider that only includes joined rooms.
-        setupProvider(includesOnlyJoinedRooms: true)
+        setupProvider(isLowPriorityFilterEnabled: true, scope: .joinedRooms)
         
         // Then the joined filter should be added to the default Rust filters.
         #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [.joined]))
@@ -75,7 +76,7 @@ struct RoomSummaryProviderTests {
         // Then the default Rust filters should include the non-low priority filter,
         // so that low priority rooms are hidden from the top of the room list.
         #expect(dynamicEntriesController.setFilterKindCallsCount == 1)
-        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [.nonLowPriority]))
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [.any(filters: [.nonLowPriority, .invite])]))
         
         // When setting the low priority filter.
         roomSummaryProvider.setFilter(.all(filters: [.lowPriority]))
@@ -89,7 +90,91 @@ struct RoomSummaryProviderTests {
         
         // Then the filter should be combined with the non-low priority filter.
         #expect(dynamicEntriesController.setFilterKindCallsCount == 3)
-        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [.all(filters: [.category(expect: .group), .joined])] + baseFilters + [.nonLowPriority]))
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [.all(filters: [.category(expect: .group), .joined])] + baseFilters + [.any(filters: [.nonLowPriority, .invite])]))
+    }
+    
+    @Test("Low Priority does not exclude retained-tag invitations or knocks discovered in the full index")
+    mutating func retainedTagsOnJoinRequests() async throws {
+        setupProvider(isLowPriorityFilterEnabled: true, scope: .fullIndex, roomListPageSize: .max)
+        let index = try #require(roomSummaryProvider)
+        let indexListener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let loaded = deferFulfillment(index.roomListPublisher) { $0.count == 2 }
+        indexListener.onUpdate(roomEntriesUpdate: [.append(values: [room(id: "!invite:test", isLowPriority: true, membership: .invited),
+                                                                    room(id: "!knock:test", isLowPriority: true, membership: .knocked)])])
+        _ = try await loaded.fulfill()
+        #expect(index.roomListPublisher.value.allSatisfy { $0.isLowPriority })
+        
+        setupProvider(isLowPriorityFilterEnabled: true)
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        roomSummaryProvider.configureLocalContacts(store: LocalContactStore(file: file), ownUserID: "@me:test", searchIndex: index)
+        let priority = RoomListEntriesDynamicFilterKind.any(filters: [.nonLowPriority, .invite, .identifiers(identifiers: ["!knock:test"])])
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters + [priority]))
+        
+        roomSummaryProvider.setFilter(.all(filters: [.invites]))
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [.invite] + baseFilters + [priority]))
+    }
+    
+    @Test("A low priority chat in the full index can be found by its local contact name")
+    mutating func lowPriorityContactSearch() async throws {
+        setupProvider(isLowPriorityFilterEnabled: true, scope: .fullIndex, roomListPageSize: .max)
+        let index = try #require(roomSummaryProvider)
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: baseFilters))
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = LocalContactStore(file: file)
+        let contact = UserProfile(userID: "@peer:test", displayName: "Bridge name")
+        let roomID = "!quiet:test"
+        index.configureLocalContacts(store: store, ownUserID: "@me:test")
+        index.setBeeperPresentations([roomID: .direct(contact)])
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let loaded = deferFulfillment(index.roomListPublisher) { $0.count == 1 }
+        listener.onUpdate(roomEntriesUpdate: [.pushBack(value: room(id: roomID, isLowPriority: true, notificationMode: .mute))])
+        let summary = try #require(try await loaded.fulfill().first)
+        let row = HomeScreenRoom(summary: summary)
+        #expect(row.isLowPriority)
+        #expect(row.badges.isMuteShown)
+        
+        setupProvider(isLowPriorityFilterEnabled: true, scope: .joinedRooms)
+        roomSummaryProvider.configureLocalContacts(store: store, ownUserID: "@me:test", searchIndex: index)
+        roomSummaryProvider.setFilter(.search(query: "Nickname"))
+        let byName = RoomListEntriesDynamicFilterKind.normalizedMatchRoomName(pattern: "Nickname")
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [byName] + baseFilters + [.joined]))
+        
+        try store.save(name: "Nickname", photo: nil, for: contact.id)
+        let byNameOrID = RoomListEntriesDynamicFilterKind.any(filters: [byName, .identifiers(identifiers: [roomID])])
+        #expect(dynamicEntriesController.setFilterKindReceivedInvocations.last == .all(filters: [byNameOrID] + baseFilters + [.joined]))
+        #expect(index.roomListPublisher.value.first?.name == "Nickname")
+    }
+    
+    @Test("List diffs received during a notification refresh apply to the rebuilt list in order")
+    mutating func notificationRefreshDuringRemoval() async throws {
+        let settings = NotificationSettingsProxyMockConfiguration()
+        setupProvider(notificationSettings: settings)
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let oldRoom = room(id: "!old:test")
+        let loaded = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == 1 }
+        listener.onUpdate(roomEntriesUpdate: [.pushBack(value: oldRoom)])
+        try await loaded.fulfill()
+        
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let info = try #require(oldRoom.roomInfoReturnValue)
+        oldRoom.roomInfoClosure = {
+            signal.yield()
+            signal.finish()
+            _ = try await deferFulfillment(release) { true }.fulfill()
+            return info
+        }
+        let entered = deferFulfillment(started) { true }
+        settings.callback.send(.settingsDidChange) // Initial settings notification is ignored.
+        settings.callback.send(.settingsDidChange)
+        try await entered.fulfill()
+        let publications = deferFulfillment(roomSummaryProvider.roomListPublisher.dropFirst().map { $0.map(\.id) }.collect(2)) { _ in true }
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: [room(id: "!new:test")])])
+        gate.yield()
+        #expect(try await publications.fulfill() == [["!old:test"], ["!new:test"]])
     }
     
     @Test("Room identifier filters combine user filters with the requested room IDs")
@@ -260,7 +345,7 @@ struct RoomSummaryProviderTests {
         return metadata.apply(response, ownUserID: "@me:test")
     }
     
-    private func room(id: String, isDM: Bool = false) -> RoomSDKMock {
+    private func room(id: String, isDM: Bool = false, isLowPriority: Bool = false, membership: Membership = .joined, notificationMode: RoomNotificationMode? = nil) -> RoomSDKMock {
         let room = RoomSDKMock()
         room.idReturnValue = id
         room.latestEventReturnValue = LatestEventValue.none
@@ -277,10 +362,10 @@ struct RoomSummaryProviderTests {
                                             isSpace: false,
                                             successorRoom: nil,
                                             isFavourite: false,
-                                            isLowPriority: false,
+                                            isLowPriority: isLowPriority,
                                             canonicalAlias: nil,
                                             alternativeAliases: [],
-                                            membership: .joined,
+                                            membership: membership,
                                             inviter: nil,
                                             heroes: [],
                                             activeMembersCount: 3,
@@ -290,7 +375,7 @@ struct RoomSummaryProviderTests {
                                             serviceMembers: [],
                                             highlightCount: 0,
                                             notificationCount: 0,
-                                            cachedUserDefinedNotificationMode: nil,
+                                            cachedUserDefinedNotificationMode: notificationMode,
                                             hasRoomCall: false,
                                             activeRoomCallParticipants: [],
                                             activeRoomCallConsensusIntent: .none,
@@ -308,10 +393,11 @@ struct RoomSummaryProviderTests {
     }
     
     private mutating func setupProvider(isLowPriorityFilterEnabled: Bool = false,
-                                        includesOnlyJoinedRooms: Bool = false,
+                                        scope: RoomSummaryProvider.Scope = .inbox,
                                         roomListPageSize: UInt32 = 100,
                                         setsRoomList: Bool = true,
-                                        usesBeeperRoomPresentation: Bool = false) {
+                                        usesBeeperRoomPresentation: Bool = false,
+                                        notificationSettings: NotificationSettingsProxyMockConfiguration = .init()) {
         let userSettings = UserSettings.mock()
         userSettings.app.lowPriorityFilterEnabled = isLowPriorityFilterEnabled
         
@@ -325,9 +411,9 @@ struct RoomSummaryProviderTests {
         roomSummaryProvider = RoomSummaryProvider(roomListService: RoomListServiceSDKMock(),
                                                   eventStringBuilder: eventStringBuilder,
                                                   name: "Test",
-                                                  includesOnlyJoinedRooms: includesOnlyJoinedRooms,
+                                                  scope: scope,
                                                   roomListPageSize: roomListPageSize,
-                                                  notificationSettings: NotificationSettingsProxyMock(with: .init()),
+                                                  notificationSettings: NotificationSettingsProxyMock(with: notificationSettings),
                                                   userSettings: userSettings,
                                                   usesBeeperRoomPresentation: usesBeeperRoomPresentation)
         

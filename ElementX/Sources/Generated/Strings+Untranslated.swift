@@ -66,6 +66,14 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
   /// Chat background
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
+  /// Couldn’t update this chat. Please try again.
+  internal static var screenRoomlistErrorUpdateChat: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_error_update_chat") }
+  /// Move to Inbox
+  internal static var screenRoomlistMoveToInbox: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_to_inbox") }
+  /// Move to Low Priority
+  internal static var screenRoomlistMoveToLowPriority: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_to_low_priority") }
+  /// Waiting for this chat to sync. You can retry the same change while other actions remain available.
+  internal static var screenRoomlistWaitingForSyncIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_waiting_for_sync_ios") }
   /// Search for chats and messages
   internal static var screenSearchEmptyStateMessage: String { return UntranslatedL10n.tr("Untranslated", "screen_search_empty_state_message") }
   /// Start searching...

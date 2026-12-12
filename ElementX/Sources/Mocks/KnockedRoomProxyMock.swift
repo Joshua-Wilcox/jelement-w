@@ -43,6 +43,7 @@ extension RoomInfoProxyMock {
         isSpace = false
         successor = nil
         isFavourite = false
+        isLowPriority = false
         canonicalAlias = nil
         alternativeAliases = []
         membership = .knocked
