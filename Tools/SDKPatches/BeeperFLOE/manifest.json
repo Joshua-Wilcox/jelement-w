@@ -44,6 +44,13 @@
       "required": true,
       "sha256": "59b31b933a46333a120b6b0961b2b7eefcbf3fcb19fba1ec64db69bb8f82c748",
       "description": "Support bounded, authenticated poster requests without downloading encrypted originals."
+    },
+    {
+      "name": "room-search",
+      "path": "room-search.patch",
+      "required": true,
+      "sha256": "61de689b4e51fbeb01447ea9c1ced83c93cc7fc2590e6549dd2fd6874f8918e9",
+      "description": "Restrict local message search to a joined room before opening or paginating indexes."
     }
   ]
 }

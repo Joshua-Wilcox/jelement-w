@@ -5357,6 +5357,53 @@ open class ClientSDKMock: MatrixRustSDK.Client, @unchecked Sendable {
         }
     }
 
+    //MARK: - roomSearchService
+
+    open var roomSearchServiceRoomIdThrowableError: Error?
+    private let roomSearchServiceRoomIdCallsCountLock = NSLock()
+    private var roomSearchServiceRoomIdUnderlyingCallsCount = 0
+    open var roomSearchServiceRoomIdCallsCount: Int {
+        get { roomSearchServiceRoomIdCallsCountLock.withLock { roomSearchServiceRoomIdUnderlyingCallsCount } }
+        set { roomSearchServiceRoomIdCallsCountLock.withLock { roomSearchServiceRoomIdUnderlyingCallsCount = newValue } }
+    }
+    open var roomSearchServiceRoomIdCalled: Bool {
+        return roomSearchServiceRoomIdCallsCount > 0
+    }
+    private let roomSearchServiceRoomIdReceivedRoomIdLock = NSLock()
+    private var roomSearchServiceRoomIdUnderlyingReceivedRoomId: String?
+    open var roomSearchServiceRoomIdReceivedRoomId: String? {
+        get { roomSearchServiceRoomIdReceivedRoomIdLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedRoomId } }
+        set { roomSearchServiceRoomIdReceivedRoomIdLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedRoomId = newValue } }
+    }
+    private let roomSearchServiceRoomIdReceivedInvocationsLock = NSLock()
+    private var roomSearchServiceRoomIdUnderlyingReceivedInvocations: [String] = []
+    open var roomSearchServiceRoomIdReceivedInvocations: [String] {
+        get { roomSearchServiceRoomIdReceivedInvocationsLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedInvocations } }
+        set { roomSearchServiceRoomIdReceivedInvocationsLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedInvocations = newValue } }
+    }
+
+    private let roomSearchServiceRoomIdReturnValueLock = NSLock()
+    open var roomSearchServiceRoomIdUnderlyingReturnValue: SearchService!
+    open var roomSearchServiceRoomIdReturnValue: SearchService! {
+        get { roomSearchServiceRoomIdReturnValueLock.withLock { roomSearchServiceRoomIdUnderlyingReturnValue } }
+        set { roomSearchServiceRoomIdReturnValueLock.withLock { roomSearchServiceRoomIdUnderlyingReturnValue = newValue } }
+    }
+    open var roomSearchServiceRoomIdClosure: ((String) throws -> SearchService)?
+
+    open override func roomSearchService(roomId: String) throws -> SearchService {
+        if let error = roomSearchServiceRoomIdThrowableError {
+            throw error
+        }
+        roomSearchServiceRoomIdCallsCountLock.withLock { roomSearchServiceRoomIdUnderlyingCallsCount += 1 }
+        roomSearchServiceRoomIdReceivedRoomId = roomId
+        roomSearchServiceRoomIdReceivedInvocationsLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedInvocations.append(roomId) }
+        if let roomSearchServiceRoomIdClosure = roomSearchServiceRoomIdClosure {
+            return try roomSearchServiceRoomIdClosure(roomId)
+        } else {
+            return roomSearchServiceRoomIdReturnValue
+        }
+    }
+
     //MARK: - searchService
 
     private let searchServiceCallsCountLock = NSLock()
@@ -16897,6 +16944,24 @@ open class SearchServiceSDKMock: MatrixRustSDK.SearchService, @unchecked Sendabl
         set(value) { underlyingHandle = value }
     }
     fileprivate var underlyingHandle: UInt64!
+
+    //MARK: - cancelRoomSearch
+
+    private let cancelRoomSearchCallsCountLock = NSLock()
+    private var cancelRoomSearchUnderlyingCallsCount = 0
+    open var cancelRoomSearchCallsCount: Int {
+        get { cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount } }
+        set { cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount = newValue } }
+    }
+    open var cancelRoomSearchCalled: Bool {
+        return cancelRoomSearchCallsCount > 0
+    }
+    open var cancelRoomSearchClosure: (() -> Void)?
+
+    open override func cancelRoomSearch() {
+        cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount += 1 }
+        cancelRoomSearchClosure?()
+    }
 
     //MARK: - paginate
 

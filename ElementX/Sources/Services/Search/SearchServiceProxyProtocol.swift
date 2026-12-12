@@ -22,6 +22,12 @@ protocol SearchServiceProxyProtocol {
     
     /// Loads the next page of results. No-ops if a page is already loading or the end has been reached.
     func paginate() async
+    
+    /// Loads the next page and reports SDK failures to the caller.
+    func paginateWithResult() async -> Result<Void, SearchServiceProxyError>
+    
+    /// Permanently revokes the current room query. Global search is unaffected.
+    func cancelRoomSearch()
 }
 
 struct SearchServiceResult {

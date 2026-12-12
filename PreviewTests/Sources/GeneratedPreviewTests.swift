@@ -1167,6 +1167,13 @@ extension PreviewTests {
     }
 
     @Test
+    func roomSearchScreen() async throws {
+        for (index, preview) in RoomSearchScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func roomSelectionScreen() async throws {
         for (index, preview) in RoomSelectionScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

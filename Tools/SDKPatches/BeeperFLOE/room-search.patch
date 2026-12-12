@@ -1,0 +1,1308 @@
+diff --git a/bindings/matrix-sdk-ffi/src/search_service.rs b/bindings/matrix-sdk-ffi/src/search_service.rs
+index e2cd4ef..282c490 100644
+--- a/bindings/matrix-sdk-ffi/src/search_service.rs
++++ b/bindings/matrix-sdk-ffi/src/search_service.rs
+@@ -16,6 +16,7 @@ use std::{fmt::Debug, sync::Arc};
+ 
+ use eyeball_im::VectorDiff;
+ use futures_util::StreamExt as _;
++use matrix_sdk::message_search::SearchError;
+ use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm};
+ use matrix_sdk_ui::search_service::{
+     MessageResult as UIMessageResult, PaginationState as SearchServicePaginationState,
+@@ -43,9 +44,29 @@ impl Client {
+     pub fn search_service(&self) -> Arc<SearchService> {
+         Arc::new(SearchService { inner: UISearchService::new((*self.inner).clone()) })
+     }
++
++    /// Create an independent local search for a joined room.
++    pub fn room_search_service(&self, room_id: String) -> Result<Arc<SearchService>, ClientError> {
++        let runtime = get_runtime_handle();
++        let _guard = runtime.enter();
++        let inner =
++            UISearchService::for_room((*self.inner).clone(), &room_id).map_err(search_error)?;
++        Ok(Arc::new(SearchService { inner }))
++    }
+ }
+ 
+-/// A reactive, paginated search across all the user's data.
++fn search_error(error: SearchError) -> ClientError {
++    match error {
++        // Tantivy parse errors can include the original query.
++        SearchError::IndexError(_) => ClientError::from_str("Local search failed", None),
++        SearchError::RoomUnavailable => ClientError::from_str("Room unavailable", None),
++        SearchError::EventLoadError(_) => {
++            ClientError::from_str("Could not load search results", None)
++        }
++    }
++}
++
++/// A reactive, paginated search.
+ #[derive(uniffi::Object)]
+ pub struct SearchService {
+     inner: UISearchService,
+@@ -53,17 +74,22 @@ pub struct SearchService {
+ 
+ #[matrix_sdk_ffi_macros::export]
+ impl SearchService {
++    /// Interrupt in-flight room searches when the caller closes the view or replaces the service.
++    pub fn cancel_room_search(&self) {
++        self.inner.cancel_room_search()
++    }
++
+     /// Set (or update) the search query. Clears the current results, restarts
+     /// pagination from scratch and loads the first page. Call
+     /// [`Self::paginate`] to load any further pages.
+     pub async fn set_query(&self, query: String) -> Result<(), ClientError> {
+-        self.inner.set_query(query).await.map_err(|err| ClientError::from(anyhow::Error::from(err)))
++        self.inner.set_query(query).await.map_err(search_error)
+     }
+ 
+     /// Load the next page of results if a page isn't already loading and the
+     /// end hasn't been reached. Otherwise it no-ops.
+     pub async fn paginate(&self) -> Result<(), ClientError> {
+-        self.inner.paginate().await.map_err(|err| ClientError::from(anyhow::Error::from(err)))
++        self.inner.paginate().await.map_err(search_error)
+     }
+ 
+     /// Returns the current pagination state.
+@@ -92,14 +118,22 @@ impl SearchService {
+         &self,
+         listener: Box<dyn SearchServiceResultsListener>,
+     ) -> Arc<TaskHandle> {
+-        let (initial_values, mut stream) = self.inner.subscribe_to_results().await;
++        let access = self.inner.room_access_check();
++        let (mut initial_values, mut stream) = self.inner.subscribe_to_results().await;
+ 
++        if access.as_ref().is_some_and(|check| !check()) {
++            initial_values.clear();
++        }
+         listener.on_update(vec![SearchServiceResultsUpdate::Reset {
+             values: initial_values.into_iter().map(Into::into).collect(),
+         }]);
+ 
+         Arc::new(TaskHandle::new(get_runtime_handle().spawn(async move {
+             while let Some(diffs) = stream.next().await {
++                if access.as_ref().is_some_and(|check| !check()) {
++                    listener.on_update(vec![SearchServiceResultsUpdate::Clear]);
++                    break;
++                }
+                 listener.on_update(diffs.into_iter().map(Into::into).collect());
+             }
+         })))
+diff --git a/crates/matrix-sdk-search/src/index/mod.rs b/crates/matrix-sdk-search/src/index/mod.rs
+index a8cdb00..2c675f5 100644
+--- a/crates/matrix-sdk-search/src/index/mod.rs
++++ b/crates/matrix-sdk-search/src/index/mod.rs
+@@ -99,6 +99,11 @@ impl fmt::Debug for IndexableEvent {
+ const MAX_MILLISECONDS: u64 = (i64::MAX / 1_000_000).cast_unsigned();
+ 
+ impl IndexableEvent {
++    /// Returns the identifier of the indexed version, including replacements.
++    pub fn version_id(&self) -> &EventId {
++        &self.event_id
++    }
++
+     /// Create a new [`IndexableEvent`].
+     pub fn new(
+         event_id: OwnedEventId,
+diff --git a/crates/matrix-sdk-ui/src/search_service.rs b/crates/matrix-sdk-ui/src/search_service.rs
+index 608919b..993a320 100644
+--- a/crates/matrix-sdk-ui/src/search_service.rs
++++ b/crates/matrix-sdk-ui/src/search_service.rs
+@@ -25,16 +25,26 @@
+ //! variants, and a `matrix-sdk` source can be swapped for a server-side one
+ //! without changing this interface.
+ 
+-use std::pin::Pin;
++use std::{
++    collections::HashMap,
++    pin::Pin,
++    sync::{Arc, Mutex},
++};
+ 
+ use eyeball::{ObservableWriteGuard, SharedObservable, Subscriber};
+ use eyeball_im::{ObservableVector, Vector, VectorSubscriberBatchedStream};
+ use futures_util::{Stream, StreamExt as _};
+ use matrix_sdk::{
+-    Client, deserialized_responses::TimelineEvent, message_search::SearchError, room::Room,
++    Client, RoomState, deserialized_responses::TimelineEvent, message_search::SearchError,
++    room::Room, sync::RoomUpdate,
++};
++use matrix_sdk_common::executor::{AbortOnDrop, JoinHandleExt as _, spawn};
++use ruma::events::{
++    AnySyncMessageLikeEvent, AnySyncTimelineEvent,
++    room::message::{Relation, SyncRoomMessageEvent},
+ };
+-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId};
+-use tokio::sync::Mutex as AsyncMutex;
++use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId};
++use tokio::sync::{Mutex as AsyncMutex, oneshot};
+ 
+ use crate::timeline::{Profile, TimelineDetails, TimelineItemContent};
+ 
+@@ -107,6 +117,7 @@ impl MessageResult {
+ pub struct SearchService {
+     /// The client used to run searches and resolve their results.
+     client: Client,
++    scope: Option<RoomScope>,
+ 
+     /// The current query's result stream, set by [`Self::set_query`] and pulled
+     /// one page at a time by [`Self::paginate`]. `None` until a query is set.
+@@ -126,16 +137,121 @@ impl SearchService {
+     pub fn new(client: Client) -> Self {
+         Self {
+             client,
++            scope: None,
+             stream: AsyncMutex::new(None),
+             pagination_state: SharedObservable::new(PaginationState::Idle { end_reached: false }),
+             results: AsyncMutex::new(ObservableVector::new()),
+         }
+     }
+ 
++    /// Create an independent local search for a joined room on the current runtime.
++    pub fn for_room(client: Client, room_id: &str) -> Result<Self, SearchError> {
++        let id = RoomId::parse(room_id).map_err(|_| SearchError::RoomUnavailable)?;
++        let room = client.get_room(&id).ok_or(SearchError::RoomUnavailable)?;
++        let mut updates = room.subscribe_to_updates();
++        let mut documents = client.search_index().subscribe_to_document_changes(&id);
++        let mut info = room.subscribe_info();
++        let mut service = Self::new(client);
++        let state = Arc::new(Mutex::new(RoomSearch {
++            id,
++            client: service.client.clone(),
++            pagination: service.pagination_state.clone(),
++            results: ObservableVector::new(),
++            sources: HashMap::new(),
++            versions: HashMap::new(),
++            stream: None,
++            cancel: None,
++            generation: 0,
++            revoked: false,
++        }));
++        state.lock().unwrap().check()?;
++        let weak = Arc::downgrade(&state);
++        let watcher = spawn(async move {
++            let membership = async {
++                while let Some(current) = info.next().await {
++                    if current.state() != RoomState::Joined {
++                        break;
++                    }
++                }
++            };
++            // The info observable can coalesce a leave followed by a rapid rejoin.
++            let sync = async {
++                // Also revoke on lag: dropped updates may include a leave and rejoin.
++                while let Ok(RoomUpdate::Joined { room, updates }) = updates.recv().await {
++                    if updates.timeline.events.is_empty() {
++                        continue;
++                    }
++                    let Some(state) = weak.upgrade() else { break };
++                    let rules = room.clone_info().room_version_rules_or_default();
++                    let changes = updates
++                        .timeline
++                        .events
++                        .iter()
++                        .filter_map(|event| {
++                            let AnySyncTimelineEvent::MessageLike(message) =
++                                event.raw().deserialize().ok()?
++                            else {
++                                return None;
++                            };
++                            match message {
++                                AnySyncMessageLikeEvent::RoomRedaction(ev) => {
++                                    ev.redacts(&rules.redaction).map(ToOwned::to_owned)
++                                }
++                                AnySyncMessageLikeEvent::RoomMessage(
++                                    SyncRoomMessageEvent::Redacted(ev),
++                                ) => Some(ev.event_id),
++                                _ => None,
++                            }
++                        })
++                        .collect::<Vec<_>>();
++                    if !changes.is_empty() {
++                        state.lock().unwrap().invalidate(changes.into_iter().map(|id| (id, None)));
++                    }
++                }
++            };
++            let revisions = async {
++                while let Ok((room, changes)) = documents.recv().await {
++                    let Some(state) = weak.upgrade() else { break };
++                    let mut state = state.lock().unwrap();
++                    if room == state.id {
++                        state.invalidate(changes.iter().cloned());
++                    }
++                }
++            };
++            let access = futures_util::future::select(Box::pin(membership), Box::pin(sync));
++            futures_util::future::select(Box::pin(access), Box::pin(revisions)).await;
++            if let Some(state) = weak.upgrade() {
++                state.lock().unwrap().revoke();
++            }
++        })
++        .abort_on_drop();
++        service.scope = Some(RoomScope { state, _watcher: watcher });
++        Ok(service)
++    }
++
++    /// Permanently close a room search and interrupt any in-flight page.
++    ///
++    /// This is a no-op for global search. A new room query after dismissal
++    /// needs a fresh service.
++    pub fn cancel_room_search(&self) {
++        if let Some(scope) = &self.scope {
++            scope.state.lock().unwrap().revoke();
++        }
++    }
++
++    /// Check access before forwarding queued updates to a foreign listener.
++    pub fn room_access_check(&self) -> Option<impl Fn() -> bool + Send + 'static + use<>> {
++        let weak = Arc::downgrade(&self.scope.as_ref()?.state);
++        Some(move || weak.upgrade().is_some_and(|state| state.lock().unwrap().check().is_ok()))
++    }
++
+     /// Set (or update) the search query. Clears the current results, restarts
+     /// pagination from scratch and loads the first page. Call
+     /// [`Self::paginate`] to load any further pages.
+     pub async fn set_query(&self, query: String) -> Result<(), SearchError> {
++        if let Some(scope) = &self.scope {
++            return scope.load(Some(query)).await;
++        }
+         let stream = self.client.search_messages(query).build_events();
+         *self.stream.lock().await = Some(Box::pin(stream));
+         self.results.lock().await.clear();
+@@ -146,16 +262,27 @@ impl SearchService {
+ 
+     /// Returns the current pagination state.
+     pub fn pagination_state(&self) -> PaginationState {
++        if let Some(scope) = &self.scope {
++            let _ = scope.state.lock().unwrap().check();
++        }
+         self.pagination_state.get()
+     }
+ 
+     /// Subscribe to pagination state updates.
+     pub fn subscribe_to_pagination_state_updates(&self) -> Subscriber<PaginationState> {
++        if let Some(scope) = &self.scope {
++            let _ = scope.state.lock().unwrap().check();
++        }
+         self.pagination_state.subscribe()
+     }
+ 
+     /// Return the current list of results.
+     pub async fn results(&self) -> Vec<ResultType> {
++        if let Some(scope) = &self.scope {
++            let mut state = scope.state.lock().unwrap();
++            let _ = state.check();
++            return state.results.iter().cloned().collect();
++        }
+         self.results.lock().await.iter().cloned().collect()
+     }
+ 
+@@ -163,11 +290,19 @@ impl SearchService {
+     pub async fn subscribe_to_results(
+         &self,
+     ) -> (Vector<ResultType>, VectorSubscriberBatchedStream<ResultType>) {
++        if let Some(scope) = &self.scope {
++            let mut state = scope.state.lock().unwrap();
++            let _ = state.check();
++            return state.results.subscribe().into_values_and_batched_stream();
++        }
+         self.results.lock().await.subscribe().into_values_and_batched_stream()
+     }
+ 
+     /// Load the next page of results, appending them to the list.
+     pub async fn paginate(&self) -> Result<(), SearchError> {
++        if let Some(scope) = &self.scope {
++            return scope.load(None).await;
++        }
+         {
+             let mut pagination_state = self.pagination_state.write();
+ 
+@@ -218,20 +353,702 @@ impl SearchService {
+     }
+ }
+ 
++fn edit_target(event: AnySyncMessageLikeEvent) -> Option<OwnedEventId> {
++    let AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) = event
++    else {
++        return None;
++    };
++    let Some(Relation::Replacement(edit)) = message.content.relates_to else { return None };
++    Some(edit.event_id)
++}
++
++// The index stores the latest validated replacement. Keep its ID for
++// invalidation, but always navigate to the original timeline item.
++struct RoomHit {
++    source: OwnedEventId,
++    message: MessageResult,
++}
++
++type RoomPages = Pin<Box<dyn Stream<Item = Result<Vec<RoomHit>, SearchError>> + Send>>;
++
++struct RoomScope {
++    state: Arc<Mutex<RoomSearch>>,
++    _watcher: AbortOnDrop<()>,
++}
++
++struct RoomSearch {
++    id: OwnedRoomId,
++    client: Client,
++    pagination: SharedObservable<PaginationState>,
++    results: ObservableVector<ResultType>,
++    sources: HashMap<OwnedEventId, OwnedEventId>,
++    versions: HashMap<OwnedEventId, Option<OwnedEventId>>,
++    stream: Option<RoomPages>,
++    cancel: Option<oneshot::Sender<()>>,
++    generation: u64,
++    revoked: bool,
++}
++
++impl RoomSearch {
++    fn check(&mut self) -> Result<(), SearchError> {
++        if self.revoked
++            || !self.client.get_room(&self.id).is_some_and(|room| room.state() == RoomState::Joined)
++        {
++            self.revoke();
++            return Err(SearchError::RoomUnavailable);
++        }
++        Ok(())
++    }
++
++    fn revoke(&mut self) {
++        if !self.revoked {
++            self.revoked = true;
++            self.generation += 1;
++            self.cancel = None;
++            self.stream = None;
++            self.results.clear();
++            self.sources.clear();
++            self.versions.clear();
++            self.pagination.set(PaginationState::Idle { end_reached: true });
++        }
++    }
++
++    fn is_current(
++        versions: &HashMap<OwnedEventId, Option<OwnedEventId>>,
++        id: &OwnedEventId,
++        source: &OwnedEventId,
++    ) -> bool {
++        versions.get(id).is_none_or(|version| version.as_ref() == Some(source))
++            && !matches!(versions.get(source), Some(None))
++    }
++
++    fn invalidate(&mut self, changes: impl Iterator<Item = (OwnedEventId, Option<OwnedEventId>)>) {
++        if self.revoked {
++            return;
++        }
++        // A page may already be resolving the old hit. Suppress it through this
++        // query even if the local index has not processed the new sync yet.
++        for (id, version) in changes {
++            // A redacted original must never regain a body after an older edit.
++            if !matches!(self.versions.get(&id), Some(None)) {
++                self.versions.insert(id, version);
++            }
++        }
++        if self.versions.len() > 4096 {
++            self.revoke();
++            return;
++        }
++        self.sources.retain(|id, source| Self::is_current(&self.versions, id, source));
++        if self.sources.len() == self.results.len() {
++            return;
++        }
++        let kept: Vector<_> = self
++            .results
++            .iter()
++            .filter(|ResultType::Message(hit)| self.sources.contains_key(&hit.event_id))
++            .cloned()
++            .collect();
++        self.results.clear();
++        if !kept.is_empty() {
++            self.results.append(kept);
++        }
++    }
++
++    fn pages(&self, query: String) -> RoomPages {
++        let client = self.client.clone();
++        let id = self.id.clone();
++        Box::pin(async_stream::try_stream! {
++            let mut pages = Box::pin(client.search_messages(query).only_room(&id).build_events());
++            while let Some(page) = pages.next().await {
++                let room = client.get_room(&id).ok_or(SearchError::RoomUnavailable)?;
++                let mut results = Vec::new();
++                for (_, event) in page? {
++                    let target = match event.raw().deserialize() {
++                        Ok(AnySyncTimelineEvent::MessageLike(message)) => edit_target(message),
++                        _ => None,
++                    };
++                    if let Some(mut message) = MessageResult::from_event(&room, event).await {
++                        if message.content.is_redacted() { continue }
++                        let source = message.event_id.clone();
++                        if let Some(original) = target {
++                            message.event_id = original;
++                        }
++                        results.push(RoomHit { source, message });
++                    }
++                }
++                if !results.is_empty() {
++                    yield results;
++                }
++            }
++        })
++    }
++}
++
++impl RoomScope {
++    async fn load(&self, query: Option<String>) -> Result<(), SearchError> {
++        let (mut page, cancelled) = {
++            let mut state = self.state.lock().unwrap();
++            state.check()?;
++            if let Some(query) = query {
++                state.generation += 1;
++                state.results.clear();
++                state.sources.clear();
++                state.versions.clear();
++                state.stream = Some(state.pages(query));
++            } else if state.cancel.is_some() {
++                return Ok(());
++            }
++            let Some(stream) = state.stream.take() else {
++                state.pagination.set(PaginationState::Idle { end_reached: true });
++                return Ok(());
++            };
++            let (cancel, cancelled) = oneshot::channel();
++            state.cancel = Some(cancel);
++            state.pagination.set(PaginationState::Loading);
++            (
++                PendingPage { scope: self, generation: state.generation, stream: Some(stream) },
++                cancelled,
++            )
++        };
++
++        let next = page.stream.as_mut().unwrap().next();
++        let response = match futures_util::future::select(cancelled, next).await {
++            futures_util::future::Either::Left(_) => {
++                let status = self.state.lock().unwrap().check();
++                return status;
++            }
++            futures_util::future::Either::Right((response, _)) => response,
++        };
++        let mut state = self.state.lock().unwrap();
++        state.check()?;
++        if state.generation != page.generation {
++            return Ok(());
++        }
++        state.cancel = None;
++        let stream = page.stream.take();
++        match response {
++            Some(Ok(results)) => {
++                let mut visible = Vector::new();
++                for RoomHit { source, message } in results {
++                    if !RoomSearch::is_current(&state.versions, &message.event_id, &source)
++                        || state.sources.contains_key(&message.event_id)
++                    {
++                        continue;
++                    }
++                    state.sources.insert(message.event_id.clone(), source);
++                    visible.push_back(ResultType::Message(message));
++                }
++                if !visible.is_empty() {
++                    state.results.append(visible);
++                }
++                state.stream = stream;
++                state.pagination.set(PaginationState::Idle { end_reached: false });
++            }
++            end => {
++                state.pagination.set(PaginationState::Idle { end_reached: true });
++                end.transpose()?;
++            }
++        }
++        Ok(())
++    }
++}
++
++// Returning the suspended stream also preserves a partially rendered page.
++struct PendingPage<'a> {
++    scope: &'a RoomScope,
++    generation: u64,
++    stream: Option<RoomPages>,
++}
++
++impl Drop for PendingPage<'_> {
++    fn drop(&mut self) {
++        let Some(stream) = self.stream.take() else { return };
++        let mut state = self.scope.state.lock().unwrap();
++        if self.generation == state.generation && state.check().is_ok() {
++            state.stream = Some(stream);
++            state.cancel = None;
++            state.pagination.set(PaginationState::Idle { end_reached: false });
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::{pin::pin, time::Duration};
+ 
+     use eyeball_im::VectorDiff;
++    use futures_util::{FutureExt as _, StreamExt as _};
+     use matrix_sdk::test_utils::mocks::MatrixMockServer;
+-    use matrix_sdk_test::{JoinedRoomBuilder, async_test, event_factory::EventFactory};
+-    use ruma::{event_id, room_id, user_id};
++    use matrix_sdk_test::{
++        JoinedRoomBuilder, LeftRoomBuilder, async_test, event_factory::EventFactory,
++    };
++    use ruma::{OwnedEventId, event_id, room_id, user_id};
+     use strass::assert_let;
+     use stream_assert::{assert_next_matches, assert_pending};
+-    use tokio::time::sleep;
++    use tokio::time::{sleep, timeout};
+ 
+     use super::{PaginationState, ResultType, SearchService};
+ 
++    #[async_test]
++    async fn test_room_search_edits_keep_original_thread_navigation() {
++        use ruma::events::{
++            AnySyncMessageLikeEvent, AnySyncTimelineEvent,
++            room::message::{
++                Relation, RoomMessageEventContentWithoutRelation, SyncRoomMessageEvent,
++            },
++        };
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().build().await;
++        let id = room_id!("!target:localhost");
++        let f = EventFactory::new().room(id).sender(user_id!("@user:localhost"));
++        let root = event_id!("$root");
++        let reply = event_id!("$reply");
++        let regular = event_id!("$regular");
++        let prior = JoinedRoomBuilder::new(id)
++            .add_timeline_event(f.text_msg("root message").event_id(root))
++            .add_timeline_event(
++                f.text_msg("thread answer").in_thread_reply(root, root).event_id(reply),
++            )
++            .add_timeline_event(f.text_msg("normal answer").event_id(regular));
++        let room = server.sync_room(&client, prior).await;
++        timeout(Duration::from_secs(10), async {
++            while room.search("answer", 10, None).await.unwrap().events.len() != 2 {
++                sleep(Duration::from_millis(50)).await;
++            }
++        })
++        .await
++        .unwrap();
++        let edited = JoinedRoomBuilder::new(id)
++            .add_timeline_event(
++                f.text_msg("* updated thread")
++                    .edit(
++                        reply,
++                        RoomMessageEventContentWithoutRelation::text_plain("updated thread"),
++                    )
++                    .event_id(event_id!("$threadedit")),
++            )
++            .add_timeline_event(
++                f.text_msg("* updated normal")
++                    .edit(
++                        regular,
++                        RoomMessageEventContentWithoutRelation::text_plain("updated normal"),
++                    )
++                    .event_id(event_id!("$normaledit")),
++            );
++        server.sync_room(&client, edited).await;
++        timeout(Duration::from_secs(10), async {
++            while room.search("updated", 10, None).await.unwrap().events.len() != 2 {
++                sleep(Duration::from_millis(50)).await;
++            }
++        })
++        .await
++        .unwrap();
++        let search = SearchService::for_room(client.clone(), id.as_str()).unwrap();
++        search.set_query("updated".to_owned()).await.unwrap();
++        let hits = search.results().await;
++        assert_eq!(hits.len(), 2);
++        for ResultType::Message(hit) in hits {
++            let body = hit.content.as_message().unwrap().body();
++            if body == "updated normal" {
++                assert_eq!(hit.event_id, regular);
++            } else {
++                assert_eq!(body, "updated thread");
++                assert_eq!(hit.event_id, reply);
++                let original = room.load_or_fetch_event(&hit.event_id, None).await.unwrap();
++                let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
++                    SyncRoomMessageEvent::Original(message),
++                )) = original.raw().deserialize().unwrap()
++                else {
++                    panic!()
++                };
++                let Some(Relation::Thread(thread)) = message.content.relates_to else { panic!() };
++                assert_eq!(thread.event_id, root);
++            }
++        }
++
++        server
++            .sync_room(
++                &client,
++                JoinedRoomBuilder::new(id)
++                    .add_timeline_event(f.redaction(event_id!("$threadedit")))
++                    .add_timeline_event(f.redaction(regular)),
++            )
++            .await;
++        timeout(Duration::from_secs(3), async {
++            while !search.results().await.is_empty() {
++                sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await
++        .unwrap();
++    }
++
++    #[async_test]
++    async fn test_room_search_invalidates_edits_and_redactions_while_visible() {
++        use ruma::events::room::message::RoomMessageEventContentWithoutRelation;
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 0).await;
++        let id = room_id!("!target:localhost");
++        let search = SearchService::for_room(client.clone(), id.as_str()).unwrap();
++        search.set_query("world".into()).await.unwrap();
++        let hits = search.results().await;
++        assert_eq!(hits.len(), 20);
++        let ResultType::Message(edited) = &hits[0];
++        let ResultType::Message(removed) = &hits[1];
++        let ResultType::Message(kept) = &hits[2];
++        let factory = EventFactory::new().room(id).sender(&edited.sender);
++        let unrelated = EventFactory::new().room(id).sender(user_id!("@other:localhost"));
++        server
++            .sync_room(
++                &client,
++                JoinedRoomBuilder::new(id)
++                    .add_timeline_event(
++                        factory
++                            .text_msg("* elsewhere")
++                            .edit(
++                                &edited.event_id,
++                                RoomMessageEventContentWithoutRelation::text_plain("elsewhere"),
++                            )
++                            .event_id(event_id!("$revised")),
++                    )
++                    .add_timeline_event(
++                        factory.redaction(&removed.event_id).event_id(event_id!("$removed")),
++                    )
++                    .add_timeline_event(
++                        unrelated
++                            .text_msg("* elsewhere")
++                            .edit(
++                                &kept.event_id,
++                                RoomMessageEventContentWithoutRelation::text_plain("elsewhere"),
++                            )
++                            .event_id(event_id!("$unrelated")),
++                    ),
++            )
++            .await;
++        timeout(Duration::from_secs(3), async {
++            while search.results().await.len() != 18 {
++                sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await
++        .unwrap();
++        let (fresh, _) = search.subscribe_to_results().await;
++        assert_eq!(fresh.len(), 18);
++        let ResultType::Message(first) = &fresh[0];
++        assert_eq!(first.event_id, kept.event_id);
++        search.paginate().await.unwrap();
++        assert!(
++            search
++                .results()
++                .await
++                .iter()
++                .all(|ResultType::Message(hit)| hit.event_id != edited.event_id
++                    && hit.event_id != removed.event_id)
++        );
++        let room = client.get_room(id).unwrap();
++        timeout(Duration::from_secs(5), async {
++            while room.search("elsewhere", 10, None).await.unwrap().events.len() != 1 {
++                sleep(Duration::from_millis(50)).await;
++            }
++        })
++        .await
++        .unwrap();
++        search.set_query("elsewhere".into()).await.unwrap();
++        let revised = search.results().await;
++        assert_eq!(revised.len(), 1);
++        let ResultType::Message(result) = &revised[0];
++        assert_eq!(result.event_id, edited.event_id);
++        assert_eq!(result.content.as_message().unwrap().body(), "elsewhere");
++    }
++
++    #[async_test]
++    async fn test_room_search_rejects_unavailable_scope() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().build().await;
++        let id = room_id!("!target:localhost");
++        assert!(SearchService::for_room(client.clone(), "invalid").is_err());
++        assert!(SearchService::for_room(client.clone(), id.as_str()).is_err());
++
++        server.sync_room(&client, JoinedRoomBuilder::new(id)).await;
++        let search = SearchService::for_room(client.clone(), id.as_str()).unwrap();
++        server.sync_room(&client, LeftRoomBuilder::new(id)).await;
++        assert!(SearchService::for_room(client, id.as_str()).is_err());
++        assert!(search.set_query("world".to_owned()).await.is_err());
++        assert!(search.paginate().await.is_err());
++        assert!(search.results().await.is_empty());
++    }
++
++    #[async_test]
++    async fn test_room_search_paginates_independently_of_global_search() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().build().await;
++        let target = room_id!("!target:localhost");
++        let other = room_id!("!other:localhost");
++        let f = EventFactory::new().sender(user_id!("@user:localhost"));
++        let mut expected = Vec::new();
++
++        for (id, start) in [(target, 1_u64), (other, 101)] {
++            let mut room = JoinedRoomBuilder::new(id);
++            for i in start..start + 23 {
++                let event: OwnedEventId = format!("$event{i}:localhost").try_into().unwrap();
++                let body = if i == start { "world special" } else { "world" };
++                room = room.add_timeline_event(
++                    f.text_msg(body).room(id).event_id(&event).server_ts(i * 1000),
++                );
++                if id == target {
++                    expected.push(event);
++                }
++            }
++            let room = server.sync_room(&client, room).await;
++            timeout(Duration::from_secs(10), async {
++                while room.search("world", 23, None).await.unwrap().events.len() != 23 {
++                    sleep(Duration::from_millis(50)).await;
++                }
++            })
++            .await
++            .unwrap();
++        }
++
++        let scoped = SearchService::for_room(client.clone(), target.as_str()).unwrap();
++        let other_search = SearchService::for_room(client.clone(), other.as_str()).unwrap();
++        let global = SearchService::new(client);
++        assert!(scoped.results().await.is_empty());
++        global.set_query("world".to_owned()).await.unwrap();
++        scoped.set_query("world".to_owned()).await.unwrap();
++        other_search.set_query("world".to_owned()).await.unwrap();
++        assert_eq!(scoped.results().await.len(), 20);
++        scoped.paginate().await.unwrap();
++        let hits = scoped.results().await;
++        assert_eq!(hits.len(), 23);
++        for (ResultType::Message(hit), event) in hits.iter().zip(expected.iter().rev()) {
++            assert_eq!(hit.room_id, target);
++            assert_eq!(&hit.event_id, event);
++        }
++        scoped.paginate().await.unwrap();
++        assert_eq!(scoped.pagination_state(), PaginationState::Idle { end_reached: true });
++
++        scoped.set_query("special".to_owned()).await.unwrap();
++        let hits = scoped.results().await;
++        assert_eq!(hits.len(), 1);
++        assert_let!(ResultType::Message(hit) = &hits[0]);
++        assert_eq!(hit.event_id, expected[0]);
++
++        for search in [&global, &other_search] {
++            let hits = search.results().await;
++            assert_eq!(hits.len(), 20);
++            assert!(hits.iter().all(|ResultType::Message(hit)| hit.room_id == other));
++        }
++        global.paginate().await.unwrap();
++        let hits = global.results().await;
++        assert_eq!(hits.len(), 40);
++        assert_let!(ResultType::Message(hit) = &hits[23]);
++        assert_eq!(hit.room_id, target);
++    }
++
++    #[async_test]
++    async fn test_room_search_revokes_populated_and_pending_results() {
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 0).await;
++        let id = room_id!("!target:localhost");
++        let search = SearchService::for_room(client.clone(), id.as_str()).unwrap();
++        search.set_query("world".into()).await.unwrap();
++        let (initial, updates) = search.subscribe_to_results().await;
++        assert_eq!(initial.len(), 20);
++        let mut updates = pin!(updates);
++        let access = search.room_access_check().unwrap();
++        assert!(access());
++
++        let (send, receive) = tokio::sync::oneshot::channel();
++        search.scope.as_ref().unwrap().state.lock().unwrap().stream =
++            Some(Box::pin(futures_util::stream::once(async move { Ok(receive.await.unwrap()) })));
++        let mut pending = Box::pin(search.paginate());
++        assert!((&mut pending).now_or_never().is_none());
++        assert_eq!(search.pagination_state(), PaginationState::Loading);
++        server.sync_room(&client, LeftRoomBuilder::new(id)).await;
++        let diffs = timeout(Duration::from_secs(5), updates.next()).await.unwrap().unwrap();
++        assert_let!([VectorDiff::Clear] = diffs.as_slice());
++        assert!(!access());
++        assert!(search.subscribe_to_results().await.0.is_empty());
++        assert_eq!(search.pagination_state(), PaginationState::Idle { end_reached: true });
++        let stale = initial
++            .into_iter()
++            .map(|ResultType::Message(message)| super::RoomHit {
++                source: message.event_id.clone(),
++                message,
++            })
++            .collect();
++        assert!(send.send(stale).is_ok());
++        assert!(timeout(Duration::from_secs(5), pending).await.unwrap().is_err());
++        assert!(search.paginate().await.is_err());
++        assert!(search.results().await.is_empty());
++        assert_pending!(updates);
++    }
++
++    #[async_test]
++    async fn test_room_search_explicit_cancellation_interrupts_index_wait() {
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 0).await;
++        let scoped = SearchService::for_room(client.clone(), "!target:localhost").unwrap();
++        let global = SearchService::new(client.clone());
++        global.set_query("world".to_owned()).await.unwrap();
++        scoped.set_query("world".to_owned()).await.unwrap();
++        assert!(!scoped.results().await.is_empty());
++        let lock = client.search_index().lock().await;
++        let mut pending = Box::pin(scoped.set_query("special".to_owned()));
++        assert!((&mut pending).now_or_never().is_none());
++        scoped.cancel_room_search();
++        scoped.cancel_room_search();
++        assert!(timeout(Duration::from_secs(2), pending).await.unwrap().is_err());
++        assert!(scoped.subscribe_to_results().await.0.is_empty());
++        assert!(scoped.set_query("world".to_owned()).await.is_err());
++        drop(lock);
++        global.cancel_room_search();
++        assert!(!global.results().await.is_empty());
++        global.paginate().await.unwrap();
++    }
++
++    #[async_test]
++    async fn test_room_search_cancellation_and_replacement() {
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 0).await;
++        let search = SearchService::for_room(client.clone(), "!target:localhost").unwrap();
++        let lock = client.search_index().lock().await;
++        let mut first = Box::pin(search.set_query("world".into()));
++        assert!((&mut first).now_or_never().is_none());
++        assert_eq!(search.pagination_state(), PaginationState::Loading);
++        drop(first);
++        assert_eq!(search.pagination_state(), PaginationState::Idle { end_reached: false });
++        drop(lock);
++        timeout(Duration::from_secs(5), search.paginate()).await.unwrap().unwrap();
++        assert_eq!(search.results().await.len(), 20);
++
++        let lock = client.search_index().lock().await;
++        let mut stale = Box::pin(search.set_query("world".into()));
++        assert!((&mut stale).now_or_never().is_none());
++        let mut current = Box::pin(search.set_query("special".into()));
++        assert!((&mut current).now_or_never().is_none());
++        timeout(Duration::from_secs(5), stale).await.unwrap().unwrap();
++        assert_eq!(search.pagination_state(), PaginationState::Loading);
++        drop(lock);
++        timeout(Duration::from_secs(5), current).await.unwrap().unwrap();
++        assert_eq!(search.results().await.len(), 1);
++    }
++
++    #[async_test]
++    async fn test_room_search_skips_missing_events_in_order() {
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 1).await;
++        server
++            .mock_room_event()
++            .respond_with_code_and_json(
++                404,
++                serde_json::json!({"errcode":"M_NOT_FOUND","error":"Missing"}),
++            )
++            .expect(2)
++            .mount()
++            .await;
++        let search = SearchService::for_room(client.clone(), "!target:localhost").unwrap();
++        search.set_query("world".into()).await.unwrap();
++        assert_eq!(search.results().await.len(), 19);
++        search.paginate().await.unwrap();
++        let results = search.results().await;
++        assert_eq!(results.len(), 22);
++        for (ResultType::Message(hit), i) in results.iter().zip((1..=22).rev()) {
++            assert_eq!(hit.event_id.as_str(), format!("$hit{i}:localhost"));
++        }
++        assert!(SearchService::new(client).set_query("world".into()).await.is_err());
++    }
++
++    #[async_test]
++    async fn test_room_search_continues_after_missing_page() {
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 20).await;
++        server
++            .mock_room_event()
++            .respond_with_code_and_json(
++                404,
++                serde_json::json!({"errcode":"M_NOT_FOUND","error":"Missing"}),
++            )
++            .expect(20)
++            .mount()
++            .await;
++        let search = SearchService::for_room(client, "!target:localhost").unwrap();
++        search.set_query("world".into()).await.unwrap();
++        assert_eq!(search.results().await.len(), 3);
++    }
++
++    #[async_test]
++    async fn test_room_search_propagates_other_load_errors() {
++        let server = MatrixMockServer::new().await;
++        let client = indexed_room(&server, 1).await;
++        server
++            .mock_room_event()
++            .respond_with_code_and_json(
++                403,
++                serde_json::json!({"errcode":"M_FORBIDDEN","error":"Forbidden"}),
++            )
++            .mock_once()
++            .mount()
++            .await;
++        let search = SearchService::for_room(client, "!target:localhost").unwrap();
++        assert!(matches!(
++            search.set_query("world".into()).await,
++            Err(super::SearchError::EventLoadError(_))
++        ));
++        assert!(search.results().await.is_empty());
++    }
++
++    async fn indexed_room(server: &MatrixMockServer, missing: u64) -> matrix_sdk::Client {
++        let client = server.client_builder().build().await;
++        let id = room_id!("!target:localhost");
++        let f = EventFactory::new().sender(user_id!("@user:localhost"));
++        let mut joined = JoinedRoomBuilder::new(id);
++        let mut absent = Vec::new();
++        for i in 1..=23_u64 {
++            let event: OwnedEventId = format!("$hit{i}:localhost").try_into().unwrap();
++            let body = if i == 1 { "world special" } else { "world" };
++            if i > 23 - missing {
++                // Text messages need a cache entry to validate edits. Stickers can be
++                // indexed independently, modelling a match whose original was evicted.
++                absent.push(
++                    f.sticker(
++                        body,
++                        ruma::events::room::ImageInfo::new(),
++                        ruma::owned_mxc_uri!("mxc://example.org/missing"),
++                    )
++                    .room(id)
++                    .event_id(&event)
++                    .server_ts(i * 1000)
++                    .into_event(),
++                );
++            } else {
++                joined = joined.add_timeline_event(
++                    f.text_msg(body).room(id).event_id(&event).server_ts(i * 1000),
++                );
++            }
++        }
++        let room = server.sync_room(&client, joined).await;
++        if !absent.is_empty() {
++            let (cache, _handles) = client.event_cache().unwrap().room(id).await.unwrap();
++            let rules = room.clone_info().room_version_rules_or_default().redaction;
++            client
++                .search_index()
++                .lock()
++                .await
++                .bulk_handle_timeline_event(absent.into_iter(), &cache, id, &rules)
++                .await
++                .unwrap();
++        }
++        timeout(Duration::from_secs(10), async {
++            while room.search("world", 23, None).await.unwrap().events.len() != 23 {
++                sleep(Duration::from_millis(50)).await;
++            }
++        })
++        .await
++        .unwrap();
++        client
++    }
++
+     #[async_test]
+     async fn test_search_pagination() {
+         let server = MatrixMockServer::new().await;
+diff --git a/crates/matrix-sdk/src/message_search.rs b/crates/matrix-sdk/src/message_search.rs
+index 7e60eff..3993ffd 100644
+--- a/crates/matrix-sdk/src/message_search.rs
++++ b/crates/matrix-sdk/src/message_search.rs
+@@ -91,7 +91,7 @@ use matrix_sdk_search::error::IndexError;
+ #[cfg(doc)]
+ use matrix_sdk_search::index::RoomIndex;
+ pub use matrix_sdk_search::index::SearchResult;
+-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId};
++use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, RoomId};
+ 
+ use crate::{Client, Room};
+ 
+@@ -148,6 +148,9 @@ impl Room {
+ /// search helpers provided by this module.
+ #[derive(thiserror::Error, Debug)]
+ pub enum SearchError {
++    /// The requested room is invalid, unknown or no longer joined.
++    #[error("Room unavailable for search")]
++    RoomUnavailable,
+     /// An error occurred while searching through the index for matching events.
+     #[error(transparent)]
+     IndexError(#[from] IndexError),
+@@ -217,13 +220,21 @@ pub struct GlobalSearchBuilder {
+ 
+     /// The working set of rooms to search in.
+     room_set: Vec<Room>,
++    scoped: bool,
+ }
+ 
+ impl GlobalSearchBuilder {
+     /// Create a new global search on all the joined rooms.
+     fn new(client: Client, query: String) -> Self {
+         let room_set = client.rooms_filtered(RoomStateFilter::JOINED);
+-        Self { client, query, room_set }
++        Self { client, query, room_set, scoped: false }
++    }
++
++    /// Restrict the working set to one room, leaving it empty if absent.
++    pub fn only_room(mut self, room_id: &RoomId) -> Self {
++        self.room_set.retain(|room| room.room_id() == room_id);
++        self.scoped = true;
++        self
+     }
+ 
+     /// Keep only the DM rooms from the initial working set.
+@@ -332,6 +343,7 @@ impl GlobalSearchBuilder {
+         self,
+     ) -> impl Stream<Item = Result<Vec<(OwnedRoomId, TimelineEvent)>, SearchError>> {
+         let client = self.client.clone();
++        let scoped = self.scoped;
+         let pages = self.build();
+ 
+         try_stream! {
+@@ -343,13 +355,21 @@ impl GlobalSearchBuilder {
+                 let loads = page?.into_iter().filter_map(|(room_id, _timestamp, event_id)| {
+                     let room = client.get_room(&room_id)?;
+                     Some(async move {
+-                        let event = room.load_or_fetch_event(&event_id, None).await?;
+-                        Ok::<_, crate::Error>((room_id, event))
++                        match room.load_or_fetch_event(&event_id, None).await {
++                            Ok(event) => Ok(Some((room_id, event))),
++                            Err(error) if scoped
++                                && error.client_api_error_kind() == Some(&ruma::api::error::ErrorKind::NotFound)
++                                && error.as_client_api_error()
++                                .is_some_and(|response| response.status_code.as_u16() == 404) => Ok(None),
++                            Err(error) => Err(error),
++                        }
+                     })
+                 });
+ 
+                 let events: Vec<_> =
+-                    stream::iter(loads).buffered(MAX_CONCURRENT_EVENT_LOADS).try_collect().await?;
++                    stream::iter(loads).buffered(MAX_CONCURRENT_EVENT_LOADS)
++                        .try_filter_map(|event| async move { Ok(event) })
++                        .try_collect().await?;
+ 
+                 yield events;
+             }
+diff --git a/crates/matrix-sdk/src/search_index/mod.rs b/crates/matrix-sdk/src/search_index/mod.rs
+index 45f2356..46288a1 100644
+--- a/crates/matrix-sdk/src/search_index/mod.rs
++++ b/crates/matrix-sdk/src/search_index/mod.rs
+@@ -63,7 +63,7 @@ type Key = String;
+ /// Marker file, in the search index directory, telling that the events saved in
+ /// the event cache store have been indexed. Bump it when the index format
+ /// changes, so the events get indexed again.
+-pub(crate) const REINDEX_MARKER: &str = "reindexed-v1";
++pub(crate) const REINDEX_MARKER: &str = "reindexed-v2-edited-content";
+ 
+ /// Type of location to store [`RoomIndex`]
+ #[derive(Clone, Debug)]
+@@ -76,11 +76,20 @@ pub enum SearchIndexStoreKind {
+     InMemory,
+ }
+ 
++/// A batch of validated mutations for one room. Each original maps to its
++/// latest indexed version, or to no version when removed.
++pub type DocumentChanges = (OwnedRoomId, Arc<[(ruma::OwnedEventId, Option<ruma::OwnedEventId>)]>);
++
++// A burst of edits in a busy room must not evict another room's updates.
++type ChangeChannels =
++    std::sync::Mutex<HashMap<OwnedRoomId, tokio::sync::broadcast::Sender<DocumentChanges>>>;
++
+ /// Object that handles inteeraction with [`RoomIndex`]'s for search
+ #[derive(Clone, Debug)]
+ pub struct SearchIndex {
+     /// HashMap that links each joined room to its RoomIndex
+     room_indexes: Arc<Mutex<HashMap<OwnedRoomId, RoomIndex>>>,
++    changes: Arc<ChangeChannels>,
+ 
+     /// Base directory that stores the directories for each RoomIndex
+     search_index_store_kind: SearchIndexStoreKind,
+@@ -92,7 +101,20 @@ impl SearchIndex {
+         room_indexes: Arc<Mutex<HashMap<OwnedRoomId, RoomIndex>>>,
+         search_index_store_kind: SearchIndexStoreKind,
+     ) -> Self {
+-        Self { room_indexes, search_index_store_kind }
++        Self { room_indexes, search_index_store_kind, changes: Arc::default() }
++    }
++
++    /// Subscribe to replacement and removal operations without exposing bodies.
++    pub fn subscribe_to_document_changes(
++        &self,
++        room_id: &RoomId,
++    ) -> tokio::sync::broadcast::Receiver<DocumentChanges> {
++        let mut channels = self.changes.lock().unwrap();
++        channels.retain(|_, sender| sender.receiver_count() != 0);
++        channels
++            .entry(room_id.to_owned())
++            .or_insert_with(|| tokio::sync::broadcast::channel(64).0)
++            .subscribe()
+     }
+ 
+     /// The directory the room indexes are stored in, if they are stored on
+@@ -159,6 +181,7 @@ impl SearchIndex {
+     pub async fn lock(&self) -> SearchIndexGuard<'_> {
+         SearchIndexGuard {
+             index_map: self.room_indexes.lock().await,
++            changes: &self.changes,
+             search_index_store_kind: &self.search_index_store_kind,
+         }
+     }
+@@ -224,6 +247,7 @@ impl SearchIndex {
+ pub struct SearchIndexGuard<'a> {
+     /// Guard around the [`RoomIndex`] map
+     index_map: MutexGuard<'a, HashMap<OwnedRoomId, RoomIndex>>,
++    changes: &'a ChangeChannels,
+ 
+     /// Base directory that stores the directories for each RoomIndex
+     search_index_store_kind: &'a SearchIndexStoreKind,
+@@ -302,6 +326,25 @@ impl SearchIndexGuard<'_> {
+ 
+         let index = self.index_map.get_mut(room_id).expect("index should exist");
+ 
++        // The event cache also feeds this path after late decryption. Use
++        // the validated edit, never an unverified replacement relation.
++        let channel = self.changes.lock().unwrap().get(room_id).cloned();
++        if let Some(channel) = channel.filter(|tx| tx.receiver_count() != 0) {
++            let versions: Vec<_> = operations
++                .iter()
++                .filter_map(|op| match op {
++                    RoomIndexOperation::Edit(id, event) => {
++                        Some((id.clone(), Some(event.version_id().to_owned())))
++                    }
++                    RoomIndexOperation::Remove(id) => Some((id.clone(), None)),
++                    _ => None,
++                })
++                .collect();
++            if !versions.is_empty() {
++                let _ = channel.send((room_id.to_owned(), versions.into()));
++            }
++        }
++
+         index.bulk_execute(operations)
+     }
+ 
+@@ -450,11 +493,12 @@ fn indexable_from_room_message(
+     event: &OriginalSyncRoomMessageEvent,
+     timestamp: Option<MilliSecondsSinceUnixEpoch>,
+ ) -> Option<IndexableEvent> {
+-    let body = room_message_body(&event.content.msgtype)?;
+-    let original_event_id = match &event.content.relates_to {
+-        Some(Relation::Replacement(replacement)) => replacement.event_id.clone(),
+-        _ => event.event_id.clone(),
++    // The outer fallback is for clients that cannot render edits.
++    let (original_event_id, message) = match &event.content.relates_to {
++        Some(Relation::Replacement(edit)) => (edit.event_id.clone(), &edit.new_content.msgtype),
++        _ => (event.event_id.clone(), &event.content.msgtype),
+     };
++    let body = room_message_body(message)?;
+ 
+     Some(IndexableEvent::new(
+         event.event_id.clone(),
+@@ -1069,6 +1113,86 @@ mod tests {
+         );
+     }
+ 
++    #[async_test]
++    async fn test_indexed_revisions_are_published_even_without_a_room_sync() {
++        use matrix_sdk_search::index::{IndexableEvent, RoomIndexOperation};
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().build().await;
++        let id = room_id!("!test:localhost");
++        let original = event_id!("$original");
++        let revised = event_id!("$revision");
++        let index = client.search_index();
++        let mut changes = index.subscribe_to_document_changes(id);
++        let update = IndexableEvent::new(
++            revised.to_owned(),
++            original.to_owned(),
++            user_id!("@user:localhost").to_owned(),
++            None,
++            "changed".to_owned(),
++        );
++        let mut guard = index.lock().await;
++        guard
++            .bulk_execute(vec![RoomIndexOperation::Edit(original.to_owned(), update)], id)
++            .unwrap();
++        let (changed_room, edited) = changes.try_recv().unwrap();
++        assert_eq!(changed_room, id);
++        assert_eq!(&*edited, &[(original.to_owned(), Some(revised.to_owned()))]);
++        guard.bulk_execute(vec![RoomIndexOperation::Remove(original.to_owned())], id).unwrap();
++        let (_, removed) = changes.try_recv().unwrap();
++        assert_eq!(&*removed, &[(original.to_owned(), None)]);
++    }
++
++    #[cfg(feature = "experimental-search")]
++    #[async_test]
++    async fn test_unrelated_room_cannot_overrun_search_updates() {
++        use matrix_sdk_search::index::RoomIndexOperation;
++
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().build().await;
++        let id = room_id!("!active:localhost");
++        let other = room_id!("!busy:localhost");
++        let index = client.search_index();
++        let mut first = index.subscribe_to_document_changes(id);
++        let mut second = index.subscribe_to_document_changes(id);
++        let mut busy = index.subscribe_to_document_changes(other);
++        let mut guard = index.lock().await;
++        let original = event_id!("$original");
++        let remove = || vec![RoomIndexOperation::Remove(original.to_owned())];
++        guard.bulk_execute(remove(), id).unwrap();
++        for _ in 0..65 {
++            guard.bulk_execute(remove(), other).unwrap();
++            assert_eq!(busy.try_recv().unwrap().0, other);
++        }
++        for observer in [&mut first, &mut second] {
++            assert_eq!(observer.try_recv().unwrap().0, id);
++            assert!(observer.is_empty());
++        }
++    }
++
++    #[cfg(feature = "experimental-search")]
++    #[async_test]
++    async fn test_search_index_uses_replacement_content_instead_of_fallback() {
++        let id = room_id!("!edited:localhost");
++        let original = event_id!("$original");
++        let edit = event_id!("$replacement");
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().build().await;
++        let room = server.sync_joined_room(&client, id).await;
++        let f = EventFactory::new().room(id).sender(user_id!("@alice:localhost"));
++        let first = f.text_msg("oldword").event_id(original);
++        server.sync_room(&client, JoinedRoomBuilder::new(id).add_timeline_event(first)).await;
++        assert_eq!(room.search("oldword", 3, None).await.unwrap().events.len(), 1);
++        let replacement = f
++            .text_msg("* oldword")
++            .edit(original, RoomMessageEventContentWithoutRelation::text_plain("newword"))
++            .event_id(edit);
++        server.sync_room(&client, JoinedRoomBuilder::new(id).add_timeline_event(replacement)).await;
++        assert!(room.search("oldword", 3, None).await.unwrap().events.is_empty());
++        let results = room.search("newword", 3, None).await.unwrap();
++        assert_eq!(results.events.len(), 1);
++        assert_eq!(results.events[0].1, edit);
++    }
++
+     #[cfg(feature = "experimental-search")]
+     #[async_test]
+     async fn test_search_index_ignores_cross_sender_edit() {

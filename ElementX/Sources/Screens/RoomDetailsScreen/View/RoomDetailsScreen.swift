@@ -194,11 +194,11 @@ struct RoomDetailsScreen: View {
         let state = context.viewState
         Group {
             Button {
-                context.send(viewAction: .processTapMediaEvents)
+                context.send(viewAction: .searchChat)
             } label: {
-                tile(L10n.screenMediaBrowserListModeMedia, symbol: "photo.on.rectangle")
+                tile(L10n.actionSearch, symbol: "magnifyingglass")
             }
-            .accessibilityIdentifier("roomDetails.media")
+            .accessibilityIdentifier("roomDetails.search")
             
             if let archived = state.isArchived {
                 Button {
