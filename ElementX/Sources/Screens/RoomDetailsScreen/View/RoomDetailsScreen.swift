@@ -134,10 +134,10 @@ struct RoomDetailsScreen: View {
             
             roomBadges
             headerSectionShortcuts.padding(.top, 8)
-            if state.tagSync.canRetry {
+            if let status = state.tagStatus, status.phase.canRetry {
                 Text(state.tagSync == .retryFailed ? UntranslatedL10n.screenRoomDetailsErrorRetryTagIos : UntranslatedL10n.screenRoomlistWaitingForSyncIos)
                     .font(.compound.bodySM)
-                Button(L10n.actionRetry) { context.send(viewAction: .retryTag) }
+                Button(L10n.actionRetry) { context.send(viewAction: .retryTag(status.id)) }
                     .buttonStyle(.compound(.tertiary, size: .small))
                     .disabled(state.writingTag)
             } else if state.inboxBusy {

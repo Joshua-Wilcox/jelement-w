@@ -42,6 +42,9 @@ struct HomeScreen: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
+                if !context.viewState.tagRetries.isEmpty {
+                    tagRetries
+                }
                 if let selection = context.viewState.selection {
                     InboxSelectionBar(selection: selection, state: context.viewState) { context.send(viewAction: .selection($0)) }
                 }
@@ -74,6 +77,31 @@ struct HomeScreen: View {
                     .onAppear { context.send(viewAction: .multiAccountAnnouncementAppeared) }
             }
             .onAppear { context.send(viewAction: .screenAppeared) }
+    }
+    
+    private var tagRetries: some View {
+        let retries = context.viewState.tagRetries
+        return HStack(spacing: 12) {
+            if let status = retries.first {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(status.name ?? status.roomID).font(.compound.bodySMSemibold).lineLimit(1)
+                    Text(status.phase == .retryFailed ? UntranslatedL10n.screenRoomDetailsErrorRetryTagIos : UntranslatedL10n.screenRoomlistWaitingForSyncIos)
+                        .font(.compound.bodySM)
+                }
+                if retries.count == 1 {
+                    Button(L10n.actionRetry) { context.send(viewAction: .retryTag(roomID: status.roomID, id: status.id)) }
+                        .buttonStyle(.compound(.tertiary, size: .small))
+                } else {
+                    Menu(L10n.actionRetry) {
+                        ForEach(retries) { item in
+                            Button(item.name ?? item.roomID) { context.send(viewAction: .retryTag(roomID: item.roomID, id: item.id)) }
+                        }
+                    }
+                }
+            }
+        }
+        .padding()
+        .background(Color.compound.bgCanvasDefault)
     }
     
     // MARK: - Private

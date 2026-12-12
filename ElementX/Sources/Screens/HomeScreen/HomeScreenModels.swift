@@ -60,6 +60,7 @@ enum HomeScreenViewAction {
     case markRoomAsUnread(roomIdentifier: String)
     case markRoomAsRead(roomIdentifier: String)
     case setMuted(roomID: String, muted: Bool)
+    case retryTag(roomID: String, id: UUID)
     case setLowPriority(roomID: String, isLowPriority: Bool)
     case markRoomAsFavourite(roomIdentifier: String, isFavourite: Bool)
     
@@ -159,6 +160,7 @@ struct HomeScreenViewState: BindableState {
     var roomListMode: HomeScreenRoomListMode = .awaitingCachedRooms
     
     var pendingRoomActions: Set<String> = []
+    var tagRetries: [RoomTagService.Status] = []
     var pendingTagRoomIDs: Set<String> = []
     var lowPriorityEnabled = false
     

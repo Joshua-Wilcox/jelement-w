@@ -24,6 +24,7 @@ protocol UserSessionProtocol: Sendable {
     var clientProxy: ClientProxyProtocol { get }
     var userSettings: UserSettings { get }
     var userHooks: UserHooks { get }
+    var roomTags: RoomTagService { get }
     var inboxLabels: InboxLabelStore { get }
     var inboxNetworks: InboxNetworkCatalog { get }
     var composerDraftPreviews: ComposerDraftPreviewStore { get }
