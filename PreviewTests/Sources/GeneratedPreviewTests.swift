@@ -957,6 +957,13 @@ extension PreviewTests {
     }
 
     @Test
+    func replyHistorySheet() async throws {
+        for (index, preview) in ReplyHistorySheet_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func reportContentScreen() async throws {
         for (index, preview) in ReportContentScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

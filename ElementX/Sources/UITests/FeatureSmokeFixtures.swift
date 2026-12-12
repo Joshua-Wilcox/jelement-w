@@ -56,6 +56,8 @@ enum FeatureSmokeFixtures {
             makeSmokeMediaFilesVoice(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeVoiceComposer:
             makeSmokeVoiceComposer(analytics: analytics)
+        case .jelementSmokeReplyHistory:
+            ReplyHistorySmokeFixture.makeFixture(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeTimelineAppearance:
             TimelineAppearanceSmokeFixture.makeFixture(appSettings: appSettings, analytics: analytics)
         default:

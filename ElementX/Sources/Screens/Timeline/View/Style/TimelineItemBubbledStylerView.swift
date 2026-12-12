@@ -215,6 +215,19 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
                         context.send(viewAction: .displayTimelineItemMenu(itemID: timelineItem.id))
                     }
                 }
+                .accessibilityActions {
+                    if !isMessageSelectionActive, context.viewState.timelineKind != .pinned,
+                       let id = timelineItem.properties.replyDetails?.eventID {
+                        Button(UntranslatedL10n.a11yJumpToOriginalMessageIos) {
+                            context.send(viewAction: .focusOnEventID(id))
+                        }
+                        if context.viewState.replyHistoryIndex.canExpand(id, fromThreadedMessage: timelineItem.properties.isThreaded) {
+                            Button(UntranslatedL10n.screenTimelineReplyHistoryIos) {
+                                context.send(viewAction: .showReplyHistory(id))
+                            }
+                        }
+                    }
+                }
             
             // Do not display reactions in the pinned events timeline
             if context.viewState.timelineKind != .pinned,
@@ -314,16 +327,11 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
                 // The rendered reply bubble with a greedy width. The custom layout prevents
                 // the infinite width from increasing the overall width of the view.
                 
-                TimelineReplyView(placement: .timeline, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
+                LinkedReplyView(context: context, placement: .timeline, details: replyDetails, maxWidth: .infinity, fromThreadedMessage: timelineItem.properties.isThreaded)
                     .timelineBubbleLayoutSize(.bubbleWidth(mode: .rendering))
-                    .onTapGesture {
-                        if context.viewState.timelineKind != .pinned {
-                            context.send(viewAction: .focusOnEventID(replyDetails.eventID))
-                        }
-                    }
                 
                 // Add a fixed width reply bubble that is used for layout calculations but won't be rendered.
-                TimelineReplyView(placement: .timeline, timelineItemReplyDetails: replyDetails)
+                LinkedReplyView(context: context, placement: .timeline, details: replyDetails, fromThreadedMessage: timelineItem.properties.isThreaded)
                     .timelineBubbleLayoutSize(.bubbleWidth(mode: .layout))
                     .hidden()
             }

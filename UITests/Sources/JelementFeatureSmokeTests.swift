@@ -24,6 +24,35 @@ final class JelementFeatureSmokeTests: XCTestCase {
     
     // MARK: - Session Navigation, Filters, Room Details & Member Profiles
     
+    func testReplyHistoryPreservesComposer() {
+        let app = Application.launchForSmokeTest(.jelementSmokeReplyHistory)
+        let latest = element(containing: "A flat white please!", in: app)
+        XCTAssertTrue(latest.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Linked messages")
+        latest.swipeRight(velocity: .slow)
+        let history = app.buttons["Reply history"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: Constants.timeout))
+        let input = app.textViews[A11yIdentifiers.roomScreen.messageComposer]
+        XCTAssertTrue(input.waitForExistence(timeout: Constants.timeout))
+        input.tap(.center)
+        input.typeText("Got it")
+        attachScreen("Composer with history")
+        history.tap(.center)
+        let sheet = app.navigationBars["Reply history"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: Constants.timeout))
+        let original = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Shall we meet at the station?")).firstMatch
+        let middle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Yes, by platform two.")).firstMatch
+        XCTAssertTrue(middle.waitForExistence(timeout: Constants.timeout))
+        scrollToElement(original, in: app)
+        XCTAssertTrue(original.isHittable)
+        attachScreen("History of five replies")
+        original.tap(.center)
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(history.waitForExistence(timeout: Constants.timeout))
+        XCTAssertEqual(input.value as? String, "Got it")
+        attachScreen("Draft after jump")
+    }
+    
     func testRoomHeaderAndPinnedMessages() {
         let app = Application.launchForSmokeTest(.jelementSmokeTimelineAppearance)
         let header = app.buttons[A11yIdentifiers.roomScreen.name]

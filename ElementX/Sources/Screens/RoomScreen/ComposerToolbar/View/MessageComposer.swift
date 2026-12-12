@@ -135,12 +135,18 @@ struct MessageComposer: View {
 }
 
 struct MessageComposerReplyHeader: View {
+    @Environment(\.timelineContext) private var timelineContext
+    
     let replyDetails: TimelineItemReplyDetails
     let action: () -> Void
     
     var body: some View {
         HStack(spacing: 0) {
-            TimelineReplyView(placement: .composer, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
+            if let timelineContext {
+                LinkedReplyView(context: timelineContext, placement: .composer, details: replyDetails, maxWidth: .infinity)
+            } else {
+                TimelineReplyView(placement: .composer, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
+            }
             ComposerHeaderCloseButton(action: action)
         }
         .padding(.top, 6)

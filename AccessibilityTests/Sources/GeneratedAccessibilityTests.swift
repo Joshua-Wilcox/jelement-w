@@ -547,6 +547,10 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "RemoteLogoutScreen_Previews")
     }
 
+    func testReplyHistorySheet() async throws {
+        try await performAccessibilityAudit(named: "ReplyHistorySheet_Previews")
+    }
+
     func testReportContentScreen() async throws {
         try await performAccessibilityAudit(named: "ReportContentScreen_Previews")
     }
