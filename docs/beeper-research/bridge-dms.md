@@ -15,10 +15,14 @@ The foreground session can request only bridge state, functional members, member
 
 Retain unchanged room metadata through partial diffs. A complete joined snapshot prunes departed rooms. Explicit leaves, replacement state and direct mapping clears still apply. A result for a room changed by a newer SDK callback during a read must not expose an obsolete recipient. Account changes and cancellation invalidate outstanding responses. No new profile store, timeline, receipt or membership writes.
 
+A retry keeps the original read generation when combining an incremental response with a later full-state barrier. If the SDK changed the room in between, set the new recipient aside and request fresh membership. A barrier containing only an empty room object cannot clear that obligation. A delayed state-only read retries transient errors on the same backoff as the main reader. The service checks cancellation and the session again after both requests have unwound.
+
+The first simulator run against the initial repair reproduced all four review cases. An HTTP 503 blocked the fallback, a late response published after stop, an incremental change crossed a newer SDK update and an empty barrier lost the pending refresh. The regressions use gated synthetic responses, account restart and a replacement recipient. No hosted account data enters these tests.
+
 ## Reproduction
 
 Use the [local FLOE build recipe](worktree-pilot.md). Run `BeeperInboxServiceTests`, `BeeperInboxTransportTests`, `BeeperInboxProjectionTests`, `RoomSummaryProviderTests` and `BeeperRoomMetadataTests` with the other Home and room suites. The transport fixtures are synthetic. Gate the first read, omit the SDK token, diverge the tokens, omit the archive witness, return a partial refresh, introduce an extra member, leave and rejoin without a full roster, and cancel a pending read. Check both publication order and the refusal to advance the archive checkpoint.
 
-The startup change passed 241 tests in 14 suites on the isolated iPhone 17 simulator running iOS 27.0. The initial candidate also passed Chat Info shortcuts and room details to member navigation with mock data. The exact-roster change is tracked separately.
+The revised startup change passed 243 tests in 14 suites on the isolated iPhone 17 simulator running iOS 27.0. Both Chat Info shortcuts and room details to member navigation passed with mock data after the revision. The exact-roster change is tracked separately.
 
 On a newer installed build, check a previously affected chat after a cold launch and after returning from the background. It should show the recipient and personal nickname or photo if configured, appear once in DMs and stay out of Groups. Compare against an ordinary Matrix group and a known bridge group. Confirm Chat Info still exposes actual membership and warnings. No message, account identifier, screenshot or token is needed for this check.

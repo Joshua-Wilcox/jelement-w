@@ -164,15 +164,21 @@ struct BeeperInboxServiceTests {
         #expect(server.requests.count == 1)
     }
     
-    @Test("A queued archive read cannot delay identity until its response arrives")
-    func slowArchive() async throws {
+    @Test("A queued archive read cannot delay identity even after a transient state failure", arguments: [false, true])
+    func slowArchive(firstAttemptFails: Bool) async throws {
         let server = InboxServerFixture([])
-        let service = makeService(server, bootstrapDelay: .zero)
+        var retries = 0
+        let retry = {
+            retries += 1
+            if retries > 1 { throw CancellationError() }
+        }
+        let service = makeService(server, bootstrapDelay: .zero, retry: retry)
         let gate = InboxGate()
         let published = CurrentValueSubject<BeeperRoomPresentation?, Never>(nil)
         let ready = deferFulfillment(published) { $0 == contact }
         server.respond = { request in
-            query(request, "filter")?.contains("com.beeper.inbox.done") == true ? .init(200, roomSync("A")) : .init(200, bridgeSync("identity"))
+            if query(request, "filter")?.contains("com.beeper.inbox.done") == true { return .init(200, roomSync("A")) }
+            return firstAttemptFails && retries == 0 ? .init(503) : .init(200, bridgeSync("identity"))
         }
         server.beforeReply = { request in
             if query(request, "filter")?.contains("com.beeper.inbox.done") == true { try await gate.wait() }
@@ -181,11 +187,93 @@ struct BeeperInboxServiceTests {
         let read = Task { await sync(service, "A") { published.send($0["!a"]) } }
         defer { gate.open(); read.cancel() }
         try await ready.fulfill()
+        #expect(retries == (firstAttemptFails ? 1 : 0))
         #expect(service.snapshotPublisher.value.isCatchingUp)
         gate.open()
         await read.value
         #expect(published.value == contact)
         #expect(!service.snapshotPublisher.value.isCatchingUp)
+    }
+    
+    @Test("Stopping during the delayed state request's cleanup discards the completed archive response", arguments: [false, true])
+    func cancelledArchive(restart: Bool) async throws {
+        let server = InboxServerFixture([])
+        let service = makeService(server, bootstrapDelay: .zero)
+        let archive = InboxGate()
+        let state = InboxGate()
+        let cancelled = InboxGate()
+        server.respond = { _ in .init(200, bridgeSync("A")) }
+        server.beforeReply = { request in
+            if query(request, "filter")?.contains("com.beeper.inbox.done") == true {
+                try await archive.wait()
+            } else {
+                // Model a transport that still has to finish cleanup after receiving cancellation.
+                let pending = Task { try await state.wait() }
+                try await withTaskCancellationHandler {
+                    try await pending.value
+                } onCancel: {
+                    Task { @MainActor in cancelled.open() }
+                }
+            }
+        }
+        let started = deferFulfillment(state.entered) { $0 }
+        let read = Task { await sync(service, "A") { _ in Issue.record("Published from an obsolete session") } }
+        defer { archive.open(); state.open(); read.cancel() }
+        try await started.fulfill()
+        #expect(archive.entered.value)
+        archive.open()
+        try await cancelled.wait()
+        if restart {
+            await service.stop()
+            service.start()
+        } else {
+            read.cancel()
+        }
+        state.open()
+        await read.value
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+    }
+    
+    @Test("Partial barriers neither promote a stale recipient nor cancel recovery on the next message", arguments: [false, true])
+    func overtakenBarrier(initial: Bool) async throws {
+        let witness = #"{"next_batch":"other","account_data":{"events":[{"type":"m.push_rules","content":{}}]},"rooms":{"join":{"!a":{}}}}"#
+        let gate = InboxGate()
+        let server = InboxServerFixture([])
+        let service = makeService(server)
+        if !initial {
+            server.replies = [.init(200, roomSync("A"))]
+            await sync(service, "A")
+        }
+        server.replies = [.init(200, bridgeSync("foreign")), .init(200, witness)]
+        server.beforeReply = { request in
+            if query(request, "full_state") == nil { try await gate.wait() }
+        }
+        var published: [BeeperRoomPresentation] = []
+        let started = deferFulfillment(gate.entered) { $0 }
+        let read = Task {
+            await sync(service, "B") {
+                if let presentation = $0["!a"] { published.append(presentation) }
+            }
+        }
+        defer { gate.open(); read.cancel() }
+        try await started.fulfill()
+        #expect(published.isEmpty)
+        service.receivedSDKAnchor("C", updatedRooms: ["!a"])
+        gate.open()
+        await read.value
+        #expect(published.isEmpty)
+        #expect(service.snapshotPublisher.value.isCatchingUp)
+        
+        server.beforeReply = nil
+        let replacement = bridgeSync("latest").replacingOccurrences(of: "@contact:test", with: "@new:test")
+        server.replies = [.init(200, replacement), .init(200, roomSync("C", events: [activity(9)]))]
+        await sync(service, "C") {
+            if let presentation = $0["!a"] { published.append(presentation) }
+        }
+        #expect(published.last == .direct(.init(userID: "@new:test", displayName: "Contact")))
+        #expect(!published.contains(contact))
+        #expect(!service.snapshotPublisher.value.isCatchingUp)
+        #expect(server.requests.suffix(2).map { query($0, "since") } == [nil, "B"])
     }
     
     @Test("A complete joined snapshot discards missing rooms before a partial rejoin")

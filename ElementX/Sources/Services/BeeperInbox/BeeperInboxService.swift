@@ -43,6 +43,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     private var metadata = BeeperRoomMetadata()
     private var publishedMetadata: [String: BeeperRoomPresentation] = [:]
     private var needsBootstrap = true
+    private var pendingRosters = Set<String>()
     private var latestAnchor: String?
     private var coveredAnchor: String?
     private var sdkGeneration = 0
@@ -113,6 +114,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         active = true
         metadata = BeeperRoomMetadata()
         publishedMetadata.removeAll()
+        pendingRosters.removeAll()
         needsBootstrap = true
         nextRefresh = nil
         latestAnchor = nil
@@ -209,6 +211,8 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
                 let started = revision
                 let readGeneration = sdkGeneration
                 let batch = try await fetchArchive(since: since, present: present)
+                // The delayed state request may have been unwinding since the archive response was checked.
+                try validateSession(currentSession)
                 let coverage = BeeperSyncCoverage(since: since, sdkAnchor: anchor, response: batch.response.nextBatch)
                 // Initial reads can complete partial bridge state even while the archive barrier is unavailable.
                 if since == nil || coverage == .covered {
@@ -224,7 +228,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
                     try await retryDelay()
                     continue
                 }
-                try await project(batch, coverage: coverage, anchor: anchor, since: since, started: started, present: present)
+                try await project(batch, coverage: coverage, anchor: anchor, since: since, started: started, generation: readGeneration, present: present)
                 try await finishSync(at: anchor, generation: generation, session: currentSession)
                 return
             } catch BeeperInboxTransport.SyncError.rejectedCursor(let token) {
@@ -266,8 +270,17 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     private func delayedBootstrap(session: Int, present: Present) async {
         do {
             try await Task.sleep(for: bootstrapDelay)
-            guard active, self.session == session, needsBootstrap, !Task.isCancelled else { return }
-            try await bootstrapMetadata(present: present)
+            while active, self.session == session, needsBootstrap, !Task.isCancelled {
+                do {
+                    try await bootstrapMetadata(present: present)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // A transient state failure must not make identity wait for the archive response.
+                }
+                guard active, self.session == session, needsBootstrap, !Task.isCancelled else { return }
+                try await retryDelay()
+            }
         } catch { }
     }
     
@@ -280,9 +293,17 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
                   publishedMetadata[id]?.kind != .direct(peer) else { return nil }
             return id
         })
-        metadata.discardRooms(stale)
-        for id in stale { presentations[id] = nil }
-        needsBootstrap = !stale.isEmpty
+        // An empty room entry in a filtered barrier is not evidence of current membership.
+        pendingRosters = pendingRosters.filter { id in
+            if (changedRooms[id] ?? 0) > generation { return true }
+            if batch.response.rooms?.leave?[id] != nil || (snapshot && !batch.joinedRoomIDs.contains(id)) { return false }
+            guard snapshot, let room = batch.response.rooms?.join?[id] else { return true }
+            return room.state?.events.contains { $0.type == "m.room.member" && $0.stateKey == transport.scope.userID && $0.content.membership == "join" } != true
+        }
+        pendingRosters.formUnion(stale)
+        metadata.discardRooms(pendingRosters)
+        for id in pendingRosters { presentations[id] = nil }
+        needsBootstrap = !pendingRosters.isEmpty
         publishedMetadata = presentations
         present(presentations)
     }
@@ -292,8 +313,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             _ = try await readMarker(id)
             racedMarkerReads.remove(id)
         }
-        try Task.checkCancellation()
-        guard active, self.session == session else { throw CancellationError() }
+        try validateSession(session)
         for proof in proofs { apply(proof) }
         cache.projection.checkpoint = anchor
         coveredAnchor = anchor
@@ -313,7 +333,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     }
     
     private func project(_ batch: BeeperInboxBatch, coverage: BeeperSyncCoverage, anchor: String, since: String?, started: Int,
-                         present: Present) async throws {
+                         generation: Int, present: Present) async throws {
         if coverage == .covered {
             accept(batch, since: since, snapshot: since == nil, started: started)
             return
@@ -322,7 +342,6 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         // A Synapse catch-up timeout cannot contain the full-state push rules witness, even for an empty account.
         let changed = coveredAnchor == nil ? nil : Set(changedRooms.keys)
         let filter = try BeeperInboxBatch.refreshFilter(changedRooms: changed)
-        let barrierGeneration = sdkGeneration
         let barrier = try await fetch(since: anchor, refreshFilter: filter)
         guard barrier.response.accountData?.events.contains(where: { $0.type == "m.push_rules" }) == true else {
             throw BeeperInboxError.incomplete
@@ -342,9 +361,9 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             // Full-state timelines start at the supplied SDK position. Preserve the missing interval separately.
             cache.projection.rooms[id]?.enqueue(.init(from: anchor, to: since))
         }
-        // Initial state was already applied before waiting for the barrier.
+        // A sparse barrier can still depend on the earlier delta. Validate the combined result against the older read.
         if since != nil { _ = metadata.apply(batch.response, ownUserID: transport.scope.userID) }
-        applyMetadata(barrier, snapshot: true, generation: barrierGeneration, present: present)
+        applyMetadata(barrier, snapshot: true, generation: generation, present: present)
     }
     
     private func fetch(since: String?, filter: String = BeeperRoomMetadata.syncFilter, refreshFilter: String? = nil) async throws -> BeeperInboxBatch {
@@ -359,9 +378,13 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             query.append(.init(name: "full_state", value: "true"))
         }
         let data = try await transport.request(.sync, query: query)
-        try Task.checkCancellation()
-        guard active, session == currentSession else { throw CancellationError() }
+        try validateSession(currentSession)
         return try JSONDecoder().decode(BeeperInboxBatch.self, from: data)
+    }
+    
+    private func validateSession(_ expected: Int) throws {
+        try Task.checkCancellation()
+        guard active, session == expected else { throw CancellationError() }
     }
     
     private func accept(_ batch: BeeperInboxBatch, since: String?, snapshot: Bool, started: Int, timelineRooms: Set<String>? = nil, potentiallyAhead: Bool = false) {
