@@ -63,6 +63,11 @@ final nonisolated class AccountSettings: @unchecked Sendable {
     @UserPreference(defaultValue: true)
     var sharePresence: Bool
     
+    @UserPreference(defaultValue: false)
+    var hideMyTyping: Bool
+    
+    var canSendTyping: Bool { sharePresence && !hideMyTyping }
+    
     // MARK: Configuration
     
     /// The tone played when the user hasn't selected one, which the homeserver can configure remotely.

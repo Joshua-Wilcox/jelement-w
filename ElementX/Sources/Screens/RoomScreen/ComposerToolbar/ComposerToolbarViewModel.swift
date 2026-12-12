@@ -73,6 +73,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     private var attachmentDraftType: ComposerDraftProxy.ComposerDraftType?
     private var activeSendID: UUID?
     private var isStopped = false
+    private var isRestoringDraft = false
     private var voiceMessageRecordingObserver: AnyCancellable?
     
     init(initialText: String? = nil,
@@ -132,7 +133,6 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             .removeDuplicates()
             .sink { [weak self] isEmpty in
                 self?.state.composerEmpty = isEmpty
-                self?.actionsSubject.send(.contentChanged(isEmpty: isEmpty))
             }
             .store(in: &cancellables)
         
@@ -200,6 +200,7 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     func stop() {
         saveDraft()
         isStopped = true
+        actionsSubject.send(.typingAvailabilityChanged(false))
         cancelDraftLoad()
     }
     
@@ -207,7 +208,10 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
         switch viewAction {
         case .composerAppeared:
             setupRichComposerIfNeeded()
+        case .composerActiveChanged(let active):
+            actionsSubject.send(.typingAvailabilityChanged(active && !isStopped))
         case .composerDisappeared:
+            actionsSubject.send(.typingAvailabilityChanged(false))
             saveDraft()
         case .sendMessage:
             guard !state.sendButtonDisabled else { return }
@@ -357,8 +361,9 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
             .map(\.text)
             .removeDuplicates()
             .dropFirst()
-            .sink { [weak self] _ in
+            .sink { [weak self] text in
                 guard let self, context.composerFormattingEnabled else { return }
+                if !isRestoringDraft { actionsSubject.send(.contentChanged(isEmpty: text.string.isEmpty)) }
                 textChanged = true
                 editRevision += 1
             }
@@ -379,8 +384,8 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
                 if !context.composerFormattingEnabled {
                     textChanged = true
                     editRevision += 1
+                    if !isRestoringDraft { actionsSubject.send(.contentChanged(isEmpty: plainComposerText.string.isEmpty)) }
                 }
-                actionsSubject.send(.contentChanged(isEmpty: plainComposerText.string.isEmpty))
             }
             .store(in: &cancellables)
         savedRevision = editRevision
@@ -439,6 +444,8 @@ final class ComposerToolbarViewModel: ComposerToolbarViewModelType, ComposerTool
     }
     
     private func handleLoadDraft(_ draft: ComposerDraftProxy) {
+        isRestoringDraft = true
+        defer { isRestoringDraft = false }
         attachmentDraftType = draft.hasAttachments ? draft.draftType : nil
         let usesFormatting = draft.htmlText != nil
         if context.composerFormattingEnabled != usesFormatting { restoredFormatting = usesFormatting }

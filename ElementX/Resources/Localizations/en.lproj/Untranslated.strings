@@ -151,3 +151,6 @@
 "action_hide_transcript_ios" = "Hide transcript";
 "a11y_show_video_ios" = "Show video";
 "screen_home_typing_ios" = "Typing…";
+"screen_moderation_and_safety_presence_description_ios" = "Turn off to hide your online status, read receipts and typing. You’ll also stop seeing other people’s read receipts and typing indicators.";
+"screen_moderation_and_safety_hide_my_typing_ios" = "Hide my typing";
+"screen_moderation_and_safety_hide_my_typing_description_ios" = "Don’t send typing indicators from this device, even when Share presence is on.";

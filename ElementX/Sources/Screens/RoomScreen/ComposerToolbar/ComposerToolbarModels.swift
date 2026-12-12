@@ -38,11 +38,13 @@ enum ComposerToolbarViewModelAction {
     case voiceMessage(ComposerToolbarVoiceMessageAction)
     
     case contentChanged(isEmpty: Bool)
+    case typingAvailabilityChanged(Bool)
 }
 
 enum ComposerToolbarViewAction {
     case composerAppeared
     case composerDisappeared
+    case composerActiveChanged(Bool)
     
     case sendMessage
     case editLastMessage

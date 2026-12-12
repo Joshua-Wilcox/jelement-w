@@ -13,6 +13,7 @@ import SwiftUI
 import WysiwygComposer
 
 struct ComposerToolbar: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     
     @ObservedObject var context: ComposerToolbarViewModel.Context
@@ -180,6 +181,9 @@ struct ComposerToolbar: View {
             }
         } onAppearAction: {
             context.send(viewAction: .composerAppeared)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            context.send(viewAction: .composerActiveChanged(phase == .active))
         }
         .onDisappear {
             context.send(viewAction: .composerDisappeared)

@@ -382,6 +382,30 @@ struct ComposerDraftServiceTests {
         #expect(store.snapshotsPublisher.value[roomID]?.plainText == "Second")
     }
     
+    @Test("Restoring a draft sends no typing activity until the next edit", arguments: [false, true])
+    func restoreTyping(rich: Bool) async {
+        let draft = ComposerDraft(plainText: "Earlier", htmlText: rich ? "<b>Earlier</b>" : nil, draftType: .newMessage, attachments: [])
+        let room = makeDraftRoom(id: roomID, draft: draft)
+        let toolbar = makeToolbar(store: ComposerDraftPreviewStore(), room: room)
+        var starts = 0
+        let subscription = toolbar.actions.sink {
+            if case .contentChanged(isEmpty: false) = $0 { starts += 1 }
+        }
+        defer { subscription.cancel() }
+        
+        #expect(toolbar.context.plainComposerText.string.isEmpty)
+        await toolbar.loadDraft()
+        #expect(starts == 0)
+        if rich {
+            #expect(toolbar.state.wysiwygViewModel.attributedContent.text.string.contains("Earlier"))
+            toolbar.state.wysiwygViewModel.setHtmlContent("<b>Edited</b>")
+        } else {
+            #expect(toolbar.context.plainComposerText.string == "Earlier")
+            toolbar.context.plainComposerText = .init(string: "Edited")
+        }
+        #expect(starts > 0)
+    }
+    
     @Test("An intentional deletion clears the composer’s own saved draft")
     func deleteSavedText() async throws {
         let room = makeDraftRoom(id: roomID, draft: original.rustDraft(keeping: []))

@@ -5,8 +5,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
-import Foundation
-import UIKit
+import SwiftUI
 
 enum ModerationAndSafetySettingsScreenViewModelAction {
     case blockedUsers
@@ -29,6 +28,11 @@ struct ModerationAndSafetySettingsScreenViewStateBindings {
     
     init(userSettings: UserSettings) {
         self.userSettings = userSettings
+    }
+    
+    var hideMyTyping: Bool {
+        get { userSettings.account.hideMyTyping }
+        set { userSettings.account.hideMyTyping = newValue }
     }
     
     var sharePresence: Bool {

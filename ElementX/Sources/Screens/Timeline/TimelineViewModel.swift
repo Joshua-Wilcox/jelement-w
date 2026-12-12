@@ -37,6 +37,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     private let timelineInteractionHandler: TimelineInteractionHandler
     
+    private let outgoingTyping: OutgoingTypingController
     private let composerFocusedSubject = PassthroughSubject<Bool, Never>()
     
     private let actionsSubject: PassthroughSubject<TimelineViewModelAction, Never> = .init()
@@ -74,6 +75,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         self.analyticsService = analyticsService
         self.userIndicatorController = userIndicatorController
         self.appMediator = appMediator
+        outgoingTyping = OutgoingTypingController(account: userSession.userSettings.account,
+                                                  mainContentVisible: appMediator.windowManager.mainContentVisiblePublisher) { isTyping in
+            await roomProxy.sendTypingNotification(isTyping: isTyping)
+        }
         self.emojiProvider = emojiProvider
         
         let voiceMessageRecorder = VoiceMessageRecorder(audioRecorder: AudioRecorder(), mediaPlayerProvider: mediaPlayerProvider)
@@ -160,6 +165,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         // Note: beware if we get to e.g. restore a reply / edit,
         // maybe we are tracking a non-needed first initial state
         trackComposerMode(.default)
+    }
+    
+    isolated deinit {
+        outgoingTyping.setActive(false)
     }
     
     // MARK: - Public
@@ -287,13 +296,9 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .voiceMessage(let voiceMessageAction):
             processVoiceMessageAction(voiceMessageAction)
         case .contentChanged(let isEmpty):
-            guard userSettings.account.sharePresence else {
-                return
-            }
-            
-            Task {
-                await roomProxy.sendTypingNotification(isTyping: !isEmpty)
-            }
+            outgoingTyping.update(isTyping: !isEmpty)
+        case .typingAvailabilityChanged(let active):
+            outgoingTyping.setActive(active)
         }
     }
     

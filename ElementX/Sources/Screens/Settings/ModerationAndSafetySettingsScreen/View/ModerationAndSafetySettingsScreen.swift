@@ -26,8 +26,11 @@ struct ModerationAndSafetySettingsScreen: View {
     private var sharePresenceSection: some View {
         Section {
             ListRow(label: .plain(title: L10n.screenAdvancedSettingsSharePresence,
-                                  description: L10n.screenAdvancedSettingsSharePresenceDescription),
+                                  description: UntranslatedL10n.screenModerationAndSafetyPresenceDescriptionIos),
                     kind: .toggle($context.sharePresence))
+            ListRow(label: .plain(title: UntranslatedL10n.screenModerationAndSafetyHideMyTypingIos,
+                                  description: UntranslatedL10n.screenModerationAndSafetyHideMyTypingDescriptionIos),
+                    kind: .toggle($context.hideMyTyping))
         } header: {
             Text(L10n.screenModerationAndSafetySharePresenceHeading)
                 .compoundListSectionHeader()
@@ -93,10 +96,27 @@ struct ModerationAndSafetySettingsScreen: View {
 // MARK: - Previews
 
 struct ModerationAndSafetySettingsScreen_Previews: PreviewProvider, TestablePreview {
-    static let viewModel = ModerationAndSafetySettingsScreenViewModel(userSession: UserSessionMock(.init()),
-                                                                      userIndicatorController: UserIndicatorControllerMock())
+    static let viewModel = makeViewModel()
+    static let hidden = makeViewModel(hideMyTyping: true)
+    static let privatePresence = makeViewModel(sharePresence: false)
     
     static var previews: some View {
+        preview(viewModel)
+        preview(hidden)
+            .previewDisplayName("Typing hidden")
+        preview(privatePresence)
+            .previewDisplayName("Presence off")
+    }
+    
+    static func makeViewModel(sharePresence: Bool = true, hideMyTyping: Bool = false) -> ModerationAndSafetySettingsScreenViewModel {
+        let settings = UserSettings.mock()
+        settings.account.sharePresence = sharePresence
+        settings.account.hideMyTyping = hideMyTyping
+        return ModerationAndSafetySettingsScreenViewModel(userSession: UserSessionMock(.init(userSettings: settings)),
+                                                          userIndicatorController: UserIndicatorControllerMock())
+    }
+    
+    static func preview(_ viewModel: ModerationAndSafetySettingsScreenViewModel) -> some View {
         ElementNavigationStack {
             ModerationAndSafetySettingsScreen(context: viewModel.context)
         }
