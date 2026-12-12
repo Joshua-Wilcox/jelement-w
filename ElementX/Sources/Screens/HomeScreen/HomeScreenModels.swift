@@ -337,3 +337,30 @@ private extension RoomSummary {
         }
     }
 }
+
+enum InboxPinProjection {
+    static func publisher(index: CurrentValuePublisher<[RoomSummary], Never>,
+                          enabled: Bool,
+                          hidesLowPriority: Bool,
+                          showAllActivity: Bool) -> AnyPublisher<[HomeScreenRoom], Never> {
+        guard enabled else {
+            return Just([]).receive(on: DispatchQueue.main).eraseToAnyPublisher()
+        }
+        return candidates(index: index, hidesLowPriority: hidesLowPriority)
+            .receive(on: DispatchQueue.main)
+            .map { rooms in rooms.map { HomeScreenRoom(summary: $0, showAllActivity: showAllActivity) } }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+    
+    private nonisolated static func candidates(index: CurrentValuePublisher<[RoomSummary], Never>,
+                                               hidesLowPriority: Bool) -> AnyPublisher<[RoomSummary], Never> {
+        index.receive(on: DispatchQueue(label: "HomeScreen.pinProjection", qos: .userInitiated))
+            .map { rooms in
+                rooms.filter {
+                    $0.isFavourite && $0.isJoined && !$0.isSpace && $0.joinRequestType == nil && (!hidesLowPriority || !$0.isLowPriority)
+                }
+            }
+            .eraseToAnyPublisher()
+    }
+}

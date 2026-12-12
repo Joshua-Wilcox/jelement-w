@@ -90,8 +90,23 @@ struct InboxRoomSectionsTests {
     
     @Test("The last regular row reaches the page boundary even with a long pinned suffix")
     func pinnedSuffix() {
-        let sections = InboxRoomSections((0..<100).map { Room(id: $0) }) { $0.id > 2 }
-        #expect(sections.viewport(rows: [2], pins: [], usesGrid: true).range == 2..<100)
+        let rooms = (0..<200).map { Room(id: $0) }
+        for count in [100, 200] {
+            let sections = InboxRoomSections(Array(rooms.prefix(count))) { (3..<100).contains($0.id) }
+            #expect(sections.viewport(rows: [0, 1, 2], pins: [], usesGrid: true).range == 0..<100)
+            #expect(sections.viewport(rows: [0, 1], pins: [], usesGrid: true).range == 0..<2)
+        }
+    }
+    
+    @Test("A fully pinned first page requests more once and stays loaded when ordinary rows arrive")
+    func pinnedFirstPage() {
+        let rooms = (0..<200).map { Room(id: $0) }
+        let first = InboxRoomSections(Array(rooms.prefix(100))) { _ in true }
+        #expect(first.viewport(rows: [], pins: [99], usesGrid: true).range == 100..<100)
+        let next = InboxRoomSections(rooms) { $0.id < 100 }
+        let visible = next.viewport(rows: [], pins: [99], usesGrid: true)
+        #expect(visible.range == nil)
+        #expect(visible.ids == [99])
     }
     
     struct Visibility {

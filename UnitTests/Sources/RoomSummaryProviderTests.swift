@@ -334,6 +334,26 @@ struct RoomSummaryProviderTests {
         #expect(dynamicEntriesController.addOnePageCallsCount == 0)
     }
     
+    @Test("Clearing and restoring exact subscriptions leaves paging untouched")
+    mutating func emptyViewport() async throws {
+        let service = RoomListServiceSDKMock()
+        setupProvider(subscriptionService: service)
+        try await loadRooms(count: 100)
+        #expect(!service.setRoomSubscriptionsRoomIdsCalled)
+        let ids = ["!late:test"]
+        for expected in [ids, [], ids] {
+            await waitForConfirmation { confirm in
+                service.setRoomSubscriptionsRoomIdsClosure = { received in
+                    #expect(received == expected)
+                    confirm()
+                }
+                roomSummaryProvider.updateVisibleRange(nil, visibleRoomIDs: expected)
+            }
+        }
+        #expect(dynamicEntriesController.addOnePageCallsCount == 0)
+        #expect(dynamicEntriesController.resetToOnePageCallsCount == 0)
+    }
+    
     @Test("Measured subscriptions use bounded visible IDs without filling the intervening range", arguments: [true, false])
     mutating func sparseSubscriptions(pinsOnly: Bool) async throws {
         let service = RoomListServiceSDKMock()

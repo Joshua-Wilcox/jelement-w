@@ -55,6 +55,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
     
     // periphery:ignore - retaining purpose
     private var roomList: RoomListProtocol?
+    private var subscriptionTask: Task<Void, Never>?
     
     private var cancellables = Set<AnyCancellable>()
     private var listUpdatesSubscriptionResult: RoomListEntriesWithDynamicAdaptersResult?
@@ -385,11 +386,13 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvide
             .sink { [weak self] roomIDs in
                 guard let self else { return }
                 
-                Task { [weak self] in
+                // A slow clear must finish before a restored viewport replaces it.
+                subscriptionTask = Task { [weak self, previous = subscriptionTask] in
+                    await previous?.value
                     do {
                         try await self?.roomListService.setRoomSubscriptions(roomIds: roomIDs)
                     } catch {
-                        MXLog.error("Failed subscribing to rooms with error: \(error)")
+                        MXLog.error("Failed to update room subscriptions")
                     }
                 }
             }
