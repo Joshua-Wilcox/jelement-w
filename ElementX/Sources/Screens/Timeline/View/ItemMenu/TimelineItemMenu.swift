@@ -13,14 +13,122 @@ struct TimelineItemMenu: View {
     @EnvironmentObject private var context: TimelineViewModel.Context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
     @State private var reactionsFrame = CGRect.zero
     
     let item: EventBasedTimelineItemProtocol
     let actions: TimelineItemMenuActions
+    var anchor: CGRect?
+    var select: (TimelineMenuSelection) -> Void = { _ in }
     private let feedbackGenerator = UIImpactFeedbackGenerator(style: .heavy)
     
     var body: some View {
+        if let anchor {
+            GeometryReader { proxy in
+                let insets = proxy.safeAreaInsets
+                let safeArea = CGRect(x: layoutDirection == .rightToLeft ? insets.trailing : insets.leading,
+                                      y: insets.top,
+                                      width: proxy.size.width - insets.leading - insets.trailing,
+                                      height: proxy.size.height - insets.top - insets.bottom)
+                let origin = proxy.frame(in: .global).origin
+                let localAnchor = anchor.offsetBy(dx: -origin.x, dy: -origin.y)
+                if !item.requiresMenuSheet,
+                   let layout = TimelineMenuLayout(anchor: localAnchor, safeArea: safeArea, typeSize: dynamicTypeSize) {
+                    floatingMenu(in: layout.bounds)
+                } else {
+                    ElementNavigationStack {
+                        sheet
+                            .toolbar {
+                                Button(L10n.actionDone) { dismiss() }
+                            }
+                    }
+                }
+            }
+            .accessibilityAction(.escape) { dismiss() }
+        } else {
+            sheet
+        }
+    }
+    
+    private func floatingMenu(in bounds: CGRect) -> some View {
+        ZStack {
+            Button { dismiss() } label: {
+                Color.black.opacity(0.42)
+            }
+            .buttonStyle(.plain)
+            .ignoresSafeArea()
+            .accessibilityLabel(L10n.actionDismiss)
+            .accessibilityIdentifier("timeline-menu-dismiss")
+            .keyboardShortcut(.cancelAction)
+            
+            VStack(alignment: item.isOutgoing ? .trailing : .leading, spacing: 10) {
+                if !actions.reactions.isEmpty {
+                    reactionsSection
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(6)
+                        .background(Color.compound.bgCanvasDefault, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                }
+                
+                liftedMessage
+                
+                if !actions.actions.isEmpty || !actions.secondaryActions.isEmpty {
+                    ScrollView {
+                        actionRows
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: min(bounds.width, 292))
+                    .frame(maxHeight: CGFloat(actions.actions.count + actions.secondaryActions.count) * 60 + 1)
+                    .background(Color.compound.bgCanvasDefault)
+                    .clipShape(.rect(cornerRadius: 22))
+                    .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
+                    .accessibilityIdentifier("timeline-menu-actions")
+                }
+            }
+            .frame(width: bounds.width, height: bounds.height, alignment: item.isOutgoing ? .topTrailing : .topLeading)
+            .scaleEffect(appeared || reduceMotion ? 1 : 0.94, anchor: item.isOutgoing ? .topTrailing : .topLeading)
+            .opacity(appeared ? 1 : 0)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.16).disabledDuringTests()) { appeared = true }
+            }
+            .environment(\.layoutDirection, layoutDirection)
+            .position(x: bounds.midX, y: bounds.midY)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(A11yIdentifiers.roomScreen.timelineItemActionMenu)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+    
+    private var liftedMessage: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(item.sender.disambiguatedDisplayName ?? item.sender.id)
+                    .font(.compound.bodySMSemibold)
+                Text(item.localizedSendInfo)
+                    .font(.compound.bodyXS)
+                    .layoutPriority(1)
+            }
+            .lineLimit(1)
+            Text(verbatim: String(item.menuPreview.prefix(400)))
+                .font(.compound.bodyMD)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+        }
+        .foregroundStyle(item.isOutgoing ? .white : Color.compound.textPrimary)
+        .padding(.horizontal, JelementStyle.Conversation.horizontalInset)
+        .padding(.vertical, 10)
+        .background(item.isOutgoing ? JelementStyle.Conversation.outgoing : JelementStyle.Conversation.incoming,
+                    in: RoundedRectangle(cornerRadius: JelementStyle.Conversation.bubbleRadius))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("timeline-menu-preview")
+    }
+    
+    private var sheet: some View {
         VStack(spacing: 8) {
             messagePreview
                 .padding(.horizontal, 16)
@@ -41,14 +149,7 @@ struct TimelineItemMenu: View {
                             .background(Color.compound.bgSubtlePrimary)
                     }
                     
-                    if !actions.actions.isEmpty {
-                        viewsForActions(actions.actions)
-                        
-                        Divider()
-                            .background(Color.compound.bgSubtlePrimary)
-                    }
-                    
-                    viewsForActions(actions.secondaryActions)
+                    actionRows
                 }
             }
         }
@@ -57,6 +158,16 @@ struct TimelineItemMenu: View {
         .presentationDetents([.medium, .large])
         .presentationBackground(Color.compound.bgCanvasDefault)
         .presentationDragIndicator(.visible)
+    }
+    
+    private var actionRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            viewsForActions(actions.actions)
+            if !actions.actions.isEmpty, !actions.secondaryActions.isEmpty {
+                Divider()
+            }
+            viewsForActions(actions.secondaryActions)
+        }
     }
     
     private var messagePreview: some View {
@@ -77,7 +188,7 @@ struct TimelineItemMenu: View {
                         .foregroundColor(.compound.textPrimary)
                         .textSelection(.enabled)
                     
-                    Text(item.timelineMenuDescription)
+                    Text(verbatim: item.menuPreview)
                         .font(.compound.bodyMD)
                         .foregroundColor(.compound.textSecondary)
                         .lineLimit(1)
@@ -99,7 +210,7 @@ struct TimelineItemMenu: View {
                 VerifiedUserSendFailureView(failure: failure,
                                             members: context.viewState.members,
                                             ownUserID: context.viewState.ownUserID) {
-                    send(.itemSendInfoTapped(itemID: item.id))
+                    select(.sendInfo)
                 }
                 .padding(.bottom, 8)
             } else if let authenticity = item.properties.encryptionAuthenticity {
@@ -136,29 +247,26 @@ struct TimelineItemMenu: View {
             }
             
             Button {
-                dismiss()
-                // Otherwise we get errors that a sheet is already presented
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    context.send(viewAction: .displayEmojiPicker(itemID: item.id))
-                }
+                select(.picker)
             } label: {
                 CompoundIcon(\.reactionAdd, size: .medium, relativeTo: .compound.headingLG)
                     .foregroundColor(.compound.iconSecondary)
                     .padding(10)
             }
             .accessibilityLabel(L10n.actionReact)
+            .accessibilityIdentifier("timeline-menu-picker")
         }
     }
     
     private func reactionButton(for emoji: String) -> some View {
         Button {
             feedbackGenerator.impactOccurred()
-            dismiss()
-            context.send(viewAction: .toggleReaction(key: emoji, itemID: item.id))
+            select(.reaction(emoji))
         } label: {
             Text(emoji)
                 .font(.compound.headingLG)
                 .padding(8)
+                .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
                 .background(Circle()
                     .foregroundColor(reactionBackgroundColor(for: emoji)))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,23 +289,11 @@ struct TimelineItemMenu: View {
     private func viewsForActions(_ actions: [TimelineItemMenuAction]) -> some View {
         ForEach(actions, id: \.self) { action in
             Button(role: action.isDestructive ? .destructive : nil) {
-                send(action)
+                select(.action(action))
             } label: {
                 action.label
             }
             .buttonStyle(.menuSheet)
-        }
-    }
-    
-    private func send(_ action: TimelineItemMenuAction) {
-        send(.handleTimelineItemMenuAction(itemID: item.id, action: action))
-    }
-    
-    private func send(_ action: TimelineViewAction) {
-        dismiss()
-        // Otherwise we might get errors that a sheet is already presented
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            context.send(viewAction: action)
         }
     }
 }
@@ -279,6 +375,15 @@ struct TimelineItemMenu_Previews: PreviewProvider, TestablePreview {
     static let (mediaItemWithCaption, mediaItemWithCaptionActions) = makeActions(itemType: .outgoingMediaWithCaption)
     
     static var previews: some View {
+        TimelineItemMenu(item: item, actions: actions, anchor: CGRect(x: 18, y: 92, width: 190, height: 52))
+            .environmentObject(viewModel.context)
+            .previewDisplayName("Lifted message")
+        
+        TimelineItemMenu(item: mediaItem, actions: mediaItemActions, anchor: CGRect(x: 120, y: 520, width: 220, height: 160))
+            .environmentObject(viewModel.context)
+            .environment(\.layoutDirection, .rightToLeft)
+            .previewDisplayName("Lifted media")
+        
         TimelineItemMenu(item: item, actions: actions)
             .environmentObject(viewModel.context)
             .previewDisplayName("Normal")

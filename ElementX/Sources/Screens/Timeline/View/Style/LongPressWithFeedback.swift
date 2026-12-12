@@ -10,7 +10,10 @@ import SwiftUI
 
 struct LongPressWithFeedback: ViewModifier {
     let isEnabled: Bool
-    let action: () -> Void
+    let action: (CGRect?) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var probe = BubbleBoundsProbe()
     
     @State private var triggerTask: Task<Void, Never>?
     @State private var isLongPressing = false
@@ -18,6 +21,12 @@ struct LongPressWithFeedback: ViewModifier {
     
     func body(content: Content) -> some View {
         mainContent(content: content)
+            .background {
+                if isLongPressing {
+                    probe
+                }
+            }
+            .onDisappear { handleLongPress(isPressing: false) }
             .gesture(LongPressGestureRepresentable(isEnabled: isEnabled) { gesture in
                 switch gesture.state {
                 case .began:
@@ -52,7 +61,7 @@ struct LongPressWithFeedback: ViewModifier {
                 return
             }
             
-            action()
+            action(probe.anchor(for: dynamicTypeSize))
             feedbackGenerator.impactOccurred()
         }
     }
@@ -62,8 +71,7 @@ struct LongPressWithFeedback: ViewModifier {
             .compositingGroup() // Apply the shadow to the view as a whole.
             .shadow(color: .black.opacity(isLongPressing ? 0.2 : 0.0), radius: isLongPressing ? 12 : 0)
             .shadow(color: .black.opacity(isLongPressing ? 0.1 : 0.0), radius: isLongPressing ? 3 : 0)
-            .scaleEffect(x: isLongPressing ? 1.05 : 1,
-                         y: isLongPressing ? 1.05 : 1)
+            .scaleEffect(isLongPressing && !reduceMotion ? 1.05 : 1)
             .animation(.spring(response: 0.7).delay(isLongPressing ? 0.1 : 0).disabledDuringTests(),
                        value: isLongPressing)
     }
@@ -73,7 +81,37 @@ extension View {
     /// Adds a long press gesture with scale and haptic feedback. Pass `isEnabled: false` to
     /// disable the recogniser entirely, so that neither the feedback nor the action fire.
     func longPressWithFeedback(isEnabled: Bool = true, action: @escaping () -> Void) -> some View {
+        modifier(LongPressWithFeedback(isEnabled: isEnabled) { _ in action() })
+    }
+    
+    func longPressWithFeedback(isEnabled: Bool, action: @escaping (CGRect?) -> Void) -> some View {
         modifier(LongPressWithFeedback(isEnabled: isEnabled, action: action))
+    }
+}
+
+// A table cell has its own SwiftUI coordinate space. Only install a probe during a press.
+private struct BubbleBoundsProbe: UIViewRepresentable {
+    private final class Reference {
+        weak var view: UIView?
+    }
+    
+    private let reference = Reference()
+    
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        reference.view = view
+        return view
+    }
+    
+    func updateUIView(_ uiView: UIView, context: Context) { }
+    
+    func anchor(for size: DynamicTypeSize) -> CGRect? {
+        guard let view = reference.view, let window = view.window, !ProcessInfo.processInfo.isiOSAppOnMac else { return nil }
+        let frame = view.convert(view.bounds, to: window)
+        let safeArea = window.bounds.inset(by: window.safeAreaInsets)
+        guard TimelineMenuLayout(anchor: frame, safeArea: safeArea, typeSize: size) != nil else { return nil }
+        return frame
     }
 }
 

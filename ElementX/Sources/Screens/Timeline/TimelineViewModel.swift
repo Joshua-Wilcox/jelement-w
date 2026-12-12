@@ -201,8 +201,11 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
                 // for the timeline to publish the new marker once it syncs back.
                 state.timelineState.fullyReadEventID = nil
             }
-        case .displayTimelineItemMenu(let itemID):
-            timelineInteractionHandler.displayTimelineItemActionMenu(for: itemID)
+        case .displayTimelineItemMenu(let itemID, let anchor):
+            guard !state.messageSelection.isActive else { return }
+            timelineInteractionHandler.displayTimelineItemActionMenu(for: itemID, anchor: anchor)
+        case .performMenuSelection(let selection, let itemID):
+            performMenuSelection(selection, itemID: itemID)
         case .handleTimelineItemMenuAction(let itemID, .forward) where state.canSelectMessages:
             startSelection(itemID: itemID)
         case .handleTimelineItemMenuAction(let itemID, let action):
@@ -328,6 +331,15 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     // MARK: - Private
     
+    private func performMenuSelection(_ selection: TimelineMenuSelection, itemID: TimelineItemIdentifier) {
+        guard !state.messageSelection.isActive,
+              let item = timelineController.timelineItems.firstUsingStableID(itemID) as? EventBasedTimelineItemProtocol,
+              item.id == itemID,
+              let actions = state.menuActions(for: item),
+              let action = selection.viewAction(for: item, actions: actions) else { return }
+        process(viewAction: action)
+    }
+    
     private func handleTappedOnSenderDetails(sender: TimelineItemSender) {
         let memberDetails: ManageRoomMemberDetails = if let memberProxy = roomProxy.membersPublisher.value.first(where: { $0.userID == sender.id }) {
             .memberDetails(roomMember: .init(withProxy: memberProxy))
@@ -449,6 +461,11 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
             state.canCurrentUserPin = powerLevels.canOwnUserPinOrUnpin()
             state.canCurrentUserKick = powerLevels.canOwnUserKick()
             state.canCurrentUserBan = powerLevels.canOwnUserBan()
+        } else {
+            state.canCurrentUserSendMessage = false
+            state.canCurrentUserRedactOthers = false
+            state.canCurrentUserRedactSelf = false
+            state.canCurrentUserPin = false
         }
     }
     
@@ -461,6 +478,9 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
                 switch callback {
                 case .updatedTimelineItems(let updatedItems, let isSwitchingTimelines):
                     buildTimelineViews(timelineItems: updatedItems, isSwitchingTimelines: isSwitchingTimelines)
+                    if let menu = state.bindings.actionMenuInfo {
+                        state.bindings.actionMenuInfo = isSwitchingTimelines ? nil : menu.updated(in: updatedItems)
+                    }
                     reconcileSelection(with: updatedItems, isSwitchingTimelines: isSwitchingTimelines)
                     prepareIncomingReactionEffects(in: updatedItems)
                     
@@ -536,8 +556,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
                     if case .media(.mediaFilesScreen) = timelineController.timelineKind,
                        let item = actionMenuInfo.item as? EventBasedMessageTimelineItemProtocol {
                         actionsSubject.send(.displayMediaDetails(item: item))
-                    } else {
-                        self.state.bindings.actionMenuInfo = actionMenuInfo
+                    } else if !state.messageSelection.isActive,
+                              let menu = actionMenuInfo.updated(in: timelineController.timelineItems),
+                              state.menuActions(for: menu.item) != nil {
+                        state.bindings.actionMenuInfo = .init(item: menu.item, anchor: menu.item.requiresMenuSheet ? nil : menu.anchor)
                     }
                 case .showRedactConfirmation(let itemID):
                     state.bindings.redactConfirmationInfo = .init(id: itemID)

@@ -38,23 +38,7 @@ struct TimelineView: View {
                     timelineContext.send(viewAction: .redactConfirmed(itemID: info.id, reason: reason))
                 }
             }
-            .sheet(item: $timelineContext.actionMenuInfo) { info in
-                let actions = TimelineItemMenuActionProvider(timelineItem: info.item,
-                                                             canCurrentUserSendMessage: timelineContext.viewState.canCurrentUserSendMessage,
-                                                             canCurrentUserRedactSelf: timelineContext.viewState.canCurrentUserRedactSelf,
-                                                             canCurrentUserRedactOthers: timelineContext.viewState.canCurrentUserRedactOthers,
-                                                             canCurrentUserPin: timelineContext.viewState.canCurrentUserPin,
-                                                             pinnedEventIDs: timelineContext.viewState.pinnedEventIDs,
-                                                             isViewSourceEnabled: timelineContext.viewState.isViewSourceEnabled,
-                                                             areThreadsEnabled: timelineContext.viewState.areThreadsEnabled,
-                                                             timelineKind: timelineContext.viewState.timelineKind,
-                                                             emojiProvider: timelineContext.viewState.emojiProvider)
-                    .makeActions()
-                if let actions {
-                    TimelineItemMenu(item: info.item, actions: actions)
-                        .environmentObject(timelineContext)
-                }
-            }
+            .modifier(TimelineMenuPresentation(context: timelineContext))
             .sheet(item: $timelineContext.reactionSummaryInfo) {
                 ReactionsSummaryView(reactions: $0.reactions,
                                      members: timelineContext.viewState.members,

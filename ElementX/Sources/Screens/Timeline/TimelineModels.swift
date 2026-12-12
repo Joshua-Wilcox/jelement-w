@@ -64,7 +64,8 @@ enum TimelineViewAction {
     case scrollToReadMarker
     case markAllAsRead
     
-    case displayTimelineItemMenu(itemID: TimelineItemIdentifier)
+    case displayTimelineItemMenu(itemID: TimelineItemIdentifier, anchor: CGRect? = nil)
+    case performMenuSelection(TimelineMenuSelection, itemID: TimelineItemIdentifier)
     case handleTimelineItemMenuAction(itemID: TimelineItemIdentifier, action: TimelineItemMenuAction)
     /// The user has confirmed the removal of an item, optionally giving a reason.
     case redactConfirmed(itemID: TimelineItemIdentifier, reason: String?)
@@ -254,6 +255,7 @@ struct TimelineItemActionMenuInfo: Equatable, Identifiable {
     }
     
     let item: EventBasedTimelineItemProtocol
+    var anchor: CGRect?
     
     var id: TimelineItemIdentifier {
         item.id

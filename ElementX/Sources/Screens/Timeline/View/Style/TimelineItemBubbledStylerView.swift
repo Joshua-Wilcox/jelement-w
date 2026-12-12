@@ -262,8 +262,8 @@ struct TimelineItemBubbledStylerView<Content: View>: View {
                 // specific taps within the timeline views themselves.
             }
             // The UIKit recogniser would still receive touches through the selection overlay.
-            .longPressWithFeedback(isEnabled: !isMessageSelectionActive) {
-                context.send(viewAction: .displayTimelineItemMenu(itemID: timelineItem.id))
+            .longPressWithFeedback(isEnabled: !isMessageSelectionActive) { anchor in
+                context.send(viewAction: .displayTimelineItemMenu(itemID: timelineItem.id, anchor: anchor))
             }
             .swipeRightAction {
                 CompoundIcon(\.reply)

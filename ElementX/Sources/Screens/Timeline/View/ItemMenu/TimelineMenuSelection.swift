@@ -1,0 +1,86 @@
+//
+// Copyright 2026 Element Creations Ltd.
+//
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+// Please see LICENSE files in the repository root for full details.
+//
+
+import SwiftUI
+
+enum TimelineMenuSelection {
+    case action(TimelineItemMenuAction)
+    case reaction(String)
+    case picker
+    case sendInfo
+    
+    func viewAction(for item: EventBasedTimelineItemProtocol, actions: TimelineItemMenuActions) -> TimelineViewAction? {
+        switch self {
+        case .action(let action):
+            guard actions.actions.contains(action) || actions.secondaryActions.contains(action) else { return nil }
+            return .handleTimelineItemMenuAction(itemID: item.id, action: action)
+        case .reaction(let emoji):
+            guard actions.reactions.contains(where: { $0.key == emoji }) else { return nil }
+            return .toggleReaction(key: emoji, itemID: item.id)
+        case .picker:
+            guard !actions.reactions.isEmpty else { return nil }
+            return .displayEmojiPicker(itemID: item.id)
+        case .sendInfo:
+            guard case .sendingFailed(.verifiedUser) = item.properties.deliveryStatus else { return nil }
+            return .itemSendInfoTapped(itemID: item.id)
+        }
+    }
+}
+
+extension TimelineViewState {
+    func menuActions(for item: EventBasedTimelineItemProtocol) -> TimelineItemMenuActions? {
+        TimelineItemMenuActionProvider(timelineItem: item,
+                                       canCurrentUserSendMessage: canCurrentUserSendMessage,
+                                       canCurrentUserRedactSelf: canCurrentUserRedactSelf,
+                                       canCurrentUserRedactOthers: canCurrentUserRedactOthers,
+                                       canCurrentUserPin: canCurrentUserPin,
+                                       pinnedEventIDs: pinnedEventIDs,
+                                       isViewSourceEnabled: isViewSourceEnabled,
+                                       areThreadsEnabled: areThreadsEnabled,
+                                       timelineKind: timelineKind,
+                                       emojiProvider: emojiProvider)
+            .makeActions()
+    }
+}
+
+extension TimelineItemActionMenuInfo {
+    func updated(in items: [RoomTimelineItemProtocol]) -> Self? {
+        guard let current = items.firstUsingStableID(id) as? EventBasedTimelineItemProtocol,
+              id == current.id || (id.transactionID != nil && current.id.eventID != nil),
+              item.isRedacted == current.isRedacted else { return nil }
+        return .init(item: current, anchor: anchor)
+    }
+}
+
+extension EventBasedTimelineItemProtocol {
+    var requiresMenuSheet: Bool {
+        if case .sendingFailed(.verifiedUser) = properties.deliveryStatus { return true }
+        return properties.encryptionAuthenticity != nil
+    }
+    
+    var menuPreview: String {
+        if isRedacted { return L10n.commonMessageRemoved }
+        if hasFailedDecryption { return L10n.commonUnableToDecrypt }
+        if self is StickerRoomTimelineItem { return L10n.commonSticker }
+        guard let message = self as? EventBasedMessageTimelineItemProtocol else { return L10n.commonMessage }
+        switch message.contentType {
+        case .text(let text):
+            guard text.formattedBodyHTMLString?.localizedCaseInsensitiveContains("data-mx-spoiler") != true else { return L10n.commonSpoiler }
+            return text.formattedBody.map { String($0.characters) } ?? text.body
+        case .notice(let notice): return notice.formattedBody.map { String($0.characters) } ?? notice.body
+        case .emote(let emote):
+            guard emote.formattedBodyHTMLString?.localizedCaseInsensitiveContains("data-mx-spoiler") != true else { return L10n.commonSpoiler }
+            return emote.formattedBody.map { String($0.characters) } ?? emote.body
+        case .audio: return L10n.commonAudio
+        case .voice: return L10n.commonVoiceMessage
+        case .image: return L10n.commonImage
+        case .video: return L10n.commonVideo
+        case .location: return L10n.commonLocationSharing
+        case .file, .gallery: return L10n.commonFile
+        }
+    }
+}

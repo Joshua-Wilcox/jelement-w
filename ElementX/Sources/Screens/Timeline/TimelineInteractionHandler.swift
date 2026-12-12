@@ -106,7 +106,7 @@ class TimelineInteractionHandler {
     
     // MARK: Timeline Item Action Menu
     
-    func displayTimelineItemActionMenu(for itemID: TimelineItemIdentifier) {
+    func displayTimelineItemActionMenu(for itemID: TimelineItemIdentifier, anchor: CGRect? = nil) {
         Task {
             guard let timelineItem = timelineController.timelineItems.firstUsingStableID(itemID),
                   let eventTimelineItem = timelineItem as? EventBasedTimelineItemProtocol else {
@@ -115,7 +115,7 @@ class TimelineInteractionHandler {
             }
             
             actionsSubject.send(.composer(action: .removeFocus))
-            actionsSubject.send(.showActionMenu(.init(item: eventTimelineItem)))
+            actionsSubject.send(.showActionMenu(.init(item: eventTimelineItem, anchor: anchor)))
         }
     }
     
@@ -662,7 +662,10 @@ class TimelineInteractionHandler {
         
         emojiPickerCancellable = Task { [weak self] in
             for await item in stream {
-                await self?.toggleReaction(item.key, on: itemID)
+                guard let self, !Task.isCancelled,
+                      let current = timelineController.timelineItems.firstUsingStableID(itemID),
+                      current.id == itemID, current.isReactable else { return }
+                await toggleReaction(item.key, on: itemID)
             }
         }
         .asCancellable()
