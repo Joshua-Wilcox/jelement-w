@@ -21,7 +21,7 @@ nonisolated struct BeeperInboxProjection: Codable {
         var source: Gap?
     }
     
-    enum Provenance: String, Codable { case snapshot, continuous, limited, history }
+    enum Provenance: String, Codable { case snapshot, ahead, continuous, limited, history }
     
     struct Gap: Codable, Equatable {
         var from: String?
@@ -40,6 +40,8 @@ nonisolated struct BeeperInboxProjection: Codable {
         var queuedGap: Gap?
         var missingEvidence = false
         var recentEventIDs: [String] = []
+        var aheadOriginalIDs: [String]?
+        var replayOffset: Int?
         var lastGapToken: String?
         
         var archived: Bool { marker != nil && !returned }
@@ -62,6 +64,8 @@ nonisolated struct BeeperInboxProjection: Codable {
         mutating func resetHistory() {
             gap = nil
             queuedGap = nil
+            aheadOriginalIDs = nil
+            replayOffset = nil
             lastGapToken = nil
             candidates = candidates.map { Candidate(activity: $0.activity, provenance: $0.provenance, liveAfter: $0.liveAfter) }
             recentEventIDs.removeAll()
@@ -73,28 +77,18 @@ nonisolated struct BeeperInboxProjection: Codable {
         mutating func observe(_ candidate: Candidate, decrypted: Bool = false, replay: Bool = false) -> Bool {
             let activity = candidate.activity
             if !decrypted, recentEventIDs.contains(activity.id) { return true }
-            if activity.kind == .encrypted, !decrypted {
-                guard !candidates.contains(where: { $0.activity.id == activity.id }) else { return true }
-                if let order = activity.order, order > 0, let maximumOrder, order <= maximumOrder,
-                   candidate.liveAfter == nil || (candidate.liveAfter?.order ?? 0) > 0 { return true }
-                if candidates.count < 12 {
-                    candidates.insert(candidate, at: 0)
-                    return true
-                }
-                // Retain the newest live delivery immediately. History revisits displaced IDs after a slot opens.
-                if !replay {
-                    let index = candidates.lastIndex { !canReturn($0) }
-                    guard index != nil || canReturn(candidate) else { return false }
-                    let displaced = candidates.remove(at: index ?? candidates.index(before: candidates.endIndex))
-                    candidates.insert(candidate, at: 0)
-                    if let source = displaced.source {
-                        enqueue(source)
-                        return true
-                    }
-                }
-                return false
+            if activity.kind == .encrypted, !decrypted, aheadOriginalIDs?.contains(activity.id) != true {
+                return retain(candidate, replay: replay)
             }
-            remember(activity.id)
+            // A full-state timeline can run ahead of the durable SDK checkpoint.
+            if candidate.provenance == .ahead {
+                var ids = aheadOriginalIDs ?? []
+                if !ids.contains(activity.id) { ids.append(activity.id) }
+                aheadOriginalIDs = Array(ids.suffix(100))
+            } else {
+                aheadOriginalIDs?.removeAll { $0 == activity.id }
+                remember(activity.id)
+            }
             if let order = activity.order, order > 0 {
                 maximumOrder = max(maximumOrder ?? 0, order)
             } else {
@@ -110,6 +104,34 @@ nonisolated struct BeeperInboxProjection: Codable {
             default: break
             }
             return true
+        }
+        
+        private mutating func retain(_ candidate: Candidate, replay: Bool) -> Bool {
+            let activity = candidate.activity
+            if let index = candidates.firstIndex(where: { $0.activity.id == activity.id }) {
+                if candidates[index].provenance == .ahead, candidate.provenance == .continuous {
+                    candidates[index] = candidate
+                }
+                return true
+            }
+            if let order = activity.order, order > 0, let maximumOrder, order <= maximumOrder,
+               candidate.liveAfter == nil || (candidate.liveAfter?.order ?? 0) > 0 { return true }
+            if candidates.count < 12 {
+                candidates.insert(candidate, at: 0)
+                return true
+            }
+            // Retain the newest live delivery immediately. History tries displaced IDs directly.
+            if !replay {
+                let index = candidates.lastIndex { !canReturn($0) }
+                guard index != nil || canReturn(candidate) else { return false }
+                let displaced = candidates.remove(at: index ?? candidates.index(before: candidates.endIndex))
+                candidates.insert(candidate, at: 0)
+                if let source = displaced.source {
+                    enqueue(source)
+                    return true
+                }
+            }
+            return false
         }
         
         mutating func resolve(_ candidate: Candidate, qualifies: Bool) {
@@ -134,6 +156,7 @@ nonisolated struct BeeperInboxProjection: Codable {
         }
         
         mutating func finishPage(_ current: Gap, end: String?) {
+            replayOffset = nil
             if let end {
                 gap = Gap(from: end, to: current.to, liveAfter: current.liveAfter)
             } else {
@@ -165,7 +188,7 @@ nonisolated struct BeeperInboxProjection: Codable {
             guard includeTimeline, let timeline = joined.timeline else { return }
             if timeline.hasMalformedEvents { missingEvidence = true }
             updateGap(timeline, from: from)
-            let provenance: Provenance = incremental ? (continuous ? .continuous : .limited) : .snapshot
+            let provenance: Provenance = incremental ? (continuous ? .continuous : .limited) : (from == nil ? .snapshot : .ahead)
             let source = through.map { Gap(from: $0, to: from, liveAfter: established ? marker : nil) }
             applyTimeline(timeline.events, provenance: provenance, established: established, source: source)
         }
@@ -197,11 +220,8 @@ nonisolated struct BeeperInboxProjection: Codable {
         
         private mutating func applyTimeline(_ events: [BeeperRoomMetadata.Event], provenance: Provenance, established: Bool, source: Gap?) {
             for event in events {
-                if case .activity(let activity) = event.inbox {
-                    guard !recentEventIDs.contains(activity.id) else { continue }
-                    if !observe(.init(activity: activity, provenance: provenance, liveAfter: established ? marker : nil, source: source)), let source {
-                        enqueue(Gap(from: source.from))
-                    }
+                if case .activity(let activity) = event.inbox, !observe(.init(activity: activity, provenance: provenance, liveAfter: established ? marker : nil, source: source)), let source {
+                    enqueue(Gap(from: source.from))
                 }
             }
         }
