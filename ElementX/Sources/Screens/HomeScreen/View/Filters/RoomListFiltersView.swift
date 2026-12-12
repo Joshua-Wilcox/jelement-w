@@ -89,10 +89,10 @@ struct RoomListFiltersView: View {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2).disabledDuringTests()) {
                 if isEnabled {
                     state.activateFilter(filter)
-                    scrollViewProxy.scrollTo(leadingID, anchor: .leading)
                 } else {
                     state.deactivateFilter(filter)
                 }
+                scrollViewProxy.scrollTo(leadingID, anchor: .leading)
             }
         })
     }

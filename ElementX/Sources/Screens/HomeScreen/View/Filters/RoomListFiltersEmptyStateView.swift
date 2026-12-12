@@ -52,6 +52,8 @@ struct RoomListFiltersEmptyStateView: View {
     private var emptyStateTitle: String {
         if state.activeFilters.count == 1 {
             switch state.activeFilters[0] {
+            case .unanswered:
+                return UntranslatedL10n.screenRoomlistEmptyUnansweredIos
             case .unreads:
                 return L10n.screenRoomlistFilterUnreadsEmptyStateTitle
             case .mentions:
@@ -72,6 +74,9 @@ struct RoomListFiltersEmptyStateView: View {
     }
     
     private var emptyStateSubtitle: String {
+        if state.activeFilters == [.unanswered] {
+            return UntranslatedL10n.screenRoomlistUnansweredHintIos
+        }
         if state.activeFilters.first == .favourites {
             return UntranslatedL10n.screenRoomlistPinHintIos
         }

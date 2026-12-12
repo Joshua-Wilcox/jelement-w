@@ -317,6 +317,40 @@ struct RoomSummaryProviderTests {
         #expect(roomSummaryProvider.roomListPublisher.value.map(\.id) == ["!group:test"])
     }
     
+    @Test("Unanswered uses peer and service membership from the SDK rather than preview text")
+    mutating func incomingPeers() async throws {
+        setupProvider(usesBeeperRoomPresentation: true)
+        let contact = UserProfile(userID: "@contact:test", displayName: "Contact")
+        roomSummaryProvider.setBeeperPresentations(["!dm:test": .direct(contact), "!other:test": .direct(contact)])
+        let service = "@service:test"
+        let message = MessageContent(msgType: .text(content: .init(body: "", formatted: nil)), body: "", isEdited: false, mentions: nil)
+        let content = TimelineItemContent.msgLike(content: .init(kind: .message(content: message), inReplyTo: nil, threadRoot: nil, threadSummary: nil))
+        func event(_ sender: String, own: Bool = false) -> LatestEventValue {
+            .remote(timestamp: 1, sender: sender, isOwn: own, profile: .unavailable, content: content)
+        }
+        let direct = room(id: "!dm:test", services: [service])
+        let other = room(id: "!other:test", services: [service])
+        let native = room(id: "!native:test", isDM: true)
+        let onlyServices = room(id: "!bots:test", isDM: true, services: [service, "@bot2:test"])
+        direct.latestEventReturnValue = event(contact.id)
+        other.latestEventReturnValue = event("@unknown:test")
+        native.latestEventReturnValue = event("@peer:test")
+        onlyServices.latestEventReturnValue = event("@previous:test")
+        
+        let listener = try #require(roomList.entriesWithDynamicAdaptersPageSizeListenerReceivedArguments?.listener)
+        let populated = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == 4 }
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: [direct, other, native, onlyServices])])
+        try await populated.fulfill()
+        #expect(roomSummaryProvider.roomListPublisher.value.filter(\.isUnanswered).map(\.id) == ["!dm:test", "!native:test"])
+        
+        direct.latestEventReturnValue = event(service)
+        native.latestEventReturnValue = event("@me:matrix.org", own: true)
+        let cleared = deferFulfillment(roomSummaryProvider.roomListPublisher) { $0.count == 4 && $0.allSatisfy { !$0.isUnanswered } }
+        listener.onUpdate(roomEntriesUpdate: [.reset(values: [direct, other, native, onlyServices])])
+        try await cleared.fulfill()
+        #expect(roomSummaryProvider.roomListPublisher.value.first?.latestMessageDirection == nil)
+    }
+    
     @Test("Reaching the bottom with an empty end range requests the next page once")
     mutating func reachingTheBottom() async throws {
         // Given a provider showing its first page of rooms.
@@ -427,7 +461,7 @@ struct RoomSummaryProviderTests {
         return metadata.apply(response, ownUserID: "@me:test")
     }
     
-    private func room(id: String, isDM: Bool = false, isLowPriority: Bool = false, membership: Membership = .joined, notificationMode: RoomNotificationMode? = nil) -> RoomSDKMock {
+    private func room(id: String, isDM: Bool = false, isLowPriority: Bool = false, membership: Membership = .joined, notificationMode: RoomNotificationMode? = nil, services: [String] = []) -> RoomSDKMock {
         let room = RoomSDKMock()
         room.idReturnValue = id
         room.latestEventReturnValue = LatestEventValue.none
@@ -453,8 +487,8 @@ struct RoomSummaryProviderTests {
                                             activeMembersCount: 3,
                                             invitedMembersCount: 0,
                                             joinedMembersCount: 3,
-                                            activeServiceMembersCount: 0,
-                                            serviceMembers: [],
+                                            activeServiceMembersCount: UInt64(services.count),
+                                            serviceMembers: services,
                                             highlightCount: 0,
                                             notificationCount: 0,
                                             cachedUserDefinedNotificationMode: notificationMode,

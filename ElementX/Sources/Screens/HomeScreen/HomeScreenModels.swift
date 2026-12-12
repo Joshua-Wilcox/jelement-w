@@ -137,8 +137,10 @@ struct HomeScreenViewState: BindableState {
     var folderTitle: String { folder.title(in: labels) }
     
     var showsFolderEmptyState: Bool {
-        !bindings.isSearchFieldFocused && !bindings.filtersState.isFiltering && selectedNetwork == nil && selectedSpaceFilter == nil &&
-            visibleRooms.isEmpty && (!usesPinGrid || sections.pinned.isEmpty) && (inFolder || roomListMode == .rooms)
+        guard !bindings.isSearchFieldFocused, selectedSpaceFilter == nil, visibleRooms.isEmpty,
+              !usesPinGrid || sections.pinned.isEmpty else { return false }
+        if inFolder, folderNotice == .labelsUnavailable { return true }
+        return !bindings.filtersState.isFiltering && selectedNetwork == nil && (inFolder || roomListMode == .rooms)
     }
     
     var rooms: [HomeScreenRoom] = []
@@ -165,7 +167,9 @@ struct HomeScreenViewState: BindableState {
     var reportRoomEnabled = false
     
     var shouldShowSpaceFilters = false
-    var selectedSpaceFilter: SpaceServiceFilter?
+    var selectedSpaceFilter: SpaceServiceFilter? {
+        didSet { bindings.filtersState.isSpaceSelected = selectedSpaceFilter != nil }
+    }
     
     /// Inline room list search is disabled when the dedicated global search tab is shown instead (see `UserSessionFlowCoordinator`).
     var isRoomListSearchEnabled = true

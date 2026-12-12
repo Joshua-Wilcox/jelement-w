@@ -106,6 +106,12 @@ enum InboxSmokeFixture {
                                   isFavourite: pin,
                                   isLowPriority: quiet,
                                   isTombstoned: false)
+        summary.canReplyToPeer = true
+        summary.latestMessageDirection = switch id {
+        case "jo", "grace", "theatre", "library": .incoming(senderID: id)
+        case "alex": .outgoing
+        default: nil
+        }
         switch id {
         case "mira", "grace", "theatre", "studio": summary.network = .init(id: "relay", name: "Relay")
         case "ava", "jo", "market", "north", "library": summary.network = .init(id: "origin", name: "Origin")

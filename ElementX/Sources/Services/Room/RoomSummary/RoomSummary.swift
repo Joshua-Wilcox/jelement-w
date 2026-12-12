@@ -25,6 +25,31 @@ nonisolated struct RoomSummary {
     
     enum LastMessageState { case sending, failed }
     
+    enum MessageDirection: Equatable {
+        case incoming(senderID: String)
+        case outgoing
+        
+        init?(_ latest: LatestEventValue, serviceMembers: [String] = []) {
+            let content: TimelineItemContent
+            switch latest {
+            case .remote(_, let senderID, let isOwn, _, let remoteContent):
+                guard !serviceMembers.contains(senderID) else { return nil }
+                self = isOwn ? .outgoing : .incoming(senderID: senderID)
+                content = remoteContent
+            case .local(_, _, _, let localContent, .hasBeenSent):
+                self = .outgoing
+                content = localContent
+            default:
+                return nil
+            }
+            guard case .msgLike(let item) = content, case .message(let message) = item.kind, !message.isEdited else { return nil }
+            switch message.msgType {
+            case .text, .emote, .audio, .image, .video, .file, .gallery, .location: break
+            case .notice, .other: return nil
+            }
+        }
+    }
+    
     let room: Room
     var isDM: Bool?
     var network: ChatNetwork?
@@ -47,6 +72,8 @@ nonisolated struct RoomSummary {
     let lastMessage: AttributedString?
     let lastMessageDate: Date?
     let lastMessageState: LastMessageState?
+    var latestMessageDirection: MessageDirection?
+    var canReplyToPeer = false
     let unreadMessagesCount: UInt
     let unreadMentionsCount: UInt
     let unreadNotificationsCount: UInt
@@ -61,6 +88,12 @@ nonisolated struct RoomSummary {
     var isFavourite: Bool
     var isLowPriority = false
     let isTombstoned: Bool
+    
+    var isUnanswered: Bool {
+        guard isJoined, joinRequestType == nil, !isSpace, !isTombstoned, isDM ?? isDirect,
+              canReplyToPeer, activeMembersCount > 1, case .incoming(let senderID) = latestMessageDirection else { return false }
+        return bridgedContact.map { $0.id == senderID } ?? true
+    }
     
     var hasUnreadMessages: Bool {
         unreadMessagesCount > 0

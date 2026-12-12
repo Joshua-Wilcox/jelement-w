@@ -114,17 +114,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         move.tap()
         XCTAssertTrue(room.waitForNonExistence(timeout: Constants.timeout))
         
-        let filter = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Low Priority'")).firstMatch
-        let unread = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Unread'")).firstMatch
-        let filterY = unread.frame.midY / app.frame.height
-        let right = app.coordinate(withNormalizedOffset: .init(dx: 0.90, dy: filterY))
-        let left = app.coordinate(withNormalizedOffset: .init(dx: 0.10, dy: filterY))
-        for _ in 0..<4 {
-            if filter.exists, !filter.frame.isEmpty, app.frame.contains(filter.frame) { break }
-            right.press(forDuration: 0.1, thenDragTo: left)
-        }
-        XCTAssertTrue(filter.exists)
-        filter.tap(.center)
+        tapFilter("Low Priority", in: app)
         XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Weekend reading")].exists)
         attachScreen("Low Priority chats")
@@ -158,9 +148,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertLessThan(finn.frame.midX, mira.frame.midX)
         attachScreen("Reordered pins")
         
-        let pinned = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Pinned'")).firstMatch
-        XCTAssertTrue(pinned.waitForExistence(timeout: Constants.timeout))
-        pinned.tap(.center)
+        tapFilter("Pinned", in: app)
         XCTAssertTrue(grace.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(mira.exists)
         XCTAssertNotEqual(mira.frame.minY, finn.frame.minY)
@@ -235,6 +223,33 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(first.waitForNonExistence(timeout: Constants.timeout))
     }
     
+    func testUnansweredDirectChatsAndNetwork() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        tapFilter("Unanswered", in: app)
+        let jo = app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")]
+        let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        let alex = app.buttons[A11yIdentifiers.homeScreen.roomName("Alex Rivera")]
+        let theatre = app.buttons[A11yIdentifiers.homeScreen.roomName("Theatre crew")]
+        XCTAssertTrue(jo.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(grace.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(alex.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(theatre.waitForNonExistence(timeout: Constants.timeout))
+        attachScreen("Unanswered direct chats")
+        
+        tapFilter("Unread", in: app)
+        XCTAssertTrue(jo.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(grace.exists)
+        attachScreen("Unread and unanswered")
+        tapFilter("Unread", in: app)
+        XCTAssertTrue(jo.waitForExistence(timeout: Constants.timeout))
+        
+        tapFilter("Networks", in: app)
+        app.buttons["Origin"].firstMatch.tap()
+        XCTAssertTrue(grace.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(jo.exists)
+        attachScreen("Unanswered on Origin")
+    }
+    
     func testNetworkAndLabelIntersection() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let networks = app.buttons["Networks"].firstMatch
@@ -250,10 +265,10 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(mira.label.contains("Relay"))
         attachScreen("Relay network")
         
-        let groups = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Groups'")).firstMatch
-        XCTAssertTrue(groups.waitForExistence(timeout: Constants.timeout))
-        groups.tap()
+        tapFilter("Groups", in: app)
         XCTAssertTrue(mira.waitForNonExistence(timeout: Constants.timeout))
+        let groups = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Groups'")).firstMatch
+        XCTAssertTrue(groups.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
         XCTAssertTrue(group.exists)
         app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch.tap()
         app.buttons["Weekend"].firstMatch.tap()
@@ -766,6 +781,30 @@ final class JelementFeatureSmokeTests: XCTestCase {
     }
     
     // MARK: - Helpers
+    
+    private func tapFilter(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        guard chip.waitForExistence(timeout: 20) else {
+            XCTFail("Missing filter \(label)", file: file, line: line)
+            return
+        }
+        let bounds = app.frame
+        for _ in 0..<5 {
+            let frame = chip.frame
+            if !frame.isEmpty, bounds.contains(CGPoint(x: frame.midX, y: frame.midY)), chip.isHittable {
+                chip.tap(.center)
+                return
+            }
+            let y = (frame.midY - bounds.minY) / bounds.height
+            let adjustment = min(0.72, max(0.22, abs(frame.midX - bounds.midX) / bounds.width))
+            let distance = frame.midX < bounds.midX ? -adjustment : adjustment
+            let start = app.coordinate(withNormalizedOffset: .init(dx: 0.5 + distance / 2, dy: y))
+            let end = app.coordinate(withNormalizedOffset: .init(dx: 0.5 - distance / 2, dy: y))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.25)
+        }
+        attachScreen("Unreachable filter")
+        XCTFail("Cannot reach filter \(label)", file: file, line: line)
+    }
     
     private func waveformPercentage(_ waveform: XCUIElement) -> Int {
         guard let value = waveform.value as? String else { return -1 }
