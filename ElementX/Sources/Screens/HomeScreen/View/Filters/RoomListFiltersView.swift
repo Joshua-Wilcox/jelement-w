@@ -10,6 +10,7 @@ import Compound
 import SwiftUI
 
 struct RoomListFiltersView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let leadingID = "leading"
     @Binding var state: RoomListFiltersState
     @Namespace private var namespace
@@ -52,22 +53,24 @@ struct RoomListFiltersView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .padding(.vertical, 12)
+            .padding(.vertical, 3)
             .padding(.bottom, -macScrollBarPadding)
         }
     }
     
     private func clearButton(scrollViewProxy: ScrollViewProxy) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2).disabledDuringTests()) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2).disabledDuringTests()) {
                 state.clearFilters()
                 scrollViewProxy.scrollTo(leadingID, anchor: .leading)
             }
         } label: {
             CompoundIcon(\.close, size: .xSmall, relativeTo: .compound.bodyLG)
-                .foregroundStyle(.compound.iconOnSolidPrimary)
+                .foregroundStyle(.white)
                 .padding(4)
-                .background(.compound.bgActionPrimaryRest, in: .circle)
+                .background(JelementStyle.accentFill, in: .circle)
+                .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(L10n.screenRoomlistClearFilters)
     }
@@ -76,7 +79,7 @@ struct RoomListFiltersView: View {
         Binding<Bool>(get: {
             state.isFilterActive(filter)
         }, set: { isEnabled, _ in
-            withAnimation(.easeInOut(duration: 0.2).disabledDuringTests()) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2).disabledDuringTests()) {
                 if isEnabled {
                     state.activateFilter(filter)
                     scrollViewProxy.scrollTo(leadingID, anchor: .leading)

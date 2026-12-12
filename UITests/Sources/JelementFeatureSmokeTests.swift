@@ -32,8 +32,8 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(bridgedRoom.waitForExistence(timeout: Constants.timeout))
         
-        // Filtering by People keeps the Beeper-bridged DM and hides group rooms.
-        let peopleFilter = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'People'")).firstMatch
+        // Filtering by DMs keeps the Beeper-bridged DM and hides group rooms.
+        let peopleFilter = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'DMs'")).firstMatch
         XCTAssertTrue(peopleFilter.waitForExistence(timeout: Constants.timeout))
         peopleFilter.tap(.center)
         
@@ -90,7 +90,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         tapBackButton(labeled: "Room info", in: app)
         tapBackButton(labeled: "Chat", in: app)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            tapBackButton(labeled: "Chats", in: app)
+            tapBackButton(labeled: "Inbox", in: app)
         }
         XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
     }
@@ -104,10 +104,10 @@ final class JelementFeatureSmokeTests: XCTestCase {
         room.press(forDuration: 1)
         app.buttons["Mark as read"].tap()
         room.press(forDuration: 1)
-        app.buttons["Favourite"].tap()
+        app.buttons["Pin"].tap()
         room.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Mark as unread"].exists)
-        XCTAssertTrue(app.buttons["Favourited"].exists)
+        XCTAssertTrue(app.buttons["Unpin"].exists)
         let move = app.buttons["Move to Low Priority"]
         XCTAssertTrue(move.waitForExistence(timeout: Constants.timeout))
         attachScreen("Inbox actions")
@@ -132,12 +132,45 @@ final class JelementFeatureSmokeTests: XCTestCase {
         room.press(forDuration: 1)
         let restore = app.buttons["Move to Inbox"]
         XCTAssertTrue(restore.waitForExistence(timeout: Constants.timeout))
-        XCTAssertTrue(app.buttons["Favourite"].exists)
+        XCTAssertTrue(app.buttons["Pin"].exists)
         attachScreen("Low Priority actions")
         restore.tap()
         XCTAssertTrue(room.waitForNonExistence(timeout: Constants.timeout))
         app.buttons["Clear filters"].tap()
         XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testPinOrderAndFiltering() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
+        let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(finn.waitForExistence(timeout: Constants.timeout))
+        XCTAssertEqual(mira.frame.midY, finn.frame.midY, accuracy: 15)
+        XCTAssertLessThan(mira.frame.midX, finn.frame.midX)
+        mira.press(forDuration: 1)
+        let move = app.buttons["Move later"]
+        XCTAssertTrue(move.waitForExistence(timeout: Constants.timeout))
+        move.tap()
+        XCTAssertTrue(mira.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
+        XCTAssertTrue(finn.wait(for: \.isHittable, toEqual: true, timeout: Constants.timeout))
+        XCTAssertLessThan(finn.frame.midX, mira.frame.midX)
+        attachScreen("Reordered pins")
+        
+        let pinned = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Pinned'")).firstMatch
+        XCTAssertTrue(pinned.waitForExistence(timeout: Constants.timeout))
+        pinned.tap(.center)
+        XCTAssertTrue(grace.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertTrue(mira.exists)
+        XCTAssertNotEqual(mira.frame.minY, finn.frame.minY)
+        app.buttons["Clear filters"].tap()
+        XCTAssertTrue(grace.waitForExistence(timeout: Constants.timeout))
+        XCTAssertLessThan(finn.frame.midX, mira.frame.midX)
+        mira.press(forDuration: 1)
+        app.buttons["Unpin"].tap()
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
     }
     
     // MARK: - Global Search Navigation
@@ -285,7 +318,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons[Constants.overriddenContactName].waitForExistence(timeout: Constants.timeout))
         
         if UIDevice.current.userInterfaceIdiom == .phone {
-            tapBackButton(labeled: "Chats", in: app)
+            tapBackButton(labeled: "Inbox", in: app)
         }
         XCTAssertTrue(overriddenRow.waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(originalRow.exists)
@@ -307,7 +340,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons[Constants.bridgedContactName].waitForExistence(timeout: Constants.timeout))
         
         if UIDevice.current.userInterfaceIdiom == .phone {
-            tapBackButton(labeled: "Chats", in: app)
+            tapBackButton(labeled: "Inbox", in: app)
         }
         XCTAssertTrue(originalRow.waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(overriddenRow.exists)

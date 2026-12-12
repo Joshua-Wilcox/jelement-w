@@ -31,15 +31,15 @@ enum RoomListFilter: Int, CaseIterable, Identifiable {
     var localizedName: String {
         switch self {
         case .people:
-            return L10n.screenRoomlistFilterPeople
+            return UntranslatedL10n.screenRoomlistFilterDirectIos
         case .rooms:
-            return L10n.screenRoomlistFilterRooms
+            return UntranslatedL10n.screenRoomlistFilterGroupsIos
         case .unreads:
             return L10n.screenRoomlistFilterUnreads
         case .mentions:
             return L10n.screenRoomlistFilterMention
         case .favourites:
-            return L10n.screenRoomlistFilterFavourites
+            return L10n.commonPinned
         case .invites:
             return L10n.screenRoomlistFilterInvites
         case .lowPriority:

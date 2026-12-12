@@ -21,36 +21,21 @@ struct RoomListFilterView: View {
 }
 
 private struct FilterToggleStyle: ToggleStyle {
-    private func strokeColor(isOn: Bool) -> Color {
-        isOn ? .compound.bgActionPrimaryRest : .compound.borderInteractiveSecondary
-    }
-    
-    private func backgroundColor(isOn: Bool) -> Color {
-        isOn ? .compound.bgActionPrimaryRest : .compound.bgCanvasDefault
-    }
-    
-    private func foregroundColor(isOn: Bool) -> Color {
-        isOn ? .compound.textOnSolidPrimary : .compound.textPrimary
-    }
-    
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20)
-        configuration.label
-            .font(.compound.bodyMD)
-            .foregroundColor(foregroundColor(isOn: configuration.isOn))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(shape.fill(backgroundColor(isOn: configuration.isOn)))
-            .overlay {
-                shape
-                    .inset(by: 0.5)
-                    .stroke(strokeColor(isOn: configuration.isOn))
-            }
-            .drawingGroup()
-            // The button breaks the animation for some reason, so better to use the label directly with an onTapGesture
-            .onTapGesture {
-                configuration.isOn.toggle()
-            }
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            configuration.label
+                .font(.compound.bodyMDSemibold)
+                .foregroundStyle(configuration.isOn ? .white : Color.compound.textPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(configuration.isOn ? JelementStyle.accentFill : JelementStyle.Inbox.filterSurface, in: Capsule())
+                .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
 

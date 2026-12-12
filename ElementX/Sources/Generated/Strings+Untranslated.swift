@@ -68,14 +68,56 @@ internal nonisolated enum UntranslatedL10n {
   internal static var errorVoiceMessageTranscriptionUnsupportedLanguageIos: String { return UntranslatedL10n.tr("Untranslated", "error_voice_message_transcription_unsupported_language_ios") }
   /// Search
   internal static var screenHomeTabSearch: String { return UntranslatedL10n.tr("Untranslated", "screen_home_tab_search") }
+  /// Archive or restore
+  internal static var screenInboxPreferencesArchiveIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_archive_ios") }
+  /// These preferences apply on this device.
+  internal static var screenInboxPreferencesDeviceFooterIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_device_footer_ios") }
+  /// Allow full swipe
+  internal static var screenInboxPreferencesFullSwipeIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_full_swipe_ios") }
+  /// Mute or unmute
+  internal static var screenInboxPreferencesMuteIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_mute_ios") }
+  /// No action
+  internal static var screenInboxPreferencesNoActionIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_no_action_ios") }
+  /// Pin or unpin
+  internal static var screenInboxPreferencesPinIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_pin_ios") }
+  /// Read or unread
+  internal static var screenInboxPreferencesReadStateIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_read_state_ios") }
+  /// Network badges
+  internal static var screenInboxPreferencesShowNetworkBadgesIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_show_network_badges_ios") }
+  /// Pinned chats at the top
+  internal static var screenInboxPreferencesShowPinsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_show_pins_ios") }
+  /// Swipe actions
+  internal static var screenInboxPreferencesSwipeActionsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_actions_ios") }
+  /// Swipe a chat to reveal an action. Hold a chat to open its menu.
+  internal static var screenInboxPreferencesSwipeFooterIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_footer_ios") }
+  /// Swipe left
+  internal static var screenInboxPreferencesSwipeLeftIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_left_ios") }
+  /// Swipe right
+  internal static var screenInboxPreferencesSwipeRightIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_swipe_right_ios") }
+  /// Inbox
+  internal static var screenInboxPreferencesTitleIos: String { return UntranslatedL10n.tr("Untranslated", "screen_inbox_preferences_title_ios") }
   /// Chat background
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
+  /// No group chats
+  internal static var screenRoomlistEmptyGroupsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_empty_groups_ios") }
+  /// No pinned chats
+  internal static var screenRoomlistEmptyPinsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_empty_pins_ios") }
   /// Couldn’t update this chat. Please try again.
   internal static var screenRoomlistErrorUpdateChat: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_error_update_chat") }
+  /// DMs
+  internal static var screenRoomlistFilterDirectIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_direct_ios") }
+  /// Groups
+  internal static var screenRoomlistFilterGroupsIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_filter_groups_ios") }
+  /// Move earlier
+  internal static var screenRoomlistMoveEarlierIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_earlier_ios") }
+  /// Move later
+  internal static var screenRoomlistMoveLaterIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_later_ios") }
   /// Move to Inbox
   internal static var screenRoomlistMoveToInbox: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_to_inbox") }
   /// Move to Low Priority
   internal static var screenRoomlistMoveToLowPriority: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_to_low_priority") }
+  /// Touch and hold a chat, then choose Pin to keep it at the top of your inbox.
+  internal static var screenRoomlistPinHintIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_pin_hint_ios") }
   /// Waiting for this chat to sync. You can retry the same change while other actions remain available.
   internal static var screenRoomlistWaitingForSyncIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_waiting_for_sync_ios") }
   /// Search for chats and messages

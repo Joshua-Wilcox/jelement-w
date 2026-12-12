@@ -271,8 +271,8 @@ class UserSessionScreenTests: XCTestCase {
         
         if UIDevice.current.userInterfaceIdiom == .phone {
             // Go back to the room list on iPhone.
-            app.navigationBars.buttons["Chats"].firstMatch.tap(.center)
-            XCTAssert(app.staticTexts["Chats"].waitForExistence(timeout: 5.0))
+            app.navigationBars.buttons["Inbox"].firstMatch.tap(.center)
+            XCTAssert(app.staticTexts["Inbox"].waitForExistence(timeout: 5.0))
         } else {
             // Select a different room on iPad (otherwise nothing changes when the join button is tapped below).
             app.buttons[A11yIdentifiers.homeScreen.roomName(firstRoomName)].tap()

@@ -28,7 +28,7 @@ A fresh agent should read this document, [code audit](beeper-research/fork-audit
 
 ## Resumed programme · 12 December 2026
 
-The 11 December pause and phone installation below are historical. The fork has four open product PRs at restart, all targeting `beeper-ux/integration`. There is still no open maintenance PR. Keep the installation checkpoint `11c3557b2` reproducible. The primary goal is now the everyday iOS interface. No new work will merge into develop. One builder runs alongside independent implementation and review checkouts on GPT-6.3 Astra, default service tier and low or medium reasoning.
+The 11 December pause and phone installation below are historical. The four product PRs open at restart have all merged into `beeper-ux/integration`. There is still no open maintenance PR. Keep the installation checkpoint `11c3557b2` reproducible. The primary goal is now the everyday iOS interface. No new work will merge into develop. One builder runs alongside independent implementation and review checkouts on GPT-6.3 Astra, default service tier and low or medium reasoning.
 
 ### Reference update and revised order
 
@@ -36,7 +36,7 @@ The [iOS release log](https://www.beeper.com/changelog/ios) still lists 4.5.5 (3
 
 | Priority and ownership | Current evidence and implementation target | Acceptance |
 | --- | --- | --- |
-| P0 · integration | Verify the first conversation and priority PRs. Repair #29 and #30 separately before merge. A passing login or static parse is insufficient. | Exercise sparse pins, delayed priority echoes, late keys, cross-window edits, voice reply cancellation and restoration. |
+| P0 · integration | Conversation, priority, archive engine and draft index passed focused local verification and merged. A passing login or static parse is insufficient. | Exercise sparse pins, delayed priority echoes, late keys, cross-window edits, voice reply cancellation and restoration. |
 | P0 · Home and navigation | Flat inset-free canvas, quiet blue active controls, compose action, larger pinned avatars in three columns at common phone widths. Source `isFavourite` from the SDK. Keep accessible names, drag ordering and non-drag alternatives. | No duplicated chats, no unread badge loss. Latent pins must not break paging, search or re-invites. Reopen after changing order. |
 | P0 · Labels, filters and menu | Replace the prominent Spaces destination with inbox organisation, retaining access to Matrix spaces. Support pin, unread, direct, group, draft, Low Priority and network scopes. Preserve full-index search. Implement editable device-local labels behind an account-scoped store until the custom Space contract is proved. | Long-press assignment, multi-room picker, rename, colour, symbol, deletion and offline relaunch. Label changes never mutate chat membership. |
 | P0 · Trust investigation | User reports repeated sender/device ownership warnings on matrix.beeper.com. A bridge cause is a hypothesis. Trace the pinned Rust error and actual display before choosing any remedy. | Never suppress a real warning or infer trust from the homeserver or a ghost account name. No raw events in diagnostics. |
@@ -108,26 +108,26 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | --- | --- | --- | --- |
 | Unified inbox/bridged DMs | O/H S01/S04 | ClientProxy classic sync + BeeperRoomMetadata + RoomSummary bridge/contact overlay | Preserve identity/cache/unknown metadata fallback. S/P0 |
 | Network badge | O/H S02/S04 | HomeScreenRoomCell avatar only; metadata stores bridgebot/type, not network | Decode primary m.bridge protocol, original badge and spoken network; no guessed account. M/P0 |
-| Archive/restore/new activity | O/H S01/S03/S08 | No archive action/state; sidecar excludes room accountdata/ordinary activity | Synced watermark/folder/restore, sent/received/reaction/manual-unread return; activity proof unresolved. L/P0 |
+| Archive/restore/new activity | O/H S01/S03/S08 | #29 handles marker writes, explicit restore and qualified sent/received/reaction/unread activity on the classic Beeper session. Opaque sync tokens must be SDK-processed. | Folder and gestures, device round trips. Incomplete or ambiguous encrypted history can delay automatic return. L/P0 |
 | Archive read/bulk selection | O/H S03/S34 | No inbox multiselect/bulk archive | Define eligibility/protected pins, full vs loaded selection, partial failure. M after archive/P0 |
-| Pinned chats | O/H S01/S04 | RoomSummary.isFavourite, SDK setter, favourite filter/context action | Responsive avatar grid, glyph, overflow, source-index-safe paging. M/P0 |
-| Pin order | O/H S03 drag reorder | SDK flag writes nil order; no ranked projection | m.tag order is standard; Beeper favourites_order candidate needs validation before shared reorder. L/P0 |
-| Low Priority | O/H S01/S03/S17 | Gated filter exists; no app setter/summary flag | Propagate SDK flag/setter, restore action, fix complete static index. Keep mute independent. M/P0, active |
+| Pinned chats | O/H S01/S04 | SDK favourite membership, responsive pin grid, unread teasers, exact visible subscriptions and paging | Check long lists and cross-device favourites. S/P0 |
+| Pin order | O/H S03 drag reorder | Drag and menu reordering use account-local preferences. | Beeper favourites_order needs validation before shared reorder. M/P1 |
+| Low Priority | O/H S01/S03/S17 | Enabled, separate SDK tag, restore action, preserved mute and full index in #31. | Verify live re-invites. S/P0 |
 | Permanent/timed mute | O/H S01/S15/S18 | RoomDetails/notification settings expose SDK modes; no Home mute | Reuse permanent mute in inbox; timer conditional capability, policy conflict. S/L/P0 |
-| Read/unread/unread filter | O/H S01/S03 | Home VM + SDK manual flag/receipts + counts/dot + filter | Visible failure handling, common action path, swipes; preserve private receipt semantics. S/M/P0, active |
+| Read/unread/unread filter | O/H S01/S03 | Home VM + SDK manual flag/receipts + counts/dot + filter | Failure feedback and receipt privacy in #31. Swipe controls next. S/P0 |
 | Configurable swipes | O/H S02 | LazyVStack rows/context menu, no swipe | Preferences + accessible actions + cancellation/RTL; iOS27 stack API with working18.5 fallback. M/P0 |
 | Unread/DM/group filters | O/H S03 mobile section | Rust unreads/mentions/people/rooms/favourites/invites/priority chips | Calm folder/filter presentation; clarify unread count vs manual flag. M/P0 |
 | Network/account filters | O/H S02/S03/S04 | No bridge identity filter; Matrix accounts separate | Network first; account only if verified receiver/login, preserve global search. M/L/P0 |
-| Drafts/Unanswered filters | O/H S03; S04 shortcut | No draft row/index or last-sender filter | Local draft projection first; unanswered definition and complete indexed scope. M/P0/P2 |
+| Drafts/Unanswered filters | O/H S03 and S04 shortcut | #30 publishes confirmed local main-room drafts. No last-sender filter. | Filter and preview the index. Define unanswered with full indexed scope. M/P0/P2 |
 | Group preview/media icons | O/H S04/S34 | RoomMessageEventStringBuilder + HomeScreenRoom sender/media formatting | Refine density/type icon and preserve redaction/decryption/unsupported fallbacks. S/P0 |
-| Draft row | O/H S37 + iPad7 | SDK-local draft storage only; no Home draft state | Account-scoped successful-save index and blue draft preview, explicit local scope. M/P0 |
+| Draft row | O/H S37 + iPad7 | SDK local draft + protected account index in #30. Existing drafts populate on room open. Excludes edits, threads and attachments. | Blue draft preview, local scope. M/P0 |
 | Typing preview | O/H S34 **pins only**; regular rows L | JoinedRoomProxy typing only for open chat | Efficient all-room feed, expiry/privacy; no task/subscription per row. L/P0 |
 | Sent/read/failure preview | O/M recent release fixes don't prove exact row glyphs | Home row has sending/failed; Matrix timeline receipts | Add only SDK-backed state, don't call server acceptance network delivery. M/P0 |
 | Mute/pin/count/dot/time | O/H S04 | Mute/call/mention/count/dot/relative time; no pin glyph | Compact consistent hierarchy and Dynamic Type. S/P0 |
 | Row long-press preview | O/H S33 | Home menu actions, no preview closure | Privacy-aware cached preview; current menu action customization unknown. M/P1 |
 | Global search | O/H S01/S04 | SearchScreen room/message index/backfill, local-name union, breadcrumbs | People/media categories/network scope, preserve complete index access. L/P2 |
 | Requests | O/H S03/S21 | Bridge request booleans unprojected; ordinary invites distinct | Verified request detection/accept/delete/network rules; don't mislabel invites. L/P2 |
-| Labels/Spaces | O/H S04/S20 | Matrix Spaces flow, no Beeper labels schema | Label-specific presentation/policy/store; candidate below. XL/P2 |
+| Labels/Spaces | O/H S04/S20 | Matrix Spaces remain accessible. A verified write schema for Beeper labels is still missing. | Local per-account labels, editor, picker and scoped navigation. L/P0 |
 | Merged chats | O/H S20/S30 | No union container/routing | Preserve member IDs/receipts, merge/unmerge/default network. XL/P2 |
 
 ### Conversation and message interactions
@@ -240,12 +240,13 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Priority/read/pin foundation | [#31](https://github.com/Joshua-Wilcox/jelement-w/pull/31) merged `9b39692c9`, head `18ff00667` | Includes full-index/override fixes, tag-echo gating and retained invites/knocks. 93 tests in 8 combined suites passed on the phone source branch including pin preferences. Original light UI round-trip passed. Accessibility clips names on baseline. |
 | Conversation | [#28](https://github.com/Joshua-Wilcox/jelement-w/pull/28) merged `d5dc169eb`, head `7c9af642b` | 165 combined tests in 10 suites passed. [Three simulator captures and limitations](beeper-research/conversation-review.md). No matching 27.2 golden runtime. |
 | Bridge warnings | [Diagnosis](beeper-research/sender-device-diagnosis.md) integrated `c5fbd47fd` | The upstream mautrix FAQ explains this exact warning for a shared bridge encryption device. The Rust SDK detects different users. A specific account attribution needs a bridged/native comparison. Trust checks unchanged. |
-| Archive | [#29](https://github.com/Joshua-Wilcox/jelement-w/pull/29) held at `4be7e7389` | New source review found retry starvation across rooms and a timestamp-only initial divergent snapshot. Test and repair before exposing Home actions. |
-| Draft index | [#30](https://github.com/Joshua-Wilcox/jelement-w/pull/30) held at `2e5923357` | Re-check confirmed the three earlier fixes in source. Repair cancelled-edit dirty tracking and stale recovery after accepted send + Back. |
-| Home | Active | Responsive pin grid, exact visibility, calm colours, Menu and real filters. Projection and swipe preferences in the phone checkpoint are staging only. |
-| Labels | Active | Multi-chat picker, editor and session-local persistence. Integrator owns Home and menu wiring. |
-| Voice and video | Active independent work | On-device synthesis and safe first-frame fallback. Await verification and review. |
-| Reply chain and network identity | Next | Original-event ancestry and factual m.bridge protocol identity only. |
+| Archive | [#29](https://github.com/Joshua-Wilcox/jelement-w/pull/29) merged `6402c9a33`, head `091329cd0` | Fixed initial replay and bounded reconciliation starvation. [Evidence and limitations](beeper-research/archive-correctness.md). Two local runs of 260 tests in 13 suites passed. Home wiring and hosted acceptance are separate. |
+| Draft index | [#30](https://github.com/Joshua-Wilcox/jelement-w/pull/30) merged `50270a7b8`, head `6f98d876d` | 165 tests in six suites passed, repeated within #29. [Competing-window ownership](beeper-research/draft-correctness.md). Per-session conflict recovery holds only the latest losing plain text per scope. |
+| Home and pins | `beeper-ux/inbox-and-pins` · verified locally | [Pin acceptance and screenshots](beeper-research/pin-review.md). 238 unit tests and five UI tests passed. Preferences are not exposed until swipe controls and badges work. |
+| Folders and Menu | Next | Labels, archive and local drafts in the inbox. Keep Spaces available through Menu. |
+| Labels | Active | Multi-chat picker and editor at `7c0167a16` await session injection, Home filtering, navigation, independent review and testing. |
+| Voice and video | Active independent work | On-device synthesis under review for contradiction, quantity and dropped correction cases. Cached video frames alone miss cold MXCs and gallery videos. The native upload path previously requested the 5 s frame. |
+| Reply chain and network identity | Active | Original-event ancestry and factual m.bridge protocol identity only. |
 | Composer polish | After conversation tokens | Compact capsule/voice/reply/edit, original attachment panel, preserve permissions/upload/recording |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
