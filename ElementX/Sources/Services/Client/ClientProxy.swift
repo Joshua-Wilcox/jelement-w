@@ -22,6 +22,7 @@ class ClientProxy: ClientProxyProtocol {
     private let analyticsService: AnalyticsServiceProtocol
     
     let mediaLoader: MediaLoaderProtocol
+    private let initialSync = CurrentValueSubject<Bool, Never>(false)
     let contentScanner: ContentScannerProxyProtocol?
     
     private var roomListService: RoomListService
@@ -192,7 +193,7 @@ class ClientProxy: ClientProxyProtocol {
         
         userProfileSubject = .init(UserProfile(userID: (try? client.userId()) ?? ""))
         
-        mediaLoader = MediaLoader(client: client)
+        mediaLoader = MediaLoader(client: client, initialSync: initialSync.asCurrentValuePublisher())
         
         // Route media downloads through a content scanner when one has been configured for the server,
         // and expose a proxy for the active scanning of content in the timeline.
@@ -1249,6 +1250,7 @@ class ClientProxy: ClientProxyProtocol {
     
     private func didReceiveClassicSync() {
         guard classicSyncTask != nil else { return }
+        if !initialSync.value { initialSync.send(true) }
         let count = UInt(client.rooms().count { room in
             switch room.membership() {
             case .joined, .invited, .knocked:
@@ -1404,6 +1406,7 @@ class ClientProxy: ClientProxyProtocol {
                 break // Don't do anything until we're actually running.
             case .running:
                 // Hide the sync spinner as soon as we get any update back
+                if !initialSync.value { initialSync.send(true) }
                 actionsSubject.send(.receivedSyncUpdate)
                 
                 if ignoredUsersSubject.value == nil {

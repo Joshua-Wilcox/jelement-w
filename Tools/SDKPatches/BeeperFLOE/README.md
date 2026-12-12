@@ -15,6 +15,7 @@ This directory contains the reproducible patch set, pinned upstream metadata, lo
 |------|--------|------|
 | `ruma-events.patch` | `vendor/ruma-events-0.36.0` | Required. Allows omitted `hashes` exclusively for `v == "com.beeper.floe.v1"` on `EncryptedFile`, preserves `floe_key`/`floe_header`/unknown fields and optional hashes across serde roundtrips, keeps `v2`/`v3`/unknown-version hash requirements strict, redacts `CustomEncryptedFileInfo` `Debug` output, and adds parser tests. |
 | `matrix-sdk-crypto.patch` | `matrix-rust-sdk` root | Required for full decryption. Adds FLOE v1 decryption in `matrix-sdk-crypto`. |
+| `video-poster.patch` | `matrix-rust-sdk` root | Required. Adds an authenticated, byte-limited thumbnail request. See [video posters](video-poster.md) for upgrading the two local SDK slices. |
 | `sdk-integration-tests.patch` | `matrix-rust-sdk` root | Optional explicit known patch. Applied automatically when present unless `--skip-integration-tests-patch` is passed. |
 
 ## Lockfile & Checksum Strategy

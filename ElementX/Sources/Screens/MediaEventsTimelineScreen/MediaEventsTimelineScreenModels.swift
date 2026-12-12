@@ -25,6 +25,7 @@ struct MediaEventsTimelineGroup: Identifiable {
 }
 
 struct MediaEventsTimelineScreenViewState: BindableState {
+    var hideTimelineMedia = true
     var canBackPaginate = false
     var shouldShowEmptyState = false
     

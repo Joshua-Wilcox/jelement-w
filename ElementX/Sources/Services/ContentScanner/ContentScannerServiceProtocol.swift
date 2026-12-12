@@ -12,10 +12,12 @@ enum ContentScannerServiceError: Error {
 }
 
 // sourcery: AutoMockable
-/// Scans media sources through the content scanner, caching the verdicts by URL so that each source
+/// Scans media sources through the content scanner, caching verdicts by descriptor so that each source
 /// is only ever scanned once. Mirrors ``MediaProviderProtocol``'s shape: a synchronous cache lookup
 /// for views that already have a verdict and an async method to perform the scan.
 nonisolated protocol ContentScannerServiceProtocol: Sendable {
+    var homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>? { get }
+    
     /// The cached scan verdict for the given source: `true` when the content is safe, `false` when
     /// it is unsafe, or `nil` when the source hasn't been scanned yet.
     func scanResultFromSource(_ source: MediaSourceProxy) -> Bool?

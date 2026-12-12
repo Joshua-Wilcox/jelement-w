@@ -35,8 +35,15 @@
       "name": "sdk-integration-tests",
       "path": "sdk-integration-tests.patch",
       "required": false,
-      "sha256": "8000e6fc70ca38f769fa0a7b2c0581129e9682d9d88ee58f01c3ca14afe67e9b",
+      "sha256": "f9f824bb24e925eca3268c5dd96b0107d2932d80b3f03846d399a229ce23ba44",
       "description": "Optional explicit loopback SDK media/cache/timeline integration tests; applied automatically if present unless `--skip-integration-tests-patch` is specified."
+    },
+    {
+      "name": "video-poster",
+      "path": "video-poster.patch",
+      "required": true,
+      "sha256": "59b31b933a46333a120b6b0961b2b7eefcbf3fcb19fba1ec64db69bb8f82c748",
+      "description": "Support bounded, authenticated poster requests without downloading encrypted originals."
     }
   ]
 }

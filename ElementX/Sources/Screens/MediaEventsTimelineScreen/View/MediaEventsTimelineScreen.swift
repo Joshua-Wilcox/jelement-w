@@ -21,6 +21,7 @@ struct MediaEventsTimelineScreen: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar { toolbar }
             .environmentObject(context.viewState.activeTimelineContext)
+            .environment(\.shouldAutomaticallyLoadImages, !context.viewState.hideTimelineMedia)
             .environment(\.timelineContext, context.viewState.activeTimelineContext)
             .timelineMediaPreview(viewModel: $context.mediaPreviewViewModel)
             .sheet(item: $context.mediaPreviewSheetViewModel) { sheet in

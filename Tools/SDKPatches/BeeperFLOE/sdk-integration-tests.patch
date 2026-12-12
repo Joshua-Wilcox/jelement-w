@@ -1,8 +1,8 @@
 diff --git a/crates/matrix-sdk/tests/integration/media.rs b/crates/matrix-sdk/tests/integration/media.rs
-index 303fca036..2a1de92a4 100644
+index 303fca0..fc82f0b 100644
 --- a/crates/matrix-sdk/tests/integration/media.rs
 +++ b/crates/matrix-sdk/tests/integration/media.rs
-@@ -546,3 +546,584 @@ async fn test_get_media_preview_disabled_by_server() {
+@@ -546,3 +546,768 @@ async fn test_get_media_preview_disabled_by_server() {
  
      assert!(client.media().get_media_preview("https://matrix.org", None).await.is_err());
  }
@@ -383,6 +383,190 @@ index 303fca036..2a1de92a4 100644
 +    }
 +
 +    #[async_test]
++    async fn test_video_poster_never_refreshes_or_replays() {
++        use matrix_sdk::{
++            authentication::matrix::MatrixSession,
++            store::RoomLoadSettings,
++            test_utils::client::{mock_session_meta, mock_session_tokens_with_refresh},
++        };
++        use matrix_sdk_test::TestAuthToken;
++        let server = MatrixMockServer::new().await;
++        let client = server
++            .client_builder()
++            .unlogged()
++            .on_builder(|builder| builder.handle_refresh_tokens())
++            .server_versions(vec![ruma::api::MatrixVersion::V1_11])
++            .build()
++            .await;
++        let session =
++            MatrixSession { meta: mock_session_meta(), tokens: mock_session_tokens_with_refresh() };
++        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
++        server
++            .mock_refresh(Some(TestAuthToken::RefreshDefault))
++            .ok_with_access_token(TestAuthToken::AccessAlt1)
++            .expect(0)
++            .mount()
++            .await;
++        let video = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/movie"));
++        let thumb = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/thumb"));
++        let media = client.media();
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .error_unknown_token(true)
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++            assert!(
++                media
++                    .get_video_poster_thumbnail(&video, Some(&thumb), uint!(100), uint!(100))
++                    .await
++                    .is_err()
++            );
++        }
++        {
++            let _guard = server
++                .mock_authed_media_download()
++                .ok_bytes(vec![0; 4 * 1024 * 1024 + 1])
++                .expect(1)
++                .mount_as_scoped()
++                .await;
++            assert!(
++                media
++                    .get_video_poster_thumbnail(&video, Some(&thumb), uint!(100), uint!(100))
++                    .await
++                    .is_err()
++            );
++        }
++    }
++
++    #[async_test]
++    async fn test_video_poster_never_discovers_versions() {
++        let server = MatrixMockServer::new().await;
++        let client = server.client_builder().no_server_versions().build().await;
++        server.mock_versions().ok().expect(0).mount().await;
++        server.mock_authed_media_download().ok_image().expect(0).mount().await;
++        let video = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/movie"));
++        let thumb = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/thumb"));
++        let result = client
++            .media()
++            .get_video_poster_thumbnail(&video, Some(&thumb), uint!(120), uint!(80))
++            .await;
++        assert!(result.is_err());
++    }
++
++    #[async_test]
++    async fn test_video_poster_floe_and_v2_reject_corruption_and_ignore_cache() {
++        let server = MatrixMockServer::new().await;
++        let client = server
++            .client_builder()
++            .server_versions(vec![ruma::api::MatrixVersion::V1_11])
++            .build()
++            .await;
++        server.mock_versions().ok().expect(0).mount().await;
++        let video = MediaSource::Encrypted(Box::new(floe_encrypted_file(
++            "mxc://localhost/movie",
++            SINGLE_SEG_KEY,
++            SINGLE_SEG_HEADER,
++            None,
++        )));
++        let floe = floe_encrypted_file(
++            "mxc://localhost/poster-floe",
++            THUMBNAIL_KEY,
++            THUMBNAIL_HEADER,
++            None,
++        );
++        let mut cursor = Cursor::new(THUMBNAIL_PLAINTEXT);
++        let mut encryptor = AttachmentEncryptor::new(&mut cursor);
++        let mut ciphertext = Vec::new();
++        encryptor.read_to_end(&mut ciphertext).unwrap();
++        let info = encryptor.finish();
++        let v2 = EncryptedFile::new(
++            owned_mxc_uri!("mxc://localhost/poster-v2"),
++            info.encryption_info,
++            info.hashes,
++        );
++        let media = client.media();
++        for (file, body) in [(floe, decode_b64(THUMBNAIL_BODY_B64)), (v2, ciphertext)] {
++            // Populate the ordinary URL-only cache with unrelated bytes at this MXC.
++            let plain = MediaRequestParameters {
++                source: MediaSource::Plain(file.url.clone()),
++                format: MediaFormat::File,
++            };
++            let source = MediaSource::Encrypted(Box::new(file));
++            {
++                let _guard = server
++                    .mock_authed_media_download()
++                    .ok_bytes(b"decoy".to_vec())
++                    .expect(1)
++                    .mount_as_scoped()
++                    .await;
++                assert_eq!(media.get_media_content(&plain, true).await.unwrap(), b"decoy");
++            }
++            {
++                let mut corrupted = body.clone();
++                *corrupted.last_mut().unwrap() ^= 1;
++                let _guard = server
++                    .mock_authed_media_download()
++                    .ok_bytes(corrupted)
++                    .expect(1)
++                    .mount_as_scoped()
++                    .await;
++                assert!(
++                    media
++                        .get_video_poster_thumbnail(&video, Some(&source), uint!(120), uint!(80))
++                        .await
++                        .is_err()
++                );
++            }
++            {
++                let _guard = server
++                    .mock_authed_media_download()
++                    .ok_bytes(body)
++                    .expect(1)
++                    .mount_as_scoped()
++                    .await;
++                let data = media
++                    .get_video_poster_thumbnail(&video, Some(&source), uint!(120), uint!(80))
++                    .await
++                    .unwrap();
++                assert_eq!(data, THUMBNAIL_PLAINTEXT);
++            }
++            assert_eq!(media.get_cached_media_content(&plain).await.unwrap().unwrap(), b"decoy");
++        }
++    }
++
++    #[async_test]
++    async fn test_video_poster_plain_only_uses_thumbnail_route() {
++        let server = MatrixMockServer::new().await;
++        let client = server
++            .client_builder()
++            .server_versions(vec![ruma::api::MatrixVersion::V1_11])
++            .build()
++            .await;
++        server.mock_versions().ok().expect(0).mount().await;
++        let video = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/video"));
++        server.mock_authed_media_download().ok_image().expect(0).mount().await;
++        server
++            .mock_authed_media_thumbnail(
++                ruma::api::client::media::get_content_thumbnail::v3::Method::Scale,
++                120,
++                80,
++                false,
++            )
++            .ok()
++            .expect(1)
++            .mount()
++            .await;
++        let bytes = client
++            .media()
++            .get_video_poster_thumbnail(&video, None, uint!(120), uint!(80))
++            .await
++            .unwrap();
++        assert!(!bytes.is_empty());
++    }
++
++    #[async_test]
 +    async fn test_get_media_thumbnail_floe_encrypted() {
 +        let server = MatrixMockServer::new().await;
 +        let client = server.client_builder().no_server_versions().build().await;
@@ -588,7 +772,7 @@ index 303fca036..2a1de92a4 100644
 +    }
 +}
 diff --git a/crates/matrix-sdk-ui/tests/integration/timeline/media.rs b/crates/matrix-sdk-ui/tests/integration/timeline/media.rs
-index 901e1a714..bf5846983 100644
+index 901e1a7..bf58469 100644
 --- a/crates/matrix-sdk-ui/tests/integration/timeline/media.rs
 +++ b/crates/matrix-sdk-ui/tests/integration/timeline/media.rs
 @@ -28,10 +28,12 @@ use matrix_sdk::{

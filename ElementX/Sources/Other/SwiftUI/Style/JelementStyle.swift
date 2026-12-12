@@ -64,6 +64,8 @@ enum JelementStyle {
     }
     
     enum Conversation {
+        static let videoCanvas = adaptiveColor(light: 0x405170, dark: 0x182337)
+        static let videoControl = Color.black.opacity(0.67)
         static let secondaryText = adaptiveColor(light: 0x4C596B, dark: 0xB4BFCE)
         static let waveform = adaptiveColor(light: 0x7B8596, dark: 0x7A8391)
         static let playedWaveform = adaptiveColor(light: 0x073377, dark: 0xE1F0FF)

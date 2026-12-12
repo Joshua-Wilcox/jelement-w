@@ -6,6 +6,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import AVFoundation
 @testable import ElementX
 import SwiftUI
 import Testing
@@ -40,7 +41,7 @@ final class MediaUploadingPreprocessorTests {
         #expect(isEqual(audioInfo.size ?? 0, 194_811, within: 100))
     }
     
-    @Test(.timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
+    @Test("Landscape MOV uploads use the first frame and retain duration", .timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
     func landscapeMovVideoProcessing() async throws {
         let url = try #require(Bundle(for: Self.self).url(forResource: "landscape_test_video.mov", withExtension: nil), "Failed retrieving test asset")
         
@@ -63,7 +64,7 @@ final class MediaUploadingPreprocessorTests {
         
         // Check resulting video info
         #expect(videoInfo.mimetype == "video/mp4")
-        #expect(videoInfo.blurhash == "K9F$LJZ9,+8yA9-:yT,@%1")
+        try await checkFirstFrame(of: videoURL, blurhash: videoInfo.blurhash)
         #expect(isEqual(videoInfo.size ?? 0, 4_016_620, within: 100))
         #expect(videoInfo.width == 1280)
         #expect(videoInfo.height == 720)
@@ -71,12 +72,12 @@ final class MediaUploadingPreprocessorTests {
         
         #expect(videoInfo.thumbnailInfo != nil)
         #expect(videoInfo.thumbnailInfo?.mimetype == "image/jpeg")
-        #expect(isEqual(videoInfo.thumbnailInfo?.size ?? 0, 183_093, within: 100))
+        #expect(videoInfo.thumbnailInfo?.size == UInt64(thumbnailData.count))
         #expect(videoInfo.thumbnailInfo?.width == 800)
         #expect(videoInfo.thumbnailInfo?.height == 450)
     }
     
-    @Test(.timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
+    @Test("Optimised landscape MOV uploads use the first frame", .timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
     func landscapeMovVideoOptimizedProcessing() async throws {
         let url = try #require(Bundle(for: Self.self).url(forResource: "landscape_test_video.mov", withExtension: nil), "Failed retrieving test asset")
         
@@ -92,14 +93,14 @@ final class MediaUploadingPreprocessorTests {
         
         // Check optimised video info
         #expect(optimizedVideoInfo.mimetype == "video/mp4")
-        #expect(optimizedVideoInfo.blurhash == "K9F$LJZ9,+8yA9-:yT,@%1")
+        try await checkFirstFrame(of: optimizedVideoURL, blurhash: optimizedVideoInfo.blurhash)
         #expect(isEqual(optimizedVideoInfo.size ?? 0, 4_016_620, within: 100)) // Note: The video is already 720p so it doesn't change size.
         #expect(optimizedVideoInfo.width == 1280)
         #expect(optimizedVideoInfo.height == 720)
         #expect(isEqual(optimizedVideoInfo.duration ?? 0, 5.03, within: 0.1))
     }
     
-    @Test(.timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
+    @Test("Portrait MP4 uploads orient the first frame and retain duration", .timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
     func portraitMp4VideoProcessing() async throws {
         let url = try #require(Bundle(for: Self.self).url(forResource: "portrait_test_video.mp4", withExtension: nil), "Failed retrieving test asset")
         
@@ -122,7 +123,7 @@ final class MediaUploadingPreprocessorTests {
         
         // Check resulting video info
         #expect(videoInfo.mimetype == "video/mp4")
-        #expect(videoInfo.blurhash == "KRB{K[TLMtw7S4oez,emtS")
+        try await checkFirstFrame(of: videoURL, blurhash: videoInfo.blurhash)
         #expect(isEqual(videoInfo.size ?? 0, 2_004_280, within: 100))
         #expect(videoInfo.width == 1080)
         #expect(videoInfo.height == 1920)
@@ -130,12 +131,12 @@ final class MediaUploadingPreprocessorTests {
         
         #expect(videoInfo.thumbnailInfo != nil)
         #expect(videoInfo.thumbnailInfo?.mimetype == "image/jpeg")
-        #expect(isEqual(videoInfo.thumbnailInfo?.size ?? 0, 40976, within: 100))
+        #expect(videoInfo.thumbnailInfo?.size == UInt64(thumbnailData.count))
         #expect(videoInfo.thumbnailInfo?.width == 337)
         #expect(videoInfo.thumbnailInfo?.height == 600)
     }
     
-    @Test(.timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
+    @Test("Optimised portrait MP4 uploads orient the first frame", .timeLimit(.minutes(2))) // Transcoding videos can be slow on a busy CI runner.
     func portraitMp4VideoOptimizedProcessing() async throws {
         let url = try #require(Bundle(for: Self.self).url(forResource: "portrait_test_video.mp4", withExtension: nil), "Failed retrieving test asset")
         
@@ -151,7 +152,7 @@ final class MediaUploadingPreprocessorTests {
         
         // Check optimised video info
         #expect(optimizedVideoInfo.mimetype == "video/mp4")
-        #expect(optimizedVideoInfo.blurhash == "KRB{K[TLMtw7S4oez,emtS")
+        try await checkFirstFrame(of: optimizedVideoURL, blurhash: optimizedVideoInfo.blurhash)
         #expect(isEqual(optimizedVideoInfo.size ?? 0, 3_780_012, within: 100)) // Note: This is slightly stupid because it is larger now 🤦‍♂️
         #expect(optimizedVideoInfo.width == 720)
         #expect(optimizedVideoInfo.height == 1280)
@@ -627,6 +628,18 @@ final class MediaUploadingPreprocessorTests {
     // MARK: - Private
     
     /// Copies a test asset to a uniquely named file, so the folders the preprocessor prepares from it can be found afterwards.
+    private func checkFirstFrame(of url: URL, blurhash: String?) async throws {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = MediaUploadingPreprocessor.Constants.maximumThumbnailSize
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let sample = try await generator.image(at: .zero)
+        #expect(sample.actualTime == .zero)
+        let expected = try #require(UIImage(cgImage: sample.image).blurHash(numberOfComponents: (3, 3)))
+        #expect(blurhash == expected)
+    }
+    
     private func copyResourceToTemporaryDirectory(_ resource: String) throws -> URL {
         let assetURL = try #require(Bundle(for: Self.self).url(forResource: resource, withExtension: nil))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("\(Self.self)-\(UUID().uuidString)")

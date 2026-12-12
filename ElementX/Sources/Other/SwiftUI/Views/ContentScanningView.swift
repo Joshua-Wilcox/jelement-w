@@ -5,6 +5,7 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import Combine
 import SwiftUI
 
 /// The reason a media item can't be presented.
@@ -22,6 +23,39 @@ nonisolated struct ContentScanningFailurePreferenceKey: PreferenceKey {
     
     static func reduce(value: inout ContentScanningFailure?, nextValue: () -> ContentScanningFailure?) {
         value = value ?? nextValue()
+    }
+}
+
+struct ContentScanRequest: Equatable {
+    let scanner: ContentScannerServiceProtocol?
+    let sources: [MediaSourceProxy]
+    
+    func scan(_ update: (Result<Bool, ContentScannerServiceError>) -> Void) async {
+        guard let scanner, !sources.isEmpty, !Task.isCancelled else { return }
+        let reachability = scanner.homeserverReachabilityPublisher
+        var disconnected = reachability.map { $0.value != .reachable } ?? false
+        let result = await scanner.loadScanResultFromSources(sources)
+        guard !Task.isCancelled else { return }
+        update(result)
+        guard case .failure = result, let reachability else { return }
+        
+        for await status in reachability.removeDuplicates().values {
+            guard !Task.isCancelled else { return }
+            guard status == .reachable else {
+                disconnected = true
+                continue
+            }
+            guard disconnected else { continue }
+            disconnected = false
+            let retry = await scanner.loadScanResultFromSources(sources)
+            guard !Task.isCancelled else { return }
+            update(retry)
+            if case .success = retry { return }
+        }
+    }
+    
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scanner as AnyObject? === rhs.scanner as AnyObject? && lhs.sources == rhs.sources
     }
 }
 
@@ -48,7 +82,11 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
     private let scanningContent: () -> ScanningContent
     private let unsafeContent: (ContentScanningFailure) -> UnsafeContent
     
-    @State private var scanState: ScanState?
+    private var request: ContentScanRequest {
+        ContentScanRequest(scanner: contentScannerService, sources: mediaSources)
+    }
+    
+    @State private var verdict: (request: ContentScanRequest, state: ScanState)?
     
     /// - Parameters:
     ///   - contentScannerService: The service used to scan the media. Passing `nil` disables
@@ -82,7 +120,7 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
     var body: some View {
         content
             .preference(key: ContentScanningFailurePreferenceKey.self, value: containerShowsFailure ? scanFailure : nil)
-            .task(id: mediaSources.map(\.url.absoluteString).joined(separator: "|")) {
+            .task(id: request) {
                 await scan()
             }
     }
@@ -111,8 +149,8 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
             return .safe
         }
         
-        if let scanState {
-            return scanState
+        if let verdict, verdict.request == request {
+            return verdict.state
         }
         
         // Until the scan triggered by this view resolves, reflect any verdict already in the cache.
@@ -124,17 +162,14 @@ struct ContentScanningView<SafeContent: View, ScanningContent: View, UnsafeConte
     }
     
     private func scan() async {
-        guard let contentScannerService, !mediaSources.isEmpty else {
-            return
-        }
-        
-        switch await contentScannerService.loadScanResultFromSources(mediaSources) {
-        case .success(true):
-            scanState = .safe
-        case .success(false):
-            scanState = .unsafe(.notSafe)
-        case .failure:
-            scanState = .unsafe(.notFound)
+        let activeRequest = request
+        await activeRequest.scan { result in
+            let scanState: ScanState = switch result {
+            case .success(true): .safe
+            case .success(false): .unsafe(.notSafe)
+            case .failure: .unsafe(.notFound)
+            }
+            verdict = (activeRequest, scanState)
         }
     }
 }

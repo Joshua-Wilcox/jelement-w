@@ -1,0 +1,743 @@
+diff --git a/bindings/matrix-sdk-ffi/src/client.rs b/bindings/matrix-sdk-ffi/src/client.rs
+index 2ffd706..69e812e 100644
+--- a/bindings/matrix-sdk-ffi/src/client.rs
++++ b/bindings/matrix-sdk-ffi/src/client.rs
+@@ -608,6 +608,26 @@ impl Client {
+ #[cfg(not(target_family = "wasm"))]
+ #[matrix_sdk_ffi_macros::export]
+ impl Client {
++    /// Returns uncached poster bytes, with a 4 MiB response limit.
++    pub async fn get_video_poster_thumbnail(
++        &self,
++        video_source: Arc<MediaSource>,
++        thumbnail_source: Option<Arc<MediaSource>>,
++        width: u64,
++        height: u64,
++    ) -> Result<Vec<u8>, ClientError> {
++        self.inner
++            .media()
++            .get_video_poster_thumbnail(
++                &video_source.media_source,
++                thumbnail_source.as_ref().map(|source| &source.media_source),
++                u64_to_uint(width),
++                u64_to_uint(height),
++            )
++            .await
++            .map_err(|_| ClientError::from_str("Video poster unavailable", None))
++    }
++
+     /// The [`HttpClient`] used by this client, sharing its HTTP settings,
+     /// request config and concurrency limits.
+     pub fn http_client(&self) -> Arc<HttpClient> {
+@@ -4505,6 +4525,8 @@ mod tests {
+         assert!(client.content_scanner().await.is_none());
+         assert_eq!(format!("{:?}", client.inner.get_media_fetcher().await), "DefaultMediaFetcher");
+ 
++        assert!(client.inner.get_media_fetcher().await.supports_bounded_video_posters());
++
+         // We set a content scanner instance
+         client
+             .set_content_scanner(Some(crate::content_scanner::ContentScanner::new(
+@@ -4519,6 +4541,8 @@ mod tests {
+             "ContentScannerMediaFetcher"
+         );
+ 
++        assert!(!client.inner.get_media_fetcher().await.supports_bounded_video_posters());
++
+         // We remove the content scanner
+         client.set_content_scanner(None).await;
+ 
+diff --git a/crates/matrix-sdk-contentscanner/src/lib.rs b/crates/matrix-sdk-contentscanner/src/lib.rs
+index 4851a84..7424471 100644
+--- a/crates/matrix-sdk-contentscanner/src/lib.rs
++++ b/crates/matrix-sdk-contentscanner/src/lib.rs
+@@ -339,6 +339,33 @@ mod tests {
+     use crate::ContentScannerMediaFetcher;
+     use crate::{ContentScanner, ContentScannerError, ErrorReason};
+ 
++    #[cfg(all(feature = "e2e-encryption", not(target_family = "wasm")))]
++    #[async_test]
++    async fn test_video_poster_rejects_unbounded_scanner() {
++        let server = MatrixMockServer::new().await;
++        let scanner = MockServer::start().await;
++        Mock::given(wiremock::matchers::any())
++            .respond_with(ResponseTemplate::new(200))
++            .expect(0)
++            .mount(&scanner)
++            .await;
++        let fetcher = Arc::new(ContentScannerMediaFetcher::new(scanner.uri()));
++        let client = server
++            .client_builder()
++            .on_builder(|builder| builder.media_fetcher(fetcher.clone()))
++            .server_versions(vec![MatrixVersion::V1_11])
++            .build()
++            .await;
++        server.mock_authed_media_download().ok_image().expect(0).mount().await;
++        let video = MediaSource::Plain(ruma::owned_mxc_uri!("mxc://localhost/movie"));
++        let result = client
++            .media()
++            .get_video_poster_thumbnail(&video, None, ruma::uint!(120), ruma::uint!(80))
++            .await;
++        assert!(result.is_err());
++        scanner.verify().await;
++    }
++
+     #[async_test]
+     async fn test_fetch_public_key() {
+         let server = MatrixMockServer::new().await;
+diff --git a/crates/matrix-sdk/src/client/builder/mod.rs b/crates/matrix-sdk/src/client/builder/mod.rs
+index 853c9e9..8a303ce 100644
+--- a/crates/matrix-sdk/src/client/builder/mod.rs
++++ b/crates/matrix-sdk/src/client/builder/mod.rs
+@@ -703,18 +703,14 @@ impl ClientBuilder {
+             client
+         };
+ 
+-        let http_client = HttpClient::new(
+-            #[cfg_attr(target_family = "wasm", allow(clippy::infallible_destructuring_match))]
+-            match self.http_cfg.unwrap_or_default() {
+-                #[cfg(not(target_family = "wasm"))]
+-                HttpConfig::Settings(mut settings) => {
+-                    settings.apply_timeouts(&self.request_config);
+-                    settings.make_client()?
+-                }
+-                HttpConfig::Custom(c) => c,
+-            },
+-            self.request_config,
+-        );
++        #[cfg_attr(target_family = "wasm", allow(clippy::infallible_destructuring_match))]
++        let http_client = match self.http_cfg.unwrap_or_default() {
++            #[cfg(not(target_family = "wasm"))]
++            HttpConfig::Settings(settings) => {
++                HttpClient::with_settings(settings, self.request_config)?
++            }
++            HttpConfig::Custom(c) => HttpClient::new(c, self.request_config),
++        };
+ 
+         #[allow(unused_variables)]
+         let HomeserverDiscoveryResult { server, homeserver, supported_versions, well_known } =
+diff --git a/crates/matrix-sdk/src/config/request.rs b/crates/matrix-sdk/src/config/request.rs
+index c2a8e30..f87cf3e 100644
+--- a/crates/matrix-sdk/src/config/request.rs
++++ b/crates/matrix-sdk/src/config/request.rs
+@@ -49,6 +49,8 @@ pub struct RequestConfig {
+     pub(crate) max_concurrent_requests: Option<NonZeroUsize>,
+     pub(crate) force_auth: bool,
+     pub(crate) skip_auth: bool,
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) response_byte_limit: Option<usize>,
+ }
+ 
+ #[cfg(not(tarpaulin_include))]
+@@ -62,6 +64,8 @@ impl Debug for RequestConfig {
+             force_auth,
+             max_concurrent_requests,
+             skip_auth: skip_optional_auth,
++            #[cfg(not(target_family = "wasm"))]
++                response_byte_limit: _,
+         } = self;
+ 
+         let mut res = fmt.debug_struct("RequestConfig");
+@@ -93,6 +97,8 @@ impl Default for RequestConfig {
+             max_concurrent_requests: Default::default(),
+             force_auth: false,
+             skip_auth: false,
++            #[cfg(not(target_family = "wasm"))]
++            response_byte_limit: None,
+         }
+     }
+ }
+diff --git a/crates/matrix-sdk/src/http_client/mod.rs b/crates/matrix-sdk/src/http_client/mod.rs
+index fd5f8a2..c1e2651 100644
+--- a/crates/matrix-sdk/src/http_client/mod.rs
++++ b/crates/matrix-sdk/src/http_client/mod.rs
+@@ -79,6 +79,8 @@ impl MaybeSemaphore {
+ #[derive(Clone, Debug)]
+ pub struct HttpClient {
+     pub(crate) inner: reqwest::Client,
++    #[cfg(not(target_family = "wasm"))]
++    poster_client: Option<Arc<native::PosterClient>>,
+     pub(crate) request_config: RequestConfig,
+     concurrent_request_semaphore: MaybeSemaphore,
+     next_request_id: Arc<AtomicU64>,
+@@ -88,6 +90,8 @@ impl HttpClient {
+     pub(crate) fn new(inner: reqwest::Client, request_config: RequestConfig) -> Self {
+         HttpClient {
+             inner,
++            #[cfg(not(target_family = "wasm"))]
++            poster_client: None,
+             request_config,
+             concurrent_request_semaphore: MaybeSemaphore::new(
+                 request_config.max_concurrent_requests,
+@@ -237,6 +241,13 @@ impl HttpClient {
+             error!("Error while sending request: {e:?}");
+         }
+ 
++        // Bounded media requests skip URI/error tracing and the retry loop.
++        #[cfg(not(target_family = "wasm"))]
++        if let Some(limit) = config.response_byte_limit {
++            let _handle = self.concurrent_request_semaphore.acquire().await;
++            return self.send_bounded_request(request, config.timeout, limit).await;
++        }
++
+         record_request_uri_and_size(&request);
+ 
+         // will be automatically dropped at the end of this function
+diff --git a/crates/matrix-sdk/src/http_client/native.rs b/crates/matrix-sdk/src/http_client/native.rs
+index 408e2ff..4a447d5 100644
+--- a/crates/matrix-sdk/src/http_client/native.rs
++++ b/crates/matrix-sdk/src/http_client/native.rs
+@@ -37,7 +37,66 @@ use crate::{
+     error::{HttpError, RetryKind},
+ };
+ 
++// A redirect can turn a small poster request into a request for the original.
++pub(super) struct PosterClient {
++    settings: HttpSettings,
++    client: std::sync::OnceLock<reqwest::Client>,
++}
++
++impl Debug for PosterClient {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("PosterClient")
++    }
++}
++
++impl PosterClient {
++    fn get(&self) -> Result<&reqwest::Client, HttpError> {
++        if let Some(client) = self.client.get() {
++            return Ok(client);
++        }
++        let client = self
++            .settings
++            .client_builder()?
++            .redirect(reqwest::redirect::Policy::none())
++            .retry(reqwest::retry::never())
++            .build()?;
++        Ok(self.client.get_or_init(|| client))
++    }
++}
++
++fn poster_failure(status: http::StatusCode) -> HttpError {
++    use ruma::api::error::ErrorBody;
++
++    let error = ErrorBody::Json(serde_json::Value::Null).into_error(status);
++    FromHttpResponseError::Server(error).into()
++}
++
+ impl HttpClient {
++    pub(super) async fn send_bounded_request<R>(
++        &self,
++        request: http::Request<Bytes>,
++        timeout: Option<Duration>,
++        limit: usize,
++    ) -> HttpResult<R>
++    where
++        R: IncomingResponse,
++        HttpError: From<FromHttpResponseError<R::EndpointError>>,
++    {
++        let mut request = reqwest::Request::try_from(request)?;
++        *request.timeout_mut() = timeout;
++        let poster_client = self
++            .poster_client
++            .as_ref()
++            .ok_or_else(|| poster_failure(http::StatusCode::NOT_IMPLEMENTED))?;
++        let response = poster_client.get()?.execute(request).await?;
++        if response.status().is_redirection() {
++            return Err(poster_failure(http::StatusCode::BAD_GATEWAY));
++        }
++        let (parts, body) = read_bounded_response(response, limit).await?.into_parts();
++        let response: http::Response<&[u8]> = http::Response::from_parts(parts, &body);
++        R::try_from_http_response(response).map_err(HttpError::from)
++    }
++
+     pub(super) async fn send_request<R>(
+         &self,
+         request: http::Request<Bytes>,
+@@ -187,7 +246,12 @@ impl HttpClient {
+         request_config: RequestConfig,
+     ) -> Result<Self, HttpError> {
+         settings.apply_timeouts(&request_config);
+-        Ok(Self::new(settings.make_client()?, request_config))
++        let mut http = Self::new(settings.make_client()?, request_config);
++        http.poster_client = Some(std::sync::Arc::new(PosterClient {
++            settings,
++            client: std::sync::OnceLock::new(),
++        }));
++        Ok(http)
+     }
+ }
+ 
+@@ -249,6 +313,10 @@ impl HttpSettings {
+ 
+     /// Build a client with the specified configuration.
+     pub(crate) fn make_client(&self) -> Result<reqwest::Client, HttpError> {
++        Ok(self.client_builder()?.build()?)
++    }
++
++    fn client_builder(&self) -> Result<reqwest::ClientBuilder, HttpError> {
+         let user_agent = self.user_agent.clone().unwrap_or_else(|| "matrix-rust-sdk".to_owned());
+         let mut http_client = reqwest::Client::builder()
+             .user_agent(user_agent)
+@@ -287,11 +355,11 @@ impl HttpSettings {
+         };
+ 
+         if let Some(p) = &self.proxy {
+-            info!(proxy_url = p, "Setting the proxy for the HTTP client");
++            info!("Setting the proxy for the HTTP client");
+             http_client = http_client.proxy(reqwest::Proxy::all(p.as_str())?);
+         }
+ 
+-        Ok(http_client.build()?)
++        Ok(http_client)
+     }
+ }
+ 
+@@ -344,6 +412,34 @@ pub(super) async fn execute_request(
+     Ok(response_to_http_response(response).await?)
+ }
+ 
++async fn read_bounded_response(
++    mut response: reqwest::Response,
++    limit: usize,
++) -> HttpResult<http::Response<Bytes>> {
++    if response.content_length().is_some_and(|length| length > limit as u64)
++        || response
++            .headers()
++            .get(CONTENT_LENGTH)
++            .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
++            .is_some_and(|length| length > limit as u64)
++    {
++        return Err(poster_failure(http::StatusCode::PAYLOAD_TOO_LARGE));
++    }
++
++    let mut body = Vec::new();
++    while let Some(chunk) = response.chunk().await? {
++        if chunk.len() > limit - body.len() {
++            return Err(poster_failure(http::StatusCode::PAYLOAD_TOO_LARGE));
++        }
++        body.extend_from_slice(&chunk);
++    }
++
++    let mut result = http::Response::new(Bytes::from(body));
++    *result.status_mut() = response.status();
++    *result.headers_mut() = mem::take(response.headers_mut());
++    Ok(result)
++}
++
+ struct BytesChunks {
+     bytes: Bytes,
+     size: usize,
+@@ -374,7 +470,84 @@ impl Iterator for BytesChunks {
+ mod tests {
+     use bytes::Bytes;
+ 
+-    use super::BytesChunks;
++    use super::{BytesChunks, read_bounded_response};
++
++    #[matrix_sdk_test::async_test]
++    async fn test_video_poster_redirect_and_oversized_responses() {
++        use ruma::api::client::authenticated_media::get_content::v1::Response;
++        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
++
++        let server = MockServer::start().await;
++        Mock::given(path("/original"))
++            .respond_with(ResponseTemplate::new(200))
++            .expect(0)
++            .mount(&server)
++            .await;
++        Mock::given(path("/redirect"))
++            .respond_with(
++                ResponseTemplate::new(302)
++                    .insert_header("Location", format!("{}/original", server.uri())),
++            )
++            .expect(1)
++            .mount(&server)
++            .await;
++        for (route, status) in [("/large", 200), ("/error", 500)] {
++            Mock::given(path(route))
++                .respond_with(ResponseTemplate::new(status).set_body_bytes(vec![1; 5]))
++                .expect(1)
++                .mount(&server)
++                .await;
++        }
++
++        let client =
++            super::HttpClient::with_settings(Default::default(), Default::default()).unwrap();
++        for route in ["/redirect", "/large", "/error"] {
++            let request = http::Request::builder()
++                .uri(format!("{}{route}", server.uri()))
++                .body(Bytes::new())
++                .unwrap();
++            let err = client.send_bounded_request::<Response>(request, None, 4).await.unwrap_err();
++            let expected = if route == "/redirect" {
++                http::StatusCode::BAD_GATEWAY
++            } else {
++                http::StatusCode::PAYLOAD_TOO_LARGE
++            };
++            assert_eq!(err.as_client_api_error().map(|e| e.status_code), Some(expected));
++        }
++        server.verify().await;
++    }
++
++    #[matrix_sdk_test::async_test]
++    async fn test_video_poster_declared_overflow() {
++        let response = http::Response::builder()
++            .header("content-length", "5")
++            .body(reqwest::Body::wrap_stream(futures_util::stream::poll_fn(
++                |_| -> std::task::Poll<Option<Result<Bytes, std::io::Error>>> {
++                    panic!("oversized body was polled")
++                },
++            )))
++            .unwrap();
++        assert!(read_bounded_response(response.into(), 4).await.is_err());
++    }
++
++    #[matrix_sdk_test::async_test]
++    async fn test_video_poster_chunked_overflow() {
++        let chunks = futures_util::stream::iter(
++            [&b"1234"[..], b"5", b"unreachable"].into_iter().map(|bytes| {
++                assert_ne!(bytes, b"unreachable");
++                Ok::<_, std::io::Error>(Bytes::from_static(bytes))
++            }),
++        );
++        let response = http::Response::new(reqwest::Body::wrap_stream(chunks));
++        assert!(read_bounded_response(response.into(), 4).await.is_err());
++    }
++
++    #[matrix_sdk_test::async_test]
++    async fn test_video_poster_exact_limit() {
++        let response = http::Response::new("1234");
++        let result = read_bounded_response(response.into(), 4).await.unwrap();
++        assert_eq!(result.body().as_ref(), b"1234");
++    }
+ 
+     #[test]
+     fn test_bytes_chunks() {
+diff --git a/crates/matrix-sdk/src/media.rs b/crates/matrix-sdk/src/media.rs
+index d2c2961..3d34451 100644
+--- a/crates/matrix-sdk/src/media.rs
++++ b/crates/matrix-sdk/src/media.rs
+@@ -167,6 +167,12 @@ pub enum MediaError {
+ 
+ /// A generic trait for fetching media content.
+ pub trait MediaFetcher: SendOutsideWasm + SyncOutsideWasm + fmt::Debug {
++    /// Whether this fetcher honours the exact format and SDK response limit without caching.
++    #[cfg(not(target_family = "wasm"))]
++    fn supports_bounded_video_posters(&self) -> bool {
++        false
++    }
++
+     /// Fetches the media content for the given [`MediaRequestParameters`].
+     /// Returns either a byte array or an [`crate::Error`].
+     fn fetch_media_content<'a>(
+@@ -191,6 +197,82 @@ impl Media {
+         Self { client }
+     }
+ 
++    /// Fetch a distinct video poster or a server thumbnail of an unencrypted video.
++    #[cfg(not(target_family = "wasm"))]
++    pub async fn get_video_poster_thumbnail(
++        &self,
++        video: &MediaSource,
++        thumbnail: Option<&MediaSource>,
++        width: UInt,
++        height: UInt,
++    ) -> Result<Vec<u8>> {
++        let request = Self::video_poster_request(video, thumbnail, width, height)
++            .ok_or_else(|| Error::UnknownError("Unsupported video poster".into()))?;
++        let fetcher = self.client.inner.media_fetcher.read().await;
++        if !fetcher.supports_bounded_video_posters() {
++            return Err(Error::UnknownError("Unsupported video poster fetcher".into()));
++        }
++
++        // Encrypted media can share an MXC across different descriptors.
++        let mut config = self.client.request_config().disable_retry();
++        config.response_byte_limit = Some(4 * 1024 * 1024);
++        fetcher.fetch_media_content_with_config(&self.client, &request, config).await
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    fn video_poster_request(
++        video: &MediaSource,
++        thumbnail: Option<&MediaSource>,
++        width: UInt,
++        height: UInt,
++    ) -> Option<MediaRequestParameters> {
++        fn remote_parts(source: &MediaSource) -> Option<(String, &str)> {
++            let uri = match source {
++                MediaSource::Plain(uri) => uri,
++                MediaSource::Encrypted(file) => &file.url,
++            };
++            let (server, id) = uri.parts().ok()?;
++            let host = server.host().trim_end_matches('.');
++            if host.is_empty() || id.is_empty() || host.eq_ignore_ascii_case(LOCAL_MXC_SERVER_NAME)
++            {
++                return None;
++            }
++            let canonical = host
++                .trim_matches(['[', ']'])
++                .parse::<std::net::IpAddr>()
++                .map(|ip| ip.to_canonical().to_string())
++                .unwrap_or_else(|_| host.to_ascii_lowercase());
++            Some((canonical, id))
++        }
++
++        let (video_host, video_id) = remote_parts(video)?;
++        if !(1..=2048).contains(&u64::from(width)) || !(1..=2048).contains(&u64::from(height)) {
++            return None;
++        }
++
++        if let Some(source) = thumbnail {
++            let (host, id) = remote_parts(source)?;
++            if host == video_host && id == video_id {
++                return None;
++            }
++            if let MediaSource::Encrypted(file) = source
++                && (!cfg!(feature = "e2e-encryption")
++                    || !matches!(file.info.version(), "v2" | "com.beeper.floe.v1"))
++            {
++                return None;
++            }
++            return Some(MediaRequestParameters {
++                source: source.clone(),
++                format: MediaFormat::File,
++            });
++        }
++
++        matches!(video, MediaSource::Plain(_)).then(|| MediaRequestParameters {
++            source: video.clone(),
++            format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(width, height)),
++        })
++    }
++
+     /// Upload some media to the server.
+     ///
+     /// # Arguments
+@@ -824,7 +906,51 @@ impl Media {
+ #[derive(Debug, Clone)]
+ pub struct DefaultMediaFetcher;
+ 
++impl DefaultMediaFetcher {
++    async fn send_media<R>(
++        client: &Client,
++        request: R,
++        config: RequestConfig,
++        _versions: &ruma::api::SupportedVersions,
++    ) -> crate::HttpResult<R::IncomingResponse>
++    where
++        R: ruma::api::OutgoingRequest<PathBuilder = ruma::api::path_builder::VersionHistory>
++            + Clone
++            + fmt::Debug
++            + SendOutsideWasm
++            + SyncOutsideWasm
++            + 'static,
++        R::Authentication: crate::SupportedAuthScheme,
++        R::IncomingResponse: SendOutsideWasm + SyncOutsideWasm,
++        crate::HttpError: From<ruma::api::error::FromHttpResponseError<R::EndpointError>>,
++    {
++        // The normal sender may discover versions or refresh credentials and replay a 401.
++        #[cfg(not(target_family = "wasm"))]
++        if config.response_byte_limit.is_some() {
++            return client
++                .inner
++                .http_client
++                .send(
++                    request,
++                    Some(config),
++                    client.homeserver().to_string(),
++                    client.access_token().as_deref(),
++                    std::borrow::Cow::Borrowed(_versions),
++                    Default::default(),
++                )
++                .await;
++        }
++
++        client.send(request).with_request_config(config).await
++    }
++}
++
+ impl MediaFetcher for DefaultMediaFetcher {
++    #[cfg(not(target_family = "wasm"))]
++    fn supports_bounded_video_posters(&self) -> bool {
++        true
++    }
++
+     fn fetch_media_content<'a>(
+         &'a self,
+         client: &'a Client,
+@@ -847,6 +973,21 @@ impl MediaFetcher for DefaultMediaFetcher {
+     ) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
+         Box::pin(async move {
+             // Use the authenticated endpoints when the server supports it.
++            #[cfg(not(target_family = "wasm"))]
++            let supported_versions = if request_config.response_byte_limit.is_some() {
++                // Discovery and automatic cache refresh both use ordinary unbounded requests.
++                let crate::client::caches::CachedValue::Cached(cached) =
++                    client.inner.caches.supported_versions.value()
++                else {
++                    return Err(Error::UnknownError(
++                        "Video poster capabilities unavailable".into(),
++                    ));
++                };
++                cached.into_data()
++            } else {
++                client.supported_versions().await?
++            };
++            #[cfg(target_family = "wasm")]
+             let supported_versions = client.supported_versions().await?;
+ 
+             let use_auth = authenticated_media::get_content::v1::Request::PATH_BUILDER
+@@ -857,11 +998,15 @@ impl MediaFetcher for DefaultMediaFetcher {
+                     let content = if use_auth {
+                         let request =
+                             authenticated_media::get_content::v1::Request::from_uri(&file.url)?;
+-                        client.send(request).with_request_config(request_config).await?.file
++                        Self::send_media(client, request, request_config, &supported_versions)
++                            .await?
++                            .file
+                     } else {
+                         #[allow(deprecated)]
+                         let request = media::get_content::v3::Request::from_url(&file.url)?;
+-                        client.send(request).with_request_config(request_config).await?.file
++                        Self::send_media(client, request, request_config, &supported_versions)
++                            .await?
++                            .file
+                     };
+ 
+                     #[cfg(feature = "e2e-encryption")]
+@@ -897,7 +1042,14 @@ impl MediaFetcher for DefaultMediaFetcher {
+                             request.method = Some(settings.method.clone());
+                             request.animated = Some(settings.animated);
+ 
+-                            Ok(client.send(request).with_request_config(request_config).await?.file)
++                            Ok(Self::send_media(
++                                client,
++                                request,
++                                request_config,
++                                &supported_versions,
++                            )
++                            .await?
++                            .file)
+                         } else {
+                             #[allow(deprecated)]
+                             let request = {
+@@ -912,15 +1064,26 @@ impl MediaFetcher for DefaultMediaFetcher {
+                                 request
+                             };
+ 
+-                            Ok(client.send(request).with_request_config(request_config).await?.file)
++                            Ok(Self::send_media(
++                                client,
++                                request,
++                                request_config,
++                                &supported_versions,
++                            )
++                            .await?
++                            .file)
+                         }
+                     } else if use_auth {
+                         let request = authenticated_media::get_content::v1::Request::from_uri(uri)?;
+-                        Ok(client.send(request).with_request_config(request_config).await?.file)
++                        Ok(Self::send_media(client, request, request_config, &supported_versions)
++                            .await?
++                            .file)
+                     } else {
+                         #[allow(deprecated)]
+                         let request = media::get_content::v3::Request::from_url(uri)?;
+-                        Ok(client.send(request).with_request_config(request_config).await?.file)
++                        Ok(Self::send_media(client, request, request_config, &supported_versions)
++                            .await?
++                            .file)
+                     }
+                 }
+             }
+@@ -963,6 +1126,88 @@ mod tests {
+         )
+     }
+ 
++    #[cfg(not(target_family = "wasm"))]
++    #[test]
++    fn video_poster_unsupported_sources() {
++        let uri = mxc_uri!("mxc://server.local/video");
++        let encrypted = MediaSource::Encrypted(encrypted_file(uri));
++        let plain = MediaSource::Plain(uri.to_owned());
++        let local = MediaSource::Plain(Media::make_local_uri("upload".into()));
++        let alias = MediaSource::Plain(owned_mxc_uri!("mxc://SERVER.local/video"));
++        let invalid = MediaSource::Plain("https://server.local/video".into());
++        let request = |video, thumbnail| {
++            Media::video_poster_request(video, thumbnail, 64u32.into(), 48u32.into())
++        };
++
++        let short = MediaSource::Plain("mxc://[::1]/video".into());
++        let long = MediaSource::Plain("mxc://[0:0:0:0:0:0:0:1]/video".into());
++        assert!(request(&short, None).is_some());
++        assert!(request(&short, Some(&long)).is_none());
++        assert!(request(&encrypted, None).is_none());
++        assert!(request(&encrypted, Some(&alias)).is_none());
++        assert!(request(&plain, Some(&encrypted)).is_none());
++        assert!(request(&plain, Some(&plain)).is_none());
++        assert!(request(&local, Some(&plain)).is_none());
++        assert!(request(&plain, Some(&local)).is_none());
++        assert!(request(&plain, Some(&invalid)).is_none());
++        assert!(request(&invalid, None).is_none());
++        assert!(Media::video_poster_request(&plain, None, 0u32.into(), 48u32.into()).is_none());
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    #[test]
++    fn video_poster_formats() {
++        use super::MediaFormat;
++
++        let video = MediaSource::Plain(owned_mxc_uri!("mxc://server.local/video"));
++        let poster = mxc_uri!("mxc://server.local/poster");
++        let width = 64u32.into();
++        let height = 48u32.into();
++        let sized = Media::video_poster_request(&video, None, width, height).unwrap();
++        let MediaFormat::Thumbnail(settings) = &sized.format else {
++            panic!("expected a server thumbnail");
++        };
++        assert_eq!((settings.width, settings.height), (width, height));
++        assert!(!settings.animated);
++        assert_eq!(sized.uri(), mxc_uri!("mxc://server.local/video"));
++
++        for source in
++            [MediaSource::Plain(poster.to_owned()), MediaSource::Encrypted(encrypted_file(poster))]
++        {
++            let request = Media::video_poster_request(&video, Some(&source), width, height);
++            if !cfg!(feature = "e2e-encryption") && matches!(source, MediaSource::Encrypted(_)) {
++                assert!(request.is_none());
++                continue;
++            }
++            let request = request.unwrap();
++            assert_eq!(request.uri(), poster);
++            assert!(matches!(request.format, MediaFormat::File));
++            assert_eq!(std::mem::discriminant(&request.source), std::mem::discriminant(&source));
++        }
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    #[test]
++    fn video_poster_encryption_versions() {
++        let video = MediaSource::Encrypted(encrypted_file(mxc_uri!("mxc://server.local/video")));
++        for version in ["com.beeper.floe.v1", "unsupported"] {
++            let source = MediaSource::Encrypted(
++                serde_json::from_value(json!({
++                    "url": "mxc://server.local/poster",
++                    "v": version,
++                    "hashes": {},
++                }))
++                .unwrap(),
++            );
++            let request =
++                Media::video_poster_request(&video, Some(&source), 64u32.into(), 48u32.into());
++            assert_eq!(
++                request.is_some(),
++                cfg!(feature = "e2e-encryption") && version == "com.beeper.floe.v1"
++            );
++        }
++    }
++
+     #[test]
+     fn test_make_local_uri() {
+         let txn_id = "abcdef";

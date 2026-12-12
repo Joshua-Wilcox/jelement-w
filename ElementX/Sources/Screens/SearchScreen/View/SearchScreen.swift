@@ -551,9 +551,9 @@ private struct SearchScreenMediaPreviewView: View {
         case .audio:
             icon(\.audio)
         case .image(let thumbnail, let blurhash):
-            thumbnailView(thumbnail, blurhash: blurhash, isVideo: false)
-        case .video(let thumbnail, let blurhash):
-            thumbnailView(thumbnail, blurhash: blurhash, isVideo: true)
+            thumbnailView(thumbnail, blurhash: blurhash)
+        case .video:
+            icon(\.videoCallSolid)
         }
     }
     
@@ -565,7 +565,7 @@ private struct SearchScreenMediaPreviewView: View {
                         in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
     
-    private func thumbnailView(_ thumbnail: ImageInfoProxy?, blurhash: String?, isVideo: Bool) -> some View {
+    private func thumbnailView(_ thumbnail: ImageInfoProxy?, blurhash: String?) -> some View {
         Color.compound.bgSubtlePrimary // Let the image aspect fill in place
             .overlay {
                 if let thumbnail {
@@ -576,12 +576,6 @@ private struct SearchScreenMediaPreviewView: View {
                         Color.compound.bgSubtlePrimary
                     }
                     .mediaGalleryTimelineAspectRatio(imageInfo: thumbnail)
-                }
-            }
-            .overlay {
-                if isVideo {
-                    CompoundIcon(\.playSolid, size: .small, relativeTo: .body)
-                        .foregroundStyle(.compound.iconOnSolidPrimary)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))

@@ -87,6 +87,10 @@ struct GalleryRoomTimelineView_Previews: PreviewProvider, TestablePreview {
     }))
     
     static var previews: some View {
+        makeView(VideoPosterSmokeFixture.gallery(.init(filename: "First.mp4", videoInfo: .mockVideo, thumbnailInfo: nil),
+                                                 .init(filename: "Second.mp4", videoInfo: .mockVideo, thumbnailInfo: .mockVideoThumbnail)), viewModel)
+            .environment(\.shouldAutomaticallyLoadImages, false)
+            .previewDisplayName("Hidden videos")
         makeView(makeItem(itemCount: 1), viewModel).previewDisplayName("1 image")
         makeView(makeItem(itemCount: 2), viewModel).previewDisplayName("2 images")
         makeView(makeItem(itemCount: 3), viewModel).previewDisplayName("3 images")
