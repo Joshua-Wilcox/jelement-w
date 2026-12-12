@@ -55,25 +55,25 @@ class SearchScreenViewModel: SearchScreenViewModelType, SearchScreenViewModelPro
             .receive(on: DispatchQueue.main)
             .sink { [weak self] results in
                 guard let self else { return }
-                // A previous query's fetch can complete after the field was cleared; drop its late results.
-                guard !state.bindings.searchQuery.isEmpty else {
-                    state.messages = []
-                    return
-                }
+                // Ignore late results while a replacement query is pending or the field is empty.
+                let query = state.searchedQueries[.messages] ?? initialSearchQuery
+                guard state.isSearching, state.bindings.searchQuery == query else { return }
+                let summaries = messageRoomSummaries(for: Set(results.lazy.map(\.roomID)))
                 state.messages = results.map { result in
                     SearchScreenMessage(result,
-                                        roomSummary: clientProxy.roomSummaryForIdentifier(result.roomID),
+                                        roomSummary: summaries[result.roomID],
                                         isOutgoing: result.sender.id == clientProxy.userID)
                 }
             }
             .store(in: &cancellables)
         
-        // The room list is empty on a cold start, so the room breadcrumbs are re-resolved as it loads.
+        // The full index can resolve room identities after breadcrumbs and messages are already visible.
         userSettings.account.searchBreadcrumbsPublisher
             .combineLatest(clientProxy.staticRoomSummaryProvider.roomListPublisher)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] storedBreadcrumbs, _ in
                 guard let self else { return }
+                refreshMessageRooms()
                 let breadcrumbs = makeBreadcrumbs(from: storedBreadcrumbs)
                 guard breadcrumbs != state.breadcrumbs else { return }
                 state.breadcrumbs = breadcrumbs
@@ -179,6 +179,11 @@ class SearchScreenViewModel: SearchScreenViewModelType, SearchScreenViewModelPro
             return
         }
         
+        if let previousQuery = state.searchedQueries[.messages], previousQuery != searchQuery {
+            state.searchedQueries[.messages] = nil
+            state.messages = []
+        }
+        
         // Only search the active tab. Room search is fast while message search is slow, so we
         // avoid one blocking the other; the other tab is (re)searched when it becomes active.
         let mode = state.bindings.searchMode
@@ -195,13 +200,42 @@ class SearchScreenViewModel: SearchScreenViewModelType, SearchScreenViewModelPro
             setQueryTask = Task { [weak self] in
                 // Debounce message queries; superseded keystrokes cancel this before it commits.
                 try? await Task.sleep(for: .milliseconds(250))
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, state.bindings.searchQuery == searchQuery else { return }
                 state.searchedQueries[mode] = searchQuery
                 if case .failure = await searchService.setQuery(searchQuery), !Task.isCancelled {
                     userIndicatorController.submitIndicator(.init(title: L10n.errorUnknown))
                 }
             }
         }
+    }
+    
+    private func refreshMessageRooms() {
+        guard state.isSearching, !state.messages.isEmpty else { return }
+        var messages = state.messages
+        let summaries = messageRoomSummaries(for: Set(messages.lazy.map(\.roomID)))
+        var changed = false
+        for (index, message) in messages.enumerated() {
+            let summary = summaries[message.roomID]
+            let name = summary?.name ?? message.roomID
+            let avatar = summary?.avatar ?? .room(id: message.roomID, name: nil, avatarURL: nil)
+            guard message.roomName != name || message.roomAvatar != avatar else { continue }
+            messages[index].roomName = name
+            messages[index].roomAvatar = avatar
+            changed = true
+        }
+        if changed {
+            state.messages = messages
+        }
+    }
+    
+    private func messageRoomSummaries(for roomIDs: Set<String>) -> [String: RoomSummary] {
+        guard !roomIDs.isEmpty else { return [:] }
+        var summaries = [String: RoomSummary]()
+        for summary in clientProxy.staticRoomSummaryProvider.roomListPublisher.value where roomIDs.contains(summary.id) {
+            summaries[summary.id] = summary
+            if summaries.count == roomIDs.count { break }
+        }
+        return summaries
     }
     
     private func makeBreadcrumbs(from storedBreadcrumbs: [SearchBreadcrumb]) -> [SearchScreenBreadcrumb] {
