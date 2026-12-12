@@ -35,6 +35,8 @@ struct InboxRoomSectionsTests {
         
         #expect(sections.pinned.map(\.id) == Array(0..<8))
         #expect(sections.unpinned.isEmpty)
+        #expect(sections.viewport(rows: [], pins: [0], usesGrid: true).range == nil)
+        #expect(sections.viewport(rows: [], pins: [7], usesGrid: true).range == 8..<8)
     }
     
     @Test("An empty list has no sections or visible source range")
@@ -69,6 +71,29 @@ struct InboxRoomSectionsTests {
         #expect(updated.sourceRange(forVisibleIDs: [2, 3]) == 1..<2)
     }
     
+    @Test("Only visible regular rows drive paging while sparse pins retain exact subscription IDs")
+    func sparsePins() {
+        let sections = InboxRoomSections((0..<100).map { Room(id: $0) },
+                                         additionalPins: [Room(id: 99), Room(id: 500), Room(id: 500)],
+                                         order: [500, 99, 99]) { $0.id == 99 }
+        #expect(sections.pinned.map(\.id) == [500, 99])
+        let pins = sections.viewport(rows: [], pins: [99, 500], usesGrid: true)
+        #expect(pins.range == nil)
+        #expect(pins.ids == [99, 500])
+        let mixed = sections.viewport(rows: [0, 1, 99, 101], pins: [99, 500], usesGrid: true)
+        #expect(mixed.range == 0..<2)
+        #expect(mixed.ids == [0, 1, 99, 500])
+        let filtered = sections.viewport(rows: [99], pins: [500], usesGrid: false)
+        #expect(filtered.range == 99..<100)
+        #expect(filtered.ids == [99])
+    }
+    
+    @Test("The last regular row reaches the page boundary even with a long pinned suffix")
+    func pinnedSuffix() {
+        let sections = InboxRoomSections((0..<100).map { Room(id: $0) }) { $0.id > 2 }
+        #expect(sections.viewport(rows: [2], pins: [], usesGrid: true).range == 2..<100)
+    }
+    
     struct Visibility {
         let ids: Set<Int>
         let expected: Range<Int>?
@@ -76,5 +101,33 @@ struct InboxRoomSectionsTests {
     
     private struct Room: Identifiable {
         let id: Int
+    }
+}
+
+struct InboxPinOrderTests {
+    @Test("Reordering preserves missing pins across partial loads and ignores stale destinations")
+    func partialIndex() {
+        var order = InboxPinOrder(saved: ["a", "hidden", "a", "b"], current: ["b", "c", "a"])
+        #expect(order.ids == ["a", "hidden", "b", "c"])
+        order.move("c", to: "a")
+        #expect(order.ids == ["c", "a", "hidden", "b"])
+        order.move("a", to: "missing")
+        let restored = InboxPinOrder(saved: order.ids, current: ["b", "hidden", "a", "c"])
+        #expect(restored.ids == ["c", "a", "hidden", "b"])
+    }
+}
+
+struct AccountSettingsPinOrderTests {
+    @Test("The same room IDs can have independent pin orders on two accounts")
+    func separateAccounts() {
+        let app = AppSettings.volatile()
+        let first = app.userSettings(for: "@first:test").account
+        let second = app.userSettings(for: "@second:test").account
+        #expect(first.pinnedRoomOrder.isEmpty)
+        first.pinnedRoomOrder = ["a", "b"]
+        #expect(second.pinnedRoomOrder.isEmpty)
+        second.pinnedRoomOrder = ["b", "a"]
+        #expect(app.userSettings(for: "@first:test").account.pinnedRoomOrder == ["a", "b"])
+        #expect(app.userSettings(for: "@second:test").account.pinnedRoomOrder == ["b", "a"])
     }
 }

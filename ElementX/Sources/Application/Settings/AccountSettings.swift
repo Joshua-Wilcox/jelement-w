@@ -40,6 +40,10 @@ final nonisolated class AccountSettings: @unchecked Sendable {
     @UserPreference(key: "liveLocationSharingTimeoutDatesByRoomID", defaultValue: [String: LiveLocationSession]())
     var liveLocationSharingSessionsByRoomID: [String: LiveLocationSession]
     
+    /// Device-local display order. Membership comes from the room's favourite tag.
+    @UserPreference(defaultValue: [String]())
+    var pinnedRoomOrder: [String]
+    
     // MARK: Visible Preferences
     
     @UserPreference(defaultValue: true)

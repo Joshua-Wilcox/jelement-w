@@ -96,6 +96,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Couldn’t update this chat. Please try again.
   internal static var screenRoomlistErrorUpdateChat: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_error_update_chat") }
+  /// Move earlier
+  internal static var screenRoomlistMoveEarlierIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_earlier_ios") }
+  /// Move later
+  internal static var screenRoomlistMoveLaterIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_later_ios") }
   /// Move to Inbox
   internal static var screenRoomlistMoveToInbox: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_move_to_inbox") }
   /// Move to Low Priority

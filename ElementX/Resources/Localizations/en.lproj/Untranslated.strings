@@ -59,3 +59,6 @@
 "screen_roomlist_move_to_inbox" = "Move to Inbox";
 "screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
 "screen_roomlist_waiting_for_sync_ios" = "Waiting for this chat to sync. You can retry the same change while other actions remain available.";
+
+"screen_roomlist_move_earlier_ios" = "Move earlier";
+"screen_roomlist_move_later_ios" = "Move later";

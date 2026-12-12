@@ -44,7 +44,8 @@ enum HomeScreenViewAction {
     case multiAccountAnnouncementAppeared
     case dismissMultiAccountAnnouncement
     case addAccount
-    case updateVisibleItemRange(Range<Int>)
+    case roomVisibilityChanged(id: String, pinned: Bool, visible: Bool)
+    case movePin(String, to: String)
     case spaceFilters
     case markRoomAsUnread(roomIdentifier: String)
     case markRoomAsRead(roomIdentifier: String)
@@ -103,6 +104,14 @@ struct HomeScreenViewState: BindableState {
     var shouldShowNewSoundBanner = false
     
     var rooms: [HomeScreenRoom] = []
+    var sections = InboxRoomSections<HomeScreenRoom>([]) { _ in false }
+    var showsPinnedChats = true
+    
+    var usesPinGrid: Bool {
+        showsPinnedChats && !bindings.isSearchFieldFocused && bindings.searchQuery.isEmpty &&
+            !bindings.filtersState.isFiltering && selectedSpaceFilter == nil
+    }
+    
     var roomListMode: HomeScreenRoomListMode = .awaitingCachedRooms
     
     var pendingRoomActions: Set<String> = []

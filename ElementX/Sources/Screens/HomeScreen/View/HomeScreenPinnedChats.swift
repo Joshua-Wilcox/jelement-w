@@ -7,24 +7,43 @@
 
 import Compound
 import SwiftUI
+import UniformTypeIdentifiers
+
+private nonisolated struct PinDrag: Codable, Transferable {
+    let grid: UUID
+    let index: Int
+    
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(for: Self.self, contentType: .json)
+            .visibility(.ownProcess)
+    }
+}
 
 struct HomeScreenPinnedChats<Actions: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
+    @State private var grid = UUID()
+    
     let rooms: [HomeScreenRoom]
     let selectedRoomID: String?
     let mediaProvider: MediaProviderProtocol?
+    let pending: Set<String>
     let selectRoom: (String) -> Void
+    let detachRoom: (String) -> Void
+    let move: (String, String) -> Void
     let visibilityChanged: (String, Bool) -> Void
     @ViewBuilder let actions: (HomeScreenRoom) -> Actions
     
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 100), spacing: 8, alignment: .top)]
+        if dynamicTypeSize.isAccessibilitySize {
+            return [GridItem(.adaptive(minimum: 220), spacing: 8, alignment: .top)]
+        }
+        return Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3)
     }
     
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
-            ForEach(rooms) { room in
+            ForEach(Array(rooms.enumerated()), id: \.element.id) { index, room in
                 HomeScreenPinnedChatCell(room: room,
                                          isSelected: selectedRoomID == room.id,
                                          mediaProvider: mediaProvider) {
@@ -32,17 +51,50 @@ struct HomeScreenPinnedChats<Actions: View>: View {
                         selectRoom(roomID)
                     }
                 }
-                .contextMenu { actions(room) }
-                .accessibilityActions { actions(room) }
+                .simultaneousGesture(TapGesture(count: 2).onEnded { detachRoom(room.id) })
+                .contextMenu { menu(room, at: index) }
+                .accessibilityActions { menu(room, at: index) }
+                .draggable(PinDrag(grid: grid, index: index)) {
+                    CompoundIcon(\.pin).padding().background(.compound.bgCanvasDefault, in: Circle())
+                }
+                .dropDestination(for: PinDrag.self) { items, _ in
+                    guard let item = items.first, item.grid == grid, rooms.indices.contains(item.index),
+                          item.index != index, !pending.contains(room.id), !pending.contains(rooms[item.index].id) else { return false }
+                    move(rooms[item.index].id, room.id)
+                    return true
+                }
                 .onScrollVisibilityChange(threshold: 0.05) { visibilityChanged(room.id, $0) }
+                .onDisappear { visibilityChanged(room.id, false) }
             }
         }
-        .padding(.horizontal, 16)
+        .onChange(of: rooms.map(\.id)) { grid = UUID() }
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+    
+    @ViewBuilder
+    private func menu(_ room: HomeScreenRoom, at index: Int) -> some View {
+        actions(room)
+        if index > 0 {
+            Button { move(room.id, rooms[index - 1].id) } label: {
+                Label(UntranslatedL10n.screenRoomlistMoveEarlierIos, icon: \.arrowUp)
+            }
+            .disabled(pending.contains(room.id) || pending.contains(rooms[index - 1].id))
+        }
+        if index + 1 < rooms.count {
+            Button { move(room.id, rooms[index + 1].id) } label: {
+                Label(UntranslatedL10n.screenRoomlistMoveLaterIos, icon: \.arrowDown)
+            }
+            .disabled(pending.contains(room.id) || pending.contains(rooms[index + 1].id))
+        }
     }
 }
 
 private struct HomeScreenPinnedChatCell: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    
     let room: HomeScreenRoom
     let isSelected: Bool
     let mediaProvider: MediaProviderProtocol?
@@ -50,24 +102,40 @@ private struct HomeScreenPinnedChatCell: View {
     
     private var avatarSize: Avatars.Size {
         if case let .heroes(heroes) = room.avatar, heroes.count == 2 {
-            return .custom(38)
+            return .custom(48)
         }
-        return .custom(60)
+        return .custom(80)
     }
     
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
                 avatar
-                Text(room.name)
-                    .font(.compound.bodyMDSemibold)
-                    .foregroundStyle(.compound.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 3))
+                layout {
+                    Text(room.name)
+                        .font(.compound.bodySMSemibold)
+                        .foregroundStyle(.compound.textPrimary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    unreadBadge
+                    if room.badges.isMuteShown {
+                        CompoundIcon(\.notificationsOffSolid, size: .xSmall, relativeTo: .compound.bodySM)
+                            .foregroundStyle(.compound.iconSecondary)
+                            .accessibilityLabel(L10n.a11yNotificationsMuted)
+                    }
+                }
+                if room.badges.isDotShown, let message = room.displayedLastMessage, !message.characters.isEmpty {
+                    Text(String(message.characters.prefix(80)))
+                        .font(.compound.bodySM)
+                        .foregroundStyle(.compound.textSecondary)
+                        .lineLimit(2)
+                        .padding(5)
+                        .background(.compound.bgSubtleSecondary, in: RoundedRectangle(cornerRadius: 10))
+                }
             }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .top)
-            .padding(.horizontal, 8)
             .padding(.vertical, 12)
             .background(isSelected ? Color.compound.bgSubtleSecondary : .clear, in: RoundedRectangle(cornerRadius: 16))
             .contentShape(Rectangle())
@@ -82,18 +150,8 @@ private struct HomeScreenPinnedChatCell: View {
     private var avatar: some View {
         RoomAvatarImage(avatar: room.avatar, avatarSize: avatarSize, mediaProvider: mediaProvider)
             .dynamicTypeSize(.large)
-            .frame(width: 64, height: 64)
+            .frame(width: 80, height: 80)
             .accessibilityHidden(true)
-            .overlay(alignment: .topTrailing) { unreadBadge }
-            .overlay(alignment: .bottomTrailing) {
-                if room.badges.isMuteShown {
-                    CompoundIcon(\.notificationsOffSolid, size: .xSmall, relativeTo: .compound.bodySM)
-                        .foregroundStyle(.compound.iconSecondary)
-                        .padding(3)
-                        .background(.compound.bgCanvasDefault, in: Circle())
-                        .accessibilityLabel(L10n.a11yNotificationsMuted)
-                }
-            }
     }
     
     @ViewBuilder
@@ -105,7 +163,7 @@ private struct HomeScreenPinnedChatCell: View {
                     .accessibilityValue(room.badges.notificationCount.formatted())
             } else {
                 Circle()
-                    .fill(.compound.iconAccentPrimary)
+                    .fill(JelementStyle.accent)
                     .frame(width: 10, height: 10)
                     .padding(2)
                     .background(.compound.bgCanvasDefault, in: Circle())
@@ -120,6 +178,12 @@ struct HomeScreenPinnedChats_Previews: PreviewProvider, TestablePreview {
         content
             .previewDisplayName("Pinned chats")
         content
+            .frame(width: 320)
+            .previewDisplayName("Narrow phone")
+        content
+            .frame(width: 768)
+            .previewDisplayName("Tablet")
+        content
             .preferredColorScheme(.dark)
             .previewDisplayName("Pinned chats dark")
         content
@@ -132,10 +196,12 @@ struct HomeScreenPinnedChats_Previews: PreviewProvider, TestablePreview {
             HomeScreenPinnedChats(rooms: rooms,
                                   selectedRoomID: rooms.first?.id,
                                   mediaProvider: nil,
+                                  pending: [],
                                   selectRoom: { _ in },
-                                  visibilityChanged: { _, _ in }) { _ in
-                EmptyView()
-            }
+                                  detachRoom: { _ in },
+                                  move: { _, _ in },
+                                  visibilityChanged: { _, _ in },
+                                  actions: { _ in EmptyView() })
         }
         .background(.compound.bgCanvasDefault)
     }

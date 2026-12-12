@@ -645,6 +645,35 @@ final class HomeScreenViewModelTests {
         try await deferred.fulfill()
     }
     
+    @Test("Full-index pins appear once and a local move survives the current page")
+    func pagedPins() {
+        let first = RoomSummary.mock(id: "one", name: "One", isFavourite: true)
+        let second = RoomSummary.mock(id: "two", name: "Two", isFavourite: true)
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([first, .mock(id: "three", name: "Three")])))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([first, second, .mock(id: "left", name: "Left", isJoined: false, isFavourite: true)])))
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        #expect(context.viewState.sections.pinned.map(\.id) == ["one", "two"])
+        #expect(context.viewState.sections.unpinned.map(\.id) == ["three"])
+        context.send(viewAction: .movePin("two", to: "one"))
+        #expect(context.viewState.sections.pinned.map(\.id) == ["two", "one"])
+        #expect(userSettings.account.pinnedRoomOrder == ["two", "one"])
+    }
+    
+    @Test("Search, active filters and the inbox preference switch to the normal list")
+    func gridVisibility() {
+        setupViewModel()
+        #expect(context.viewState.usesPinGrid)
+        context.isSearchFieldFocused = true
+        #expect(!context.viewState.usesPinGrid)
+        context.isSearchFieldFocused = false
+        context.filtersState.activateFilter(.favourites)
+        #expect(!context.viewState.usesPinGrid)
+        context.filtersState.deactivateFilter(.favourites)
+        #expect(context.viewState.usesPinGrid)
+        userSettings.app.inboxPreferences.showsPinnedChats = false
+        #expect(!context.viewState.usesPinGrid)
+    }
+    
     @Test("An inbox containing only low priority chats exposes its filters on launch")
     func lowPriorityOnlyInbox() async throws {
         let inbox = RoomSummaryProviderMock(.init(state: .loaded([])))

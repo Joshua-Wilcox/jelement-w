@@ -104,10 +104,10 @@ final class JelementFeatureSmokeTests: XCTestCase {
         room.press(forDuration: 1)
         app.buttons["Mark as read"].tap()
         room.press(forDuration: 1)
-        app.buttons["Favourite"].tap()
+        app.buttons["Pin"].tap()
         room.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Mark as unread"].exists)
-        XCTAssertTrue(app.buttons["Favourited"].exists)
+        XCTAssertTrue(app.buttons["Unpin"].exists)
         let move = app.buttons["Move to Low Priority"]
         XCTAssertTrue(move.waitForExistence(timeout: Constants.timeout))
         attachScreen("Inbox actions")
@@ -132,7 +132,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         room.press(forDuration: 1)
         let restore = app.buttons["Move to Inbox"]
         XCTAssertTrue(restore.waitForExistence(timeout: Constants.timeout))
-        XCTAssertTrue(app.buttons["Favourite"].exists)
+        XCTAssertTrue(app.buttons["Pin"].exists)
         attachScreen("Low Priority actions")
         restore.tap()
         XCTAssertTrue(room.waitForNonExistence(timeout: Constants.timeout))
