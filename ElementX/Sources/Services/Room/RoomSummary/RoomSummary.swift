@@ -217,6 +217,31 @@ nonisolated extension RoomSummary {
         isTombstoned = false
     }
     
+    enum ContactIdentity: Equatable {
+        case local(String)
+        case bridged(String, BeeperRoomPresentation.Roster?)
+        
+        func matches(_ room: RoomInfoProxyProtocol, members: [RoomMemberProxyProtocol], ownID: String) -> Bool {
+            guard room.membership == .joined, !room.isSpace, room.successor == nil else { return false }
+            switch self {
+            case .bridged(let id, let roster):
+                guard roster?.matches(room, members: members) != false else { return false }
+                return !members.contains { $0.userID == id && $0.isServiceMember }
+            case .local(let id):
+                guard room.isDM else { return false }
+                guard !members.isEmpty else { return true }
+                let peers = members.filter { $0.userID != ownID && $0.isActive }
+                let people = peers.filter { !$0.isServiceMember }
+                return room.activeMembersCount <= peers.count + 1 && people.count == 1 && people.first?.userID == id
+            }
+        }
+    }
+    
+    var contactIdentity: ContactIdentity? {
+        if let bridgedContact { return .bridged(bridgedContact.id, bridgeRoster) }
+        return localContact.map { .local($0.id) }
+    }
+    
     /// Applies the current bridge identity to the SDK’s room summary.
     func applying(_ presentation: BeeperRoomPresentation?) -> RoomSummary {
         var result = self

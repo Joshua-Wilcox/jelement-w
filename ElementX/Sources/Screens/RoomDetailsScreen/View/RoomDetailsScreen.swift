@@ -17,8 +17,7 @@ struct RoomDetailsScreen: View {
     var chatBackgroundStore: ChatBackgroundStore?
     var roomID: String?
     @State private var showsChatBackground = false
-    var localContactClient: ClientProxyProtocol?
-    var localContactRoomID: String?
+    var localContactStore: LocalContactStore?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isTopicExpanded = false
     
@@ -49,12 +48,13 @@ struct RoomDetailsScreen: View {
                 }
             }
             
-            if let localContactClient, let localContactRoomID,
-               let store = localContactClient.localContactStore {
-                RoomLocalContactRow(store: store, roomID: localContactRoomID,
-                                    ownUserID: localContactClient.userID,
-                                    summaries: localContactClient.staticRoomSummaryProvider.roomListPublisher,
-                                    mediaProvider: context.mediaProvider)
+            if let localContactStore, let contact = context.viewState.editableContact {
+                Section {
+                    LocalContactRow(profile: contact, store: localContactStore, mediaProvider: context.mediaProvider) {
+                        context.viewState.editableContact?.id == contact.id
+                    }
+                    .id(contact.id)
+                }
             }
             
             configurationSection

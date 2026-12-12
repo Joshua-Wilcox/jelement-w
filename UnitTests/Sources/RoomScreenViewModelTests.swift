@@ -143,6 +143,29 @@ struct RoomScreenViewModelTests {
             #expect(client.userIdentityForFallBackToServerReceivedInvocations.map { $0.userID } == [peer.userID])
         }
         
+        @Test("A service role change invalidates the contact and badge before a new summary", arguments: [false, true])
+        mutating func serviceChange(bridged: Bool) async throws {
+            let own = RoomMemberProxyMock.mockMe
+            var summary = chat
+            summary.isDM = true
+            summary.isDirect = true
+            summary.heroes = [.init(member: peer)]
+            let profile = ElementX.UserProfile(member: peer)
+            if bridged {
+                summary = summary.applying(.direct(profile, joinedIDs: [own.userID, peer.userID, bot.userID]))
+            }
+            summaries.send([summary.applying(.init(name: "Nickname"), to: profile)])
+            members.send(bridged ? [own, bot, peer] : [own, peer])
+            setupViewModel()
+            try await deferFulfillment(context.$viewState) { $0.dmRecipientDetails.verification == .verified }.fulfill()
+            #expect(context.viewState.roomTitle == "Nickname")
+            peer.isServiceMember = true
+            members.send([own, peer, bot])
+            #expect(context.viewState.roomTitle == chat.name)
+            #expect(context.viewState.dmRecipientDetails.verification == .notVerified)
+            #expect(client.userIdentityForFallBackToServerReceivedInvocations.map { $0.userID } == [peer.userID])
+        }
+        
         @Test("An unresolved legacy portal cannot promote the remaining bot even if the SDK still treats it as a DM")
         mutating func remainingBot() async throws {
             let own = RoomMemberProxyMock.mockMe

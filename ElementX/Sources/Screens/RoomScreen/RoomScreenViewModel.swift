@@ -330,7 +330,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     private func verificationRecipient() -> VerificationTarget? {
         let room = roomProxy.infoPublisher.value
         let members = roomProxy.membersPublisher.value
-        guard room.membership == .joined, room.successor == nil, !room.isSpace, headerSummary?.roster?.matches(room, members: members) != false else { return nil }
+        guard room.membership == .joined, room.successor == nil, !room.isSpace, headerSummary?.identity?.matches(room, members: members, ownID: roomProxy.ownUserID) != false else { return nil }
         let ownID = roomProxy.ownUserID
         let peers = members.lazy.filter { $0.userID != ownID && ($0.membership == .join || $0.membership == .invite) }
         switch headerSummary?.recipient ?? .matrix([]) {
@@ -411,30 +411,28 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         }
         
         var contact: HeaderContact?
-        var roster: BeeperRoomPresentation.Roster?
+        var identity: RoomSummary.ContactIdentity?
         var recipient: Recipient = .unresolved
         
         init() { }
         
         init(_ summary: RoomSummary, ownID: String) {
             guard summary.isJoined, summary.joinRequestType == nil, !summary.isSpace, !summary.isTombstoned, summary.isDM != false else { return }
-            if summary.localContact != nil || summary.bridgedContact != nil {
+            identity = summary.contactIdentity
+            if identity != nil {
                 contact = HeaderContact(name: summary.name, avatar: summary.avatar, statusEmoji: summary.statusEmoji)
             }
             if let peer = summary.bridgedContact {
                 recipient = .bridged(peer.id)
-                roster = summary.bridgeRoster
             } else if summary.network == nil {
-                var ids = summary.heroes.map(\.id).filter { $0 != ownID }
-                if let local = summary.localContact { ids.append(local.id) }
-                recipient = .matrix(ids)
+                recipient = .matrix(summary.heroes.map(\.id).filter { $0 != ownID })
             }
         }
     }
     
     private func updateRoomHeader(_ roomInfo: RoomInfoProxyProtocol) {
         updateVerificationBadge()
-        if let contact = headerSummary?.contact, headerSummary?.roster?.matches(roomInfo, members: roomProxy.membersPublisher.value) != false {
+        if let contact = headerSummary?.contact, headerSummary?.identity?.matches(roomInfo, members: roomProxy.membersPublisher.value, ownID: roomProxy.ownUserID) != false {
             state.roomTitle = contact.name
             state.roomAvatar = contact.avatar
             state.dmRecipientDetails.statusEmoji = contact.statusEmoji

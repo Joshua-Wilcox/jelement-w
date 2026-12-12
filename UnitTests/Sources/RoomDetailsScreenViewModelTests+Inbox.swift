@@ -293,6 +293,7 @@ extension RoomDetailsScreenViewModelTests {
             setupViewModel(summaries: [chat.applying(identity)], members: members)
             #expect(context.viewState.contactName == peer.displayName)
             #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
+            #expect(context.viewState.editableContact?.id == peer.userID)
             context.send(viewAction: .processTapIgnore)
             #expect(context.ignoreUserRoomAlertItem != nil)
             
@@ -301,7 +302,37 @@ extension RoomDetailsScreenViewModelTests {
             try await updated.fulfill()
             #expect(context.viewState.contactName == nil)
             #expect(context.viewState.contactAvatar == nil)
+            #expect(context.viewState.editableContact == nil)
             #expect(context.ignoreUserRoomAlertItem == nil)
+            #expect(context.viewState.showsPeople)
+        }
+        
+        @Test("The editor and actions cannot follow an old nickname to a new human peer", arguments: [false, true])
+        mutating func contactBecameService(bridged: Bool) async throws {
+            let peer = RoomMemberProxyMock.mockDan
+            let second = RoomMemberProxyMock.mockBob
+            let members: [RoomMemberProxyMock] = bridged ? [.mockMe, peer, second] : [.mockMe, peer]
+            let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
+            initial.isDM = true
+            info.send(initial)
+            var chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: UInt(members.count))
+            chat.isDM = true
+            let profile = ElementX.UserProfile(member: peer)
+            chat.heroes = [profile]
+            if bridged {
+                chat = chat.applying(.direct(profile, joinedIDs: Set(members.map(\.userID))))
+            }
+            setupViewModel(summaries: [chat.applying(.init(name: "Nickname"), to: profile)], members: members)
+            #expect(context.viewState.contactName == "Nickname")
+            #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
+            #expect(context.viewState.editableContact?.id == peer.userID)
+            let updated = deferFulfillment(context.observe(\.viewState.editableContact?.id)) { $0 == nil }
+            peer.isServiceMember = true
+            membersSubject.send([RoomMemberProxyMock.mockMe, peer, second])
+            try await updated.fulfill()
+            #expect(context.viewState.contactName == nil)
+            #expect(context.viewState.contactAvatar == nil)
+            #expect(context.viewState.dmRecipientInfo == nil)
             #expect(context.viewState.showsPeople)
         }
         

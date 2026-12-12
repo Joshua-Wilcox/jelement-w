@@ -347,8 +347,8 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         }
         
         let room = roomProxy.infoPublisher.value
-        let isCurrent = summary?.bridgeRoster?.matches(room, members: members) != false
-        if isCurrent, let summary, summary.isDM == true, summary.localContact != nil || summary.bridgedContact != nil {
+        let isCurrent = summary?.contactIdentity?.matches(room, members: members, ownID: ownID) != false
+        if isCurrent, let summary, summary.isDM == true, summary.contactIdentity != nil {
             state.contactName = summary.name
             state.contactAvatar = summary.avatar
         } else {
@@ -356,6 +356,8 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
             state.contactAvatar = nil
         }
         let peer = isCurrent ? recipient(in: members, ownID: ownID) : nil
+        let contact = summary?.contact(ownUserID: ownID)
+        state.editableContact = contact?.id == peer?.userID ? contact : nil
         let showMembers = peer == nil || summary?.bridgedContact != nil || !room.isDM || room.activeMembersCount > 2
         let changed = peer?.userID != state.dmRecipientInfo?.member.id
         guard changed || refreshMembers || showMembers != state.showsPeople else { return }

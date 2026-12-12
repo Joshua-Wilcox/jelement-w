@@ -173,7 +173,7 @@ enum FeatureSmokeFixtures {
     private static func makeSmokeRooms() -> [RoomSummary] {
         let bridgedContact = UserProfile(userID: Constants.bridgedContactID, displayName: Constants.bridgedContactName)
         let bridgedRoom = RoomSummary.mock(id: Constants.bridgedRoomID, name: "Raw Bridge Room", activeMembersCount: 3)
-            .applying(.direct(bridgedContact))
+            .applying(.direct(bridgedContact, joinedIDs: [Constants.ownUserID, "@signalbot:beeper.local", Constants.bridgedContactID]))
         
         return [
             .mock(id: "smoke-room-1", name: "Foundation 🔭🪐🌌"),
@@ -182,6 +182,14 @@ enum FeatureSmokeFixtures {
             bridgedRoom,
             .mock(id: "smoke-quiet", name: "Weekend reading", isLowPriority: true)
         ]
+    }
+    
+    private static func members(for summary: RoomSummary) -> [RoomMemberProxyMock] {
+        guard let contact = summary.bridgedContact,
+              let botID = summary.bridgeRoster?.joinedIDs.subtracting([Constants.ownUserID, contact.id]).first else { return .allMembersAsAdmin }
+        return [.mockMe,
+                .init(with: .init(userID: botID, displayName: "Relay Bridge Bot", membership: .join)),
+                .init(with: .init(userID: contact.id, displayName: contact.displayName, membership: .join))]
     }
     
     private static func makeSmokeClientProxy(userID: String,
@@ -220,7 +228,7 @@ enum FeatureSmokeFixtures {
             let roomProxy = JoinedRoomProxyMock(.init(id: summary.id,
                                                       name: legacy ? "Mira Stone + 2 others" : summary.name,
                                                       isSpace: summary.isSpace,
-                                                      members: legacy ? InboxSmokeFixture.bridgeMembers : .allMembersAsAdmin,
+                                                      members: members(for: summary),
                                                       ownUserID: userID))
             roomProxy.pinnedEventsTimelineReturnValue = .success(TimelineProxyMock(.init(timelineStartReached: true)))
             let details = roomProxy.infoPublisher.value

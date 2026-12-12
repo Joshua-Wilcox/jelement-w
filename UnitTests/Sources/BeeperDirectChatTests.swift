@@ -225,6 +225,28 @@ struct BeeperDirectChatTests {
         #expect(result["!conflict:test"]?.kind == nil)
     }
     
+    @Test("A namespace-only portal first recognised on departure cannot become a raw DM with the remaining bot")
+    mutating func namespaceDeparture() throws {
+        let bot = "@demobot:beeper.local"
+        let peer = "@demo_42:beeper.local"
+        let initial = try apply(state: [member("@me:test"), member("@extra:test"), member(peer), member(bot)])
+        #expect(initial == nil)
+        let trio = try apply(timeline: [member("@extra:test", membership: "leave")])
+        #expect(trio == .direct(UserProfile(userID: peer)))
+        _ = try apply(timeline: [member(peer, membership: "leave")])
+        let empty = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: Data(#"{"next_batch":"later"}"#.utf8))
+        let unresolved = try #require(metadata.apply(empty, ownUserID: "@me:test")["!chat:test"])
+        #expect(unresolved.kind == nil)
+        var raw = RoomSummary.mock(id: "!chat:test", name: "Relay", activeMembersCount: 2)
+        raw.isDM = true
+        raw.isDirect = true
+        raw.heroes = [.init(userID: bot)]
+        let result = raw.applying(unresolved)
+        #expect(result.isDM == false)
+        #expect(!result.isDirect)
+        #expect(result.contact(ownUserID: "@me:test") == nil)
+    }
+    
     @Test("Additional helpers cannot turn a larger conversation into a pair")
     mutating func extraHelpers() throws {
         let dm = bridge(content: #"{"bridgebot":"@bot:test","com.beeper.room_type.v2":"dm"}"#)

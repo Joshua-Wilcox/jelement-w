@@ -48,6 +48,7 @@ struct RoomDetailsScreenViewState: BindableState {
     var labelsUnavailable = false
     var selectedLabels: [InboxLabel] { labels.filter { $0.roomIDs.contains(details.id) } }
     var contactName: String?
+    var editableContact: UserProfile?
     var contactAvatar: RoomAvatar?
     var isArchived: Bool?
     var archiveBusy = false

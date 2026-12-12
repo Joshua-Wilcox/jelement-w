@@ -103,7 +103,7 @@ nonisolated struct BeeperRoomMetadata {
                     guard key.isEmpty else { continue }
                     rooms[roomID, default: RoomState()].updateHints(type: event.type, members: event.content.serviceMembers)
                 case "m.room.member":
-                    rooms[roomID, default: RoomState()].updateMember(key, content: event.content)
+                    rooms[roomID, default: RoomState()].updateMember(key, content: event.content, ownUserID: ownUserID)
                 default:
                     break
                 }
@@ -156,21 +156,24 @@ nonisolated struct BeeperRoomMetadata {
             hints[type] = members.isEmpty ? nil : members
         }
         
-        mutating func updateMember(_ userID: String, content: Content) {
+        mutating func updateMember(_ userID: String, content: Content, ownUserID: String) {
             members[userID] = nil
             pendingMembers.remove(userID)
             switch content.membership {
             case "join":
                 members[userID] = UserProfile(userID: userID, displayName: content.displayName, avatarURL: content.avatarURL)
-                if members.count == 3, !hasBeeperBot, members.keys.contains(where: { $0.hasSuffix("bot:beeper.local") }) {
-                    hasBeeperBot = members.keys.contains { bot in
-                        members.keys.contains { BeeperRoomMetadata.matchesBeeperNamespace(botID: bot, peerID: $0) }
-                    }
-                }
             case "leave", "ban":
                 break
             default:
                 pendingMembers.insert(userID)
+            }
+            
+            // The trio can first appear when another participant leaves.
+            if !hasBeeperBot, members.count == 3, members[ownUserID] != nil {
+                let others = members.keys.filter { $0 != ownUserID }
+                hasBeeperBot = others.contains { bot in
+                    bot.hasSuffix("bot:beeper.local") && others.contains { BeeperRoomMetadata.matchesBeeperNamespace(botID: bot, peerID: $0) }
+                }
             }
         }
         

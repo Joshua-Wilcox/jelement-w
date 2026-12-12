@@ -61,12 +61,6 @@ enum InboxSmokeFixture {
         return labels
     }
     
-    static var bridgeMembers: [RoomMemberProxyMock] {
-        [.mockMe,
-         .init(with: .init(userID: "@bot:portal.test", displayName: "Relay Bridge Bot", membership: .join)),
-         .init(with: .init(userID: "@mira:portal.test", displayName: "Mira Stone", membership: .join))]
-    }
-    
     static func bridgeRooms(ownUserID: String) -> [RoomSummary] {
         let legacy = room("legacy", "Mira Stone + 2 others", "See you at the station", group: true, count: 1, memberCount: 3)
         let group = room("trio", "Weekend plans", "Mira: Does Saturday work?", minutes: 9, group: true, memberCount: 3)
