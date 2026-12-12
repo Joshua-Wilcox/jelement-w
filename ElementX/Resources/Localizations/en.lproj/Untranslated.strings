@@ -146,3 +146,6 @@
 "screen_timeline_reply_history_limit_ios" = "Open the earliest message to continue.";
 "screen_timeline_reply_history_unavailable_ios" = "Earlier replies are unavailable.";
 "a11y_jump_to_original_message_ios" = "Jump to original message";
+
+"action_show_transcript_ios" = "Show transcript";
+"action_hide_transcript_ios" = "Hide transcript";
