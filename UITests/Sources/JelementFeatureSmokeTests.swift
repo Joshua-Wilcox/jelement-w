@@ -95,6 +95,51 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(foundationRoom.waitForExistence(timeout: Constants.timeout))
     }
     
+    func testMoveChatToLowPriorityAndBack() {
+        let app = Application.launchForSmokeTest(.jelementSmokeSession)
+        let room = app.buttons[A11yIdentifiers.homeScreen.roomName(Constants.foundationRoomName)]
+        XCTAssertTrue(room.waitForExistence(timeout: 20))
+        room.press(forDuration: 1)
+        app.buttons["Mark as unread"].tap()
+        room.press(forDuration: 1)
+        app.buttons["Mark as read"].tap()
+        room.press(forDuration: 1)
+        app.buttons["Favourite"].tap()
+        room.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Mark as unread"].exists)
+        XCTAssertTrue(app.buttons["Favourited"].exists)
+        let move = app.buttons["Move to Low Priority"]
+        XCTAssertTrue(move.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Inbox actions")
+        move.tap()
+        XCTAssertTrue(room.waitForNonExistence(timeout: Constants.timeout))
+        
+        let filter = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Low Priority'")).firstMatch
+        let unread = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Unread'")).firstMatch
+        let filterY = unread.frame.midY / app.frame.height
+        let right = app.coordinate(withNormalizedOffset: .init(dx: 0.90, dy: filterY))
+        let left = app.coordinate(withNormalizedOffset: .init(dx: 0.10, dy: filterY))
+        for _ in 0..<4 {
+            if filter.exists, !filter.frame.isEmpty, app.frame.contains(filter.frame) { break }
+            right.press(forDuration: 0.1, thenDragTo: left)
+        }
+        XCTAssertTrue(filter.exists)
+        filter.tap(.center)
+        XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Weekend reading")].exists)
+        attachScreen("Low Priority chats")
+        
+        room.press(forDuration: 1)
+        let restore = app.buttons["Move to Inbox"]
+        XCTAssertTrue(restore.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons["Favourite"].exists)
+        attachScreen("Low Priority actions")
+        restore.tap()
+        XCTAssertTrue(room.waitForNonExistence(timeout: Constants.timeout))
+        app.buttons["Clear filters"].tap()
+        XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
+    }
+    
     // MARK: - Global Search Navigation
     
     func testGlobalSearchBreadcrumbsAndRoomNavigation() {
@@ -463,6 +508,13 @@ final class JelementFeatureSmokeTests: XCTestCase {
     }
     
     // MARK: - Helpers
+    
+    private func attachScreen(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
     
     private func element(containing substring: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)

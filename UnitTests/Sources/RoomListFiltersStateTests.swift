@@ -9,12 +9,10 @@
 @testable import ElementX
 import Testing
 
-@MainActor
 final class RoomListFiltersStateTests {
     var userSettings: UserSettings
     var state: RoomListFiltersState
-    /// The filters that aren't hidden behind a feature flag.
-    let defaultFilters = RoomListFilter.allCases.filter { $0 != .mentions && $0 != .lowPriority }
+    let defaultFilters = RoomListFilter.allCases.filter { $0 != .mentions }
     
     init() {
         userSettings = UserSettings.mock()
@@ -33,7 +31,7 @@ final class RoomListFiltersStateTests {
         state.activateFilter(.unreads)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.unreads])
-        #expect(state.availableFilters == [.favourites, .people, .rooms])
+        #expect(state.availableFilters == [.favourites, .people, .rooms, .lowPriority])
         state.deactivateFilter(.unreads)
         #expect(!state.isFiltering)
         #expect(state.activeFilters == [])
@@ -45,7 +43,7 @@ final class RoomListFiltersStateTests {
         state.activateFilter(.people)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.people])
-        #expect(state.availableFilters == [.unreads, .favourites])
+        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
         
         state.deactivateFilter(.people)
         #expect(!state.isFiltering)
@@ -55,12 +53,12 @@ final class RoomListFiltersStateTests {
         state.activateFilter(.rooms)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.rooms])
-        #expect(state.availableFilters == [.unreads, .favourites])
+        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
         
         state.activateFilter(.unreads)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.rooms, .unreads])
-        #expect(state.availableFilters == [.favourites])
+        #expect(state.availableFilters == [.favourites, .lowPriority])
     }
     
     @Test("Activating a filter that can't be combined with an active one is ignored")
@@ -75,11 +73,11 @@ final class RoomListFiltersStateTests {
     func clearFilters() {
         state.activateFilter(.people)
         #expect(state.activeFilters == [.people])
-        #expect(state.availableFilters == [.unreads, .favourites])
+        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
         
         state.activateFilter(.unreads)
         #expect(state.activeFilters == [.people, .unreads])
-        #expect(state.availableFilters == [.favourites])
+        #expect(state.availableFilters == [.favourites, .lowPriority])
         
         state.activateFilter(.favourites)
         #expect(state.activeFilters == [.people, .unreads, .favourites])
@@ -103,15 +101,15 @@ final class RoomListFiltersStateTests {
         
         state.activateFilter(.rooms)
         #expect(state.activeFilters == [.rooms])
-        #expect(state.availableFilters == [.unreads, .favourites])
+        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
         
         state.activateFilter(.unreads)
         #expect(state.activeFilters == [.rooms, .unreads])
-        #expect(state.availableFilters == [.favourites])
+        #expect(state.availableFilters == [.favourites, .lowPriority])
         
         state.deactivateFilter(.unreads)
         #expect(state.activeFilters == [.rooms])
-        #expect(state.availableFilters == [.unreads, .favourites])
+        #expect(state.availableFilters == [.unreads, .favourites, .lowPriority])
     }
     
     @Test("The invites filter comes first while there are invites, is hidden when there are none and keeps its place when they aren't checked")
@@ -124,7 +122,7 @@ final class RoomListFiltersStateTests {
         #expect(state.availableFilters == [.invites] + filtersWithoutInvites)
         
         state.activateFilter(.unreads)
-        #expect(state.availableFilters == [.favourites, .people, .rooms])
+        #expect(state.availableFilters == [.favourites, .people, .rooms, .lowPriority])
         
         state.deactivateFilter(.unreads)
         state.hasInvites = false
@@ -136,13 +134,12 @@ final class RoomListFiltersStateTests {
     
     // MARK: Low Priority feature flag
     
-    /// Don't forget to add .lowPriority into the mix above when enabling the feature.
-    @Test("The low priority filter is available when its feature flag is on")
-    func withLowPriorityFeature() {
-        enableLowPriorityFeature()
-        #expect(!state.isFiltering)
-        #expect(state.activeFilters == [])
-        #expect(state.availableFilters == defaultFilters + [.lowPriority])
+    @Test("Low Priority can be disabled and is otherwise exclusive with Favourites and Invites")
+    func lowPriority() {
+        userSettings.app.lowPriorityFilterEnabled = false
+        #expect(!state.availableFilters.contains(.lowPriority))
+        userSettings.app.lowPriorityFilterEnabled = true
+        #expect(state.availableFilters == defaultFilters)
         
         state.activateFilter(.lowPriority)
         #expect(state.activeFilters == [.lowPriority])
@@ -157,20 +154,15 @@ final class RoomListFiltersStateTests {
         enableMentionsFeature()
         #expect(!state.isFiltering)
         #expect(state.activeFilters == [])
-        #expect(state.availableFilters == [.unreads, .mentions, .favourites, .people, .rooms, .invites])
+        #expect(state.availableFilters == [.unreads, .mentions, .favourites, .people, .rooms, .invites, .lowPriority])
         
         state.activateFilter(.mentions)
         #expect(state.isFiltering)
         #expect(state.activeFilters == [.mentions])
-        #expect(state.availableFilters == [.unreads, .favourites, .people, .rooms])
+        #expect(state.availableFilters == [.unreads, .favourites, .people, .rooms, .lowPriority])
     }
     
     // MARK: - Helpers
-    
-    private func enableLowPriorityFeature() {
-        userSettings.app.lowPriorityFilterEnabled = true
-        state = RoomListFiltersState(userSettings: userSettings)
-    }
     
     private func enableMentionsFeature() {
         userSettings.app.mentionsFilterEnabled = true

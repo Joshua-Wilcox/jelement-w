@@ -19,6 +19,7 @@ class UserSession: UserSessionProtocol {
     let clientProxy: ClientProxyProtocol
     let userSettings: UserSettings
     let userHooks: UserHooks
+    let composerDraftPreviews: ComposerDraftPreviewStore
     
     let mediaProvider: MediaProviderProtocol
     let voiceMessageMediaManager: VoiceMessageMediaManagerProtocol
@@ -39,6 +40,7 @@ class UserSession: UserSessionProtocol {
     init(clientProxy: ClientProxyProtocol,
          userSettings: UserSettings,
          userHooks: UserHooks,
+         composerDraftPreviews: ComposerDraftPreviewStore,
          mediaProvider: MediaProviderProtocol,
          voiceMessageMediaManager: VoiceMessageMediaManagerProtocol,
          voiceMessageTranscriptionService: VoiceMessageTranscriptionServiceProtocol?,
@@ -50,6 +52,7 @@ class UserSession: UserSessionProtocol {
         self.clientProxy = clientProxy
         self.userSettings = userSettings
         self.userHooks = userHooks
+        self.composerDraftPreviews = composerDraftPreviews
         
         self.mediaProvider = mediaProvider
         self.voiceMessageMediaManager = voiceMessageMediaManager

@@ -1,6 +1,6 @@
 # Beeper experience parity
 
-Living research, delivery plan and handover for this personal Element X fork. Updated **11 December 2026**. Research and the isolated build pilot are complete. First inbox implementation and conversation styling are in progress; no new product feature is integrated yet.
+Living research, delivery plan and handover for this personal Element X fork. Updated **12 December 2026**. The programme is active. See the [current delivery table](#delivery-sequence-and-status) for integrated changes, open work and verification.
 
 ## Objective, boundaries and resumption
 
@@ -26,9 +26,30 @@ A fresh agent should read this document, [code audit](beeper-research/fork-audit
 | Build concurrency/disk | One build/simulator owner at a time. About 12 GiB free at the start of delivery. Reuse program-owned caches serially; do not allocate 8 GiB per child or delete pre-existing build artifacts |
 | CI limitation | PR26 Enterprise checkout fails before tests because its token is missing. Normal Tests fails before tests: runner has no local matrix-rust-components-swift package. Codecov separately rejects its missing token. Generic snapshot-mismatch CI text does not establish actual failing snapshots. No claim of green remote CI |
 
+## Resumed programme · 12 December 2026
+
+The 11 December pause and phone installation below are historical. The fork has four open product PRs at restart, all targeting `beeper-ux/integration`. There is still no open maintenance PR. Keep the installation checkpoint `11c3557b2` reproducible. The primary goal is now the everyday iOS interface. No new work will merge into develop. One builder runs alongside independent implementation and review checkouts on GPT-6.3 Astra, default service tier and low or medium reasoning.
+
+### Reference update and revised order
+
+The [iOS release log](https://www.beeper.com/changelog/ios) still lists 4.5.5 (39037) first. It remembers the current filter and space. The preceding release describes media icons in pins. The [inbox guide](https://help.beeper.com/en_US/quick-references/inbox-tips-and-tricks-all-apps-guide) confirms long-press Pin and drag reordering. The [label guide](https://help.beeper.com/en_US/quick-references/how-to-create-and-manage-labels) puts iOS label creation in the lower navigator, starts with selecting chats and finishes with a name, colour and icon. The title menu edits or deletes a label without deleting chats. Inspect the iPhone second and iPad fifth App Store images in the [preserved research checkout](https://github.com/Joshua-Wilcox/jelement-w/tree/11c3557b2f4690d54c586a9988b85ca54251aa79/docs/beeper-research/paused-wip/references). The images are research only. The menu, spacing and dark colours in this fork are original design decisions.
+
+| Priority and ownership | Current evidence and implementation target | Acceptance |
+| --- | --- | --- |
+| P0 · integration | Verify the first conversation and priority PRs. Repair #29 and #30 separately before merge. A passing login or static parse is insufficient. | Exercise sparse pins, delayed priority echoes, late keys, cross-window edits, voice reply cancellation and restoration. |
+| P0 · Home and navigation | Flat inset-free canvas, quiet blue active controls, compose action, larger pinned avatars in three columns at common phone widths. Source `isFavourite` from the SDK. Keep accessible names, drag ordering and non-drag alternatives. | No duplicated chats, no unread badge loss. Latent pins must not break paging, search or re-invites. Reopen after changing order. |
+| P0 · Labels, filters and menu | Replace the prominent Spaces destination with inbox organisation, retaining access to Matrix spaces. Support pin, unread, direct, group, draft, Low Priority and network scopes. Preserve full-index search. Implement editable device-local labels behind an account-scoped store until the custom Space contract is proved. | Long-press assignment, multi-room picker, rename, colour, symbol, deletion and offline relaunch. Label changes never mutate chat membership. |
+| P0 · Trust investigation | User reports repeated sender/device ownership warnings on matrix.beeper.com. A bridge cause is a hypothesis. Trace the pinned Rust error and actual display before choosing any remedy. | Never suppress a real warning or infer trust from the homeserver or a ghost account name. No raw events in diagnostics. |
+| P1 · Video | User reports a missing first frame. Inspect thumbnail and no-thumbnail Matrix video paths, including FLOE attachments, content scanning and download preferences. | Real locally generated video preview, reuse, failure, cancellation, dark and large type. Never initiate unbounded full-media downloads just to draw a poster. |
+| P1 · Replies | Show prior ancestors when replying and reading. This is a user-requested interaction. Existing quote focus alone is not a chain. | Ordered ancestors, jump target, unavailable, redacted and cyclic ancestry, long-chain bounds and privacy. |
+| P1 · Voice | Baseline `VoiceMessageSummarizer` explicitly selects passage IDs and returns source text. Replace that operation with short, grounded synthesis in the speaker's language. Preserve requests, uncertainty, negation and corrections. | No fabricated decisions, no raw transcript logging, offline operation, long notes and cancellation. Evaluate actual model output separately on a compatible phone. |
+| P2 · Rest of inventory | Preserve the source and implementation inventory below. Address remaining chat, composer, search, notification and detail improvements in daily-use order. | Keep unverified server contracts out of production writes. |
+
+**Apple Intelligence decision.** [Apple's framework/API comparison](https://developer.apple.com/documentation/FoundationModels/adding-server-side-intelligence-with-private-cloud-compute) confirms a larger context window and stronger reasoning for the server model on iOS 27. [Apple's eligibility rules](https://developer.apple.com/private-cloud-compute/) require Small Business Program membership, a download threshold and an assigned managed entitlement. This personal build has no such entitlement. The first improvement will use the existing on-device Apple Intelligence path. Do not send a transcript to a service or alter provisioning. Consider an explicit opt-in PCC mode only after eligibility and on-device quality are evaluated.
+
 ## Evidence and visual reference
 
-**Observed (O)** means an inspected publisher image/frame or explicit primary text; **inferred (I)** is our design/policy, not a verified contract. **High (H)** is current direct evidence; **medium (M)** is older/platform-limited; **low (L)** is an open hypothesis. Neither publisher screenshots nor source code establishes a successful live bridge round-trip. Unless an integrated change below says otherwise, fork facts are source-audited at required baseline `fc4e64a8f` and current product code is identical to it.
+**Observed (O)** means an inspected publisher image/frame or explicit primary text; **inferred (I)** is our design/policy, not a verified contract. **High (H)** is current direct evidence; **medium (M)** is older/platform-limited; **low (L)** is an open hypothesis. Neither publisher screenshots nor source code establishes a successful live bridge round-trip. Unless an integrated change below says otherwise, fork facts are source-audited at required baseline `fc4e64a8f` with current deltas tracked in the delivery table.
 
 | ID | Source and date | Use and limitations |
 | --- | --- | --- |
@@ -215,16 +236,19 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Slice | Owner / current status | Completion and verification gate |
 | --- | --- | --- |
 | Baseline/pilot | Done, merged PR25 | Verified both SDK slices, compile, direct simulator launch, selected contact test retry; startup stall remains recorded |
-| Source/code research | Done, audit merged PR26; synthesis PR pending | Current iPhone/iPad/images/help/releases and primary protocols + independent corrections; no live account writes |
-| Priority/read/pin foundation | Active child `3e0879ea-70cd-4a00-83b2-6ca913738f85`, GPT-6.2-Astra high | Low Priority setter+flag+index fix, visible failure-aware actions, real-provider logic tests and light/dark/large fixture; **holds sole build/simulator slot** |
-| Conversation style | Active child `3042876e-bf26-4515-8a33-67d9cea9dc22`, GPT-6.2-Sol high | Original shared tokens + bubbles/reactions/preview states, functional preservation; source-only child, parent runs serial runtime checks |
-| Archive feasibility | Active independent review `fb05c39a-d4f7-4c9f-a902-db3a00ec394f`, GPT-6.2-Astra high | Decide implementable archive/restore/activity slice, concrete hard blockers rather than assuming unadvertised APIs unavailable |
-| Inbox presentation | Next after foundation | Accessible pin grid/glyph, badges, configurable swipes, stable filtering/source pagination, per-action feedback |
-| Bridge identity | Next independent source stream when slot frees | m.bridge network projection + original glyph/filters, preserve DM/override identity; account unknown fallback |
-| Draft projection | Next behind inbox controls | Successful-save/clear local account index, row indicator/shortcut, preserve rich/thread/edit drafts; no fake sync |
+| Source/code research | Done, audit merged PR26; synthesis merged PR27 | Current iPhone/iPad/images/help/releases and primary protocols + independent corrections; no live account writes |
+| Priority/read/pin foundation | [#31](https://github.com/Joshua-Wilcox/jelement-w/pull/31) merged `9b39692c9`, head `18ff00667` | Includes full-index/override fixes, tag-echo gating and retained invites/knocks. 93 tests in 8 combined suites passed on the phone source branch including pin preferences. Original light UI round-trip passed. Accessibility clips names on baseline. |
+| Conversation | [#28](https://github.com/Joshua-Wilcox/jelement-w/pull/28) merged `d5dc169eb`, head `7c9af642b` | 165 combined tests in 10 suites passed. [Three simulator captures and limitations](beeper-research/conversation-review.md). No matching 27.2 golden runtime. |
+| Bridge warnings | [Diagnosis](beeper-research/sender-device-diagnosis.md) integrated `c5fbd47fd` | The upstream mautrix FAQ explains this exact warning for a shared bridge encryption device. The Rust SDK detects different users. A specific account attribution needs a bridged/native comparison. Trust checks unchanged. |
+| Archive | [#29](https://github.com/Joshua-Wilcox/jelement-w/pull/29) held at `4be7e7389` | New source review found retry starvation across rooms and a timestamp-only initial divergent snapshot. Test and repair before exposing Home actions. |
+| Draft index | [#30](https://github.com/Joshua-Wilcox/jelement-w/pull/30) held at `2e5923357` | Re-check confirmed the three earlier fixes in source. Repair cancelled-edit dirty tracking and stale recovery after accepted send + Back. |
+| Home | Active | Responsive pin grid, exact visibility, calm colours, Menu and real filters. Projection and swipe preferences in the phone checkpoint are staging only. |
+| Labels | Active | Multi-chat picker, editor and session-local persistence. Integrator owns Home and menu wiring. |
+| Voice and video | Active independent work | On-device synthesis and safe first-frame fallback. Await verification and review. |
+| Reply chain and network identity | Next | Original-event ancestry and factual m.bridge protocol identity only. |
 | Composer polish | After conversation tokens | Compact capsule/voice/reply/edit, original attachment panel, preserve permissions/upload/recording |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
-| Reminders/labels/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
+| Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
 | Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |
 
 ### Verification recipe and evidence
@@ -241,6 +265,7 @@ Use actual SDK-provider mocks for independent search/paging/static-index cases; 
 
 | Date | Decision and reason |
 | --- | --- |
+| 12 Dec | Restart authorised. Verified origin has four open programme PRs only. Keep a single Xcode slot with isolated T3 code work and independent reviews. The runner lacks the local SDK and Enterprise secrets. Use recorded local results without claiming hosted success. |
 | 11 Dec | Required maintenance HEAD is the base, not origin/develop; preserve all14 commits and leave integration PR for user |
 | 11 Dec | Research/pilot independent work parallel; user correctly challenged idle waiting. One building child, active parent integration/review/research alongside it |
 | 11 Dec | Existing codex remote ideas all ancestors of baseline; no reimplementation. Copilot low-priority commit a4883e2a5 inspected, useful shape only; don't import old generated mocks or redundant opposite-tag writes |
@@ -265,3 +290,36 @@ No credential is currently required for independent implementation. Keep unanswe
 - Evaluate thousands of rooms/long histories/offline cache start, background/resume/second-device updates, battery and scrolling. Simulator fixtures are synthetic, not a real Beeper performance benchmark.
 - CI secrets/runner configuration remain outside product implementation; record normal Tests package-resolution failure and unavailable Enterprise/Codecov tokens. No credentials in logs or documents.
 - Unknown shared bookmark/customization/reminder/draft/label/merge semantics and bridged new-chat APIs remain work, not shipped parity. Send Later requires originating device running/online; no silent background-delivery promise.
+
+## Historical phone checkpoint — 11 December 2026
+
+The user explicitly paused wider delivery. No new agents or features are authorized until resumed. All delegates stopped; completed archive/draft repair commits are preserved. The final relation-classification research was interrupted cleanly with no uncommitted work.
+
+| Work | Exact preserved head | Status |
+| --- | --- | --- |
+| PR28, t3/conversation-appearance | bc969795f6d6d3eb111414fb3ce634475df51e3c | Open; compact bubbles/reactions and parent review fixes included in phone branch |
+| PR29, t3/beeper-archive-projection | e727ec32f136202748a98a92010e33c6a9d5d6fb | HELD, not merged; fresh review still has placement/retry/encrypted-classification defects |
+| PR30, t3/local-draft-preview-index | dce01b609d909d3630452dbe72b9b174e5d659e8 | HELD, not merged; cross-window identical retyping, repeated restoration invalidation and cancelled voice-reply persistence remain |
+| PR31, t3/inbox-low-priority-actions | 234b4e3c309ef4d3e59403a2c74c7909b4fdb4e3 | Open; original foundation passed58 focused unit tests and2 light UI cases |
+| beeper-ux/inbox-foundation-review-base | 7fdfe087c1a201c0390ed2c21a5ee6c030e29032 | Parent tag-echo/invite/knock repairs preserved on origin; included in phone branch |
+| beeper-ux/inbox-presentation | 11c3557b2f4690d54c586a9988b85ca54251aa79 | Phone checkpoint; includes PR28+PR31+7fd repairs and the test-macro correction; no PR29/30 |
+
+All four PRs have failing hosted Tests/Enterprise checks from the known missing runner SDK and credentials. No green remote CI claim. The first combined simulator app compiled, but its unit-test build stopped on the new key-path #expect diagnostic, now corrected to a closure. The new parent repairs have not received a passing combined unit run. Dark/large Home rendered; dark/AX interactive startup stalled. Golden snapshots require27.2.
+
+Useful scratch and evidence are committed on origin/beeper-ux/inbox-presentation under docs/beeper-research/paused-wip: unintegrated swipe prototypes (.swift.txt, outside app targets), public reference images/metadata,58-test summary and synthetic Home screenshots, plus exact held-review findings. No swipe/grid/draft/archive feature should be inferred from saved prototypes or unreachable preview components. Treat all /private/tmp caches and full build logs as disposable on reboot. The local .sdk-build/matrix-rust-sdk is unchanged and both native slices verified. Signing/team/bundle IDs/entitlements unchanged.
+
+### Historical resume instructions (superseded 12 December)
+
+1. Fetch origin and read this pause section plus the saved held-review-findings.md from origin/beeper-ux/inbox-presentation. Check actual branch/PR heads before editing.
+2. Keep PR29/30 held. Resolve the six archive and three draft re-check cases with deterministic tests, then build/test before merge. Relation-aware SDK classification research is incomplete; no Rust change has been made.
+3. For inbox work, start from origin/beeper-ux/inbox-presentation; it contains7fd and the #expect closure correction. Run XcodeGen and regenerate Sourcery/SwiftGen after stacking. Finish focused unit and runtime checks before publishing the remaining presentation work.
+4. Restore build caches if absent: follow worktree-pilot.md, link/verify the persistent local FLOE SDK, then regenerate the project. Reuse one build slot. Do not assume /private/tmp products still exist.
+5. Resume the broader goal only on user instruction. Never merge develop or push upstream; integration currently contains research only, and held features remain excluded.
+
+### Phone delivery verified
+
+`ElementX`, Debug, iOS device build succeeded at phone branch commit11c3557b2f4690d54c586a9988b85ca54251aa79 using the verified local FLOE device slice and unchanged signing. Installed successfully on Josh’s iPhone15ProMax, bundle com.joshwilcox.elementx. The retry used the program DerivedData/SourcePackages after the older cache failed stale YbridOgg/YbridOpus module resolution. App launch was requested without console capture. All simulators were shut down. Device build success is not a claim of live cross-client behavior or a passing combined unit run.
+
+Checked-out branch for Xcode Cmd+R is beeper-ux/inbox-presentation. Visible changes: blue/neutral compact tail-free conversation bubbles, wrapping reactions/larger targets, Low Priority filter/context actions and failure-aware inbox read/favourite operations with7fd tag confirmation fixes. The unintegrated pin grid, swipe preferences, archive and draft previews are not reachable delivered features.
+
+Launch result: installation succeeded, but automatic launch was denied because the iPhone was locked. Unlock the iPhone and open the existing custom-icon app. No phone passcode was requested or entered. Final workspace is clean on the phone branch; no simulator is booted.

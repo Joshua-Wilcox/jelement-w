@@ -351,7 +351,7 @@ final nonisolated class AppSettings: @unchecked Sendable {
     @UserPreference(defaultValue: false)
     var fuzzyRoomListSearchEnabled: Bool
     
-    @UserPreference(defaultValue: false)
+    @UserPreference(defaultValue: true)
     var lowPriorityFilterEnabled: Bool
     
     @UserPreference(defaultValue: false)

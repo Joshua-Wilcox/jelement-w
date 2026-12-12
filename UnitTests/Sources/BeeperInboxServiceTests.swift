@@ -350,7 +350,8 @@ struct BeeperInboxServiceTests {
             case "sync": return .init(200, roomSync("B", marker: stored))
             case "com.beeper.inbox.done":
                 if request.httpMethod == "PUT" {
-                    stored = try #require(String(data: #require(request.httpBody), encoding: .utf8))
+                    let body = try #require(request.httpBody)
+                    stored = try #require(String(data: body, encoding: .utf8))
                     return .init(200)
                 }
                 return .init(200, stored)
@@ -431,15 +432,23 @@ struct BeeperInboxServiceTests {
         #expect(server.requests.suffix(2).map { $0.url?.lastPathComponent } == ["m.marked_unread", "com.beeper.inbox.done"])
     }
     
-    @Test("A timeline ahead of the SDK can prove a timestamp return when the exact live interval arrives", arguments: [false, true])
-    func aheadOfCheckpoint(encrypted: Bool) async {
+    @Test("A timeline ahead of the SDK can prove a timestamp return when the exact live interval arrives", arguments: [false, true], [false, true])
+    func aheadOfCheckpoint(encrypted: Bool, initial: Bool) async {
         let event = activity(12, encrypted: encrypted)
         let barrier = roomSync("foreign", marker: markerContent(0), events: [event])
             .replacingOccurrences(of: #""rooms":"#, with: #""account_data":{"events":[{"type":"m.push_rules","content":{}}]},"rooms":"#)
-        let server = InboxServerFixture([.init(200, roomSync("A", marker: markerContent(0))), .init(200, emptySync("C")), .init(200, barrier)])
+        let server = InboxServerFixture([])
         let service = makeService(server) { _, _ in true }
-        await sync(service, "A")
-        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+        if initial {
+            #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+            server.replies.append(.init(200, roomSync("C", marker: markerContent(0), events: [event])))
+        } else {
+            server.replies.append(.init(200, roomSync("A", marker: markerContent(0))))
+            await sync(service, "A")
+            #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a"])
+            server.replies.append(.init(200, emptySync("C")))
+        }
+        server.replies.append(.init(200, barrier))
         server.respond = { request in
             if request.url?.lastPathComponent == "messages" { return .init(200, #"{"chunk":[]}"#) }
             return server.replies.isEmpty ? .init(200, roomSync("D", events: [event])) : server.replies.removeFirst()
@@ -539,11 +548,42 @@ struct BeeperInboxServiceTests {
         #expect(attempts.isEmpty)
         await sync(service, "A")
         await service.waitForReconciliation()
-        #expect(attempts.count == 13)
-        #expect(attempts.last == "$11")
+        #expect(attempts == ["$23", "$11"])
         #expect(server.requests.last?.url?.lastPathComponent == "messages")
         #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
         #expect(service.snapshotPublisher.value.incompleteRoomIDs == ["!a"])
+        await service.stop()
+    }
+    
+    @Test("Two busy encrypted rooms share history and advance through pending keys over consecutive budgets", arguments: [false, true])
+    func rotatingCandidates(limited: Bool) async {
+        let events = (11...22).map { activity($0, encrypted: true) }.joined(separator: ",")
+        let room = """
+        {"account_data":{"events":[{"type":"com.beeper.inbox.done","content":\(markerContent(10))}]},
+        "timeline":{"events":[\(events)],"limited":\(limited),"prev_batch":"page"}}
+        """
+        let initial = #"{"next_batch":"A","rooms":{"join":{"!a":\#(room),"!b":\#(room)}}}"#
+        let server = InboxServerFixture([.init(200, initial), .init(200, #"{"chunk":[]}"#), .init(200, #"{"chunk":[]}"#)])
+        var instant = ContinuousClock.now
+        var attempts: [String: [String]] = [:]
+        let service = makeService(server, decrypt: { id, event in
+            attempts[id, default: []].append(event)
+            return event == "$12" ? true : nil
+        }, now: { instant })
+        #expect(attempts.isEmpty)
+        await sync(service, "A", updatedRooms: ["!a", "!b"])
+        await service.waitForReconciliation()
+        #expect(service.snapshotPublisher.value.archivedRoomIDs == ["!a", "!b"])
+        #expect(server.requests.filter { $0.url?.lastPathComponent == "messages" }.count == (limited ? 2 : 0))
+        #expect(attempts["!a"]?.count == (limited ? 9 : 10))
+        #expect(attempts["!b"]?.count == (limited ? 9 : 10))
+        instant = instant.advanced(by: .seconds(60))
+        service.receivedSDKAnchor("later", updatedRooms: [])
+        await service.waitForReconciliation()
+        #expect(service.snapshotPublisher.value.archivedRoomIDs.isEmpty)
+        for id in ["!a", "!b"] {
+            #expect(attempts[id] == (12...22).reversed().map { "$\($0)" })
+        }
         await service.stop()
     }
     
@@ -581,10 +621,10 @@ struct BeeperInboxServiceTests {
         let server = InboxServerFixture([.init(200, roomSync("A", marker: markerContent(10), events: [activity(11, encrypted: true)]))])
         var instant = ContinuousClock.now
         var attempts = 0
-        let service = makeService(server, now: { instant }, decrypt: { _, _ in
+        let service = makeService(server, decrypt: { _, _ in
             attempts += 1
             return attempts > 20 ? true : nil
-        })
+        }, now: { instant })
         await sync(service, "A")
         await service.waitForReconciliation()
         #expect(attempts == 1)
@@ -635,8 +675,8 @@ struct BeeperInboxServiceTests {
     private var temporaryFile: URL { FileManager.default.temporaryDirectory.appending(path: UUID().uuidString) }
     
     private func makeService(_ server: InboxServerFixture, cacheURL: URL? = nil,
-                             now: @escaping () -> ContinuousClock.Instant = { .now }, retry: @escaping () async throws -> Void = { throw CancellationError() },
-                             decrypt: @escaping BeeperInboxService.Decrypt = { _, _ in nil }) -> BeeperInboxService {
+                             decrypt: @escaping BeeperInboxService.Decrypt = { _, _ in nil },
+                             now: @escaping () -> ContinuousClock.Instant = { .now }, retry: @escaping () async throws -> Void = { throw CancellationError() }) -> BeeperInboxService {
         let service = BeeperInboxService(transport: server.transport, cacheURL: cacheURL, refreshInterval: .zero, now: now, retryDelay: retry, decrypt: decrypt)
         service.start()
         return service

@@ -795,6 +795,10 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "ThreadDecorator_Previews")
     }
 
+    func testTimelineAppearance() async throws {
+        try await performAccessibilityAudit(named: "TimelineAppearance_Previews")
+    }
+
     func testTimelineDeliveryStatusView() async throws {
         try await performAccessibilityAudit(named: "TimelineDeliveryStatusView_Previews")
     }

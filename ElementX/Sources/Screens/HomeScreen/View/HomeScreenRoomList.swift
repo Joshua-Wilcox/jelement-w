@@ -43,19 +43,13 @@ struct HomeScreenRoomList: View {
                         context.send(viewAction: .detachRoom(roomIdentifier: room.id))
                     })
                     .contextMenu {
-                        if room.badges.isDotShown {
-                            Button {
-                                context.send(viewAction: .markRoomAsRead(roomIdentifier: room.id))
-                            } label: {
-                                Label(L10n.screenRoomlistMarkAsRead, icon: \.markAsRead)
-                            }
-                        } else {
-                            Button {
-                                context.send(viewAction: .markRoomAsUnread(roomIdentifier: room.id))
-                            } label: {
-                                Label(L10n.screenRoomlistMarkAsUnread, icon: \.markAsUnread)
-                            }
+                        Button {
+                            context.send(viewAction: room.badges.isDotShown ? .markRoomAsRead(roomIdentifier: room.id) : .markRoomAsUnread(roomIdentifier: room.id))
+                        } label: {
+                            Label(room.badges.isDotShown ? L10n.screenRoomlistMarkAsRead : L10n.screenRoomlistMarkAsUnread,
+                                  icon: room.badges.isDotShown ? \.markAsRead : \.markAsUnread)
                         }
+                        .disabled(context.viewState.pendingRoomActions.contains(room.id))
                         
                         if supportsMultipleWindows {
                             Button {
@@ -65,19 +59,24 @@ struct HomeScreenRoomList: View {
                             }
                         }
                         
-                        if room.isFavourite {
+                        Group {
                             Button {
-                                context.send(viewAction: .markRoomAsFavourite(roomIdentifier: room.id, isFavourite: false))
+                                context.send(viewAction: .markRoomAsFavourite(roomIdentifier: room.id, isFavourite: !room.isFavourite))
                             } label: {
-                                Label(L10n.commonFavourited, icon: \.favouriteSolid)
+                                Label(room.isFavourite ? L10n.commonFavourited : L10n.commonFavourite,
+                                      icon: room.isFavourite ? \.favouriteSolid : \.favourite)
                             }
-                        } else {
-                            Button {
-                                context.send(viewAction: .markRoomAsFavourite(roomIdentifier: room.id, isFavourite: true))
-                            } label: {
-                                Label(L10n.commonFavourite, icon: \.favourite)
+                            
+                            if context.viewState.lowPriorityEnabled {
+                                Button {
+                                    context.send(viewAction: .setLowPriority(roomID: room.id, isLowPriority: !room.isLowPriority))
+                                } label: {
+                                    Label(room.isLowPriority ? UntranslatedL10n.screenRoomlistMoveToInbox : UntranslatedL10n.screenRoomlistMoveToLowPriority,
+                                          icon: room.isLowPriority ? \.arrowUp : \.arrowDown)
+                                }
                             }
                         }
+                        .disabled(context.viewState.pendingRoomActions.contains(room.id) || context.viewState.pendingTagRoomIDs.contains(room.id))
                         
                         Button {
                             context.send(viewAction: .showRoomDetails(roomIdentifier: room.id))

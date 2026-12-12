@@ -142,6 +142,7 @@ class UserSessionStore: UserSessionStoreProtocol {
         return UserSession(clientProxy: clientProxy,
                            userSettings: userSettings,
                            userHooks: appHooks.userSessionHook.makeUserHooks(for: clientProxy),
+                           composerDraftPreviews: .init(sessionDirectory: sessionDirectories.dataDirectory),
                            mediaProvider: mediaProvider,
                            voiceMessageMediaManager: voiceMessageMediaManager,
                            voiceMessageTranscriptionService: voiceMessageTranscriptionService,

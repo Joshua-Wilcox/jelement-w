@@ -42,6 +42,8 @@ nonisolated struct BeeperInboxProjection: Codable {
         var recentEventIDs: [String] = []
         var aheadOriginalIDs: [String]?
         var replayOffset: Int?
+        var nextCandidateID: String?
+        var historyDue: Bool?
         var lastGapToken: String?
         
         var archived: Bool { marker != nil && !returned }
@@ -66,6 +68,8 @@ nonisolated struct BeeperInboxProjection: Codable {
             queuedGap = nil
             aheadOriginalIDs = nil
             replayOffset = nil
+            nextCandidateID = nil
+            historyDue = nil
             lastGapToken = nil
             candidates = candidates.map { Candidate(activity: $0.activity, provenance: $0.provenance, liveAfter: $0.liveAfter) }
             recentEventIDs.removeAll()
@@ -81,7 +85,7 @@ nonisolated struct BeeperInboxProjection: Codable {
                 return retain(candidate, replay: replay)
             }
             // A full-state timeline can run ahead of the durable SDK checkpoint.
-            if candidate.provenance == .ahead {
+            if candidate.provenance == .ahead || (candidate.provenance != .continuous && aheadOriginalIDs?.contains(activity.id) == true) {
                 var ids = aheadOriginalIDs ?? []
                 if !ids.contains(activity.id) { ids.append(activity.id) }
                 aheadOriginalIDs = Array(ids.suffix(100))
@@ -176,7 +180,8 @@ nonisolated struct BeeperInboxProjection: Codable {
             if recentEventIDs.count > 100 { recentEventIDs.removeFirst() }
         }
         
-        mutating func apply(_ joined: BeeperRoomMetadata.JoinedRoom, incremental: Bool, includeAccountData: Bool = true, includeTimeline: Bool = true, from: String? = nil, through: String? = nil) {
+        mutating func apply(_ joined: BeeperRoomMetadata.JoinedRoom, incremental: Bool, includeAccountData: Bool = true, includeTimeline: Bool = true,
+                            potentiallyAhead: Bool = false, from: String? = nil, through: String? = nil) {
             let account = includeAccountData ? joined.accountData?.events ?? [] : []
             for event in account {
                 if case .marker(let update) = event.inbox { apply(update) }
@@ -188,7 +193,7 @@ nonisolated struct BeeperInboxProjection: Codable {
             guard includeTimeline, let timeline = joined.timeline else { return }
             if timeline.hasMalformedEvents { missingEvidence = true }
             updateGap(timeline, from: from)
-            let provenance: Provenance = incremental ? (continuous ? .continuous : .limited) : (from == nil ? .snapshot : .ahead)
+            let provenance: Provenance = incremental ? (continuous ? .continuous : .limited) : (from == nil && !potentiallyAhead ? .snapshot : .ahead)
             let source = through.map { Gap(from: $0, to: from, liveAfter: established ? marker : nil) }
             applyTimeline(timeline.events, provenance: provenance, established: established, source: source)
         }

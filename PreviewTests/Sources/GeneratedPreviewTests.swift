@@ -1391,6 +1391,13 @@ extension PreviewTests {
     }
 
     @Test
+    func timelineAppearance() async throws {
+        for (index, preview) in TimelineAppearance_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func timelineDeliveryStatusView() async throws {
         for (index, preview) in TimelineDeliveryStatusView_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

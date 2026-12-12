@@ -669,8 +669,9 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
         let completionSuggestionService = CompletionSuggestionService(roomProxy: roomProxy,
                                                                       roomListPublisher: userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.eraseToAnyPublisher())
         let composerDraftService = ComposerDraftService(roomProxy: roomProxy,
-                                                        timelineItemfactory: timelineItemFactory,
-                                                        threadRootEventID: nil)
+                                                        timelineItemFactory: timelineItemFactory,
+                                                        threadRootEventID: nil,
+                                                        previewStore: userSession.composerDraftPreviews)
         
         let parameters = RoomScreenCoordinatorParameters(userSession: userSession,
                                                          roomProxy: roomProxy,
@@ -784,8 +785,9 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
         let completionSuggestionService = CompletionSuggestionService(roomProxy: roomProxy,
                                                                       roomListPublisher: userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.eraseToAnyPublisher())
         let composerDraftService = ComposerDraftService(roomProxy: roomProxy,
-                                                        timelineItemfactory: timelineItemFactory,
-                                                        threadRootEventID: threadRootEventID)
+                                                        timelineItemFactory: timelineItemFactory,
+                                                        threadRootEventID: threadRootEventID,
+                                                        previewStore: userSession.composerDraftPreviews)
         
         let coordinator = ThreadTimelineScreenCoordinator(parameters: .init(userSession: userSession,
                                                                             roomProxy: roomProxy,

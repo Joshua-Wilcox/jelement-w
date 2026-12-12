@@ -244,7 +244,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
     }
     
     private func replaceInvalidCursor(with batch: BeeperInboxBatch, started: Int, present: ([String: BeeperRoomPresentation]) -> Void) {
-        accept(batch, since: nil, snapshot: true, started: started)
+        accept(batch, since: nil, snapshot: true, started: started, potentiallyAhead: true)
         metadata = BeeperRoomMetadata()
         present(metadata.apply(batch.response, ownUserID: transport.scope.userID))
         cache.projection.checkpoint = nil
@@ -276,7 +276,8 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             let unchanged: Bool = if case .marker(.set(let value)) = marker?.inbox { value == cache.projection.rooms[id]?.marker } else { false }
             let hasMarker = joined.accountData?.events.contains { $0.type == "com.beeper.inbox.done" } == true
             let continuous = since != nil && unchanged && !hasMarker && (roomRevisions[id] ?? 0) <= started
-            cache.projection.rooms[id, default: .init()].apply(joined, incremental: continuous, includeAccountData: continuous, from: since, through: batch.response.nextBatch)
+            cache.projection.rooms[id, default: .init()].apply(joined, incremental: continuous, includeAccountData: continuous, potentiallyAhead: true,
+                                                               from: since, through: batch.response.nextBatch)
         }
         accept(barrier, since: anchor, snapshot: true, started: started, timelineRooms: changed)
         for id in barrier.joinedRoomIDs where changed?.contains(id) != false {
@@ -305,7 +306,7 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
         return try JSONDecoder().decode(BeeperInboxBatch.self, from: data)
     }
     
-    private func accept(_ batch: BeeperInboxBatch, since: String?, snapshot: Bool, started: Int, timelineRooms: Set<String>? = nil) {
+    private func accept(_ batch: BeeperInboxBatch, since: String?, snapshot: Bool, started: Int, timelineRooms: Set<String>? = nil, potentiallyAhead: Bool = false) {
         let response = batch.response
         let joined = response.rooms?.join ?? [:]
         var removed = Set((response.rooms?.leave ?? [:]).keys)
@@ -327,7 +328,9 @@ final class BeeperInboxService: BeeperInboxServiceProtocol {
             let replaceMissing = snapshot && account?.hasMalformedEvents == false && markerEvent == nil
             if raced, markerEvent?.inbox != nil || replaceMissing { racedMarkerReads.insert(id) }
             if !raced, replaceMissing { cache.projection.rooms[id, default: .init()].apply(.clear) }
-            cache.projection.rooms[id, default: .init()].apply(update, incremental: !snapshot && !raced, includeAccountData: !raced, includeTimeline: timelineRooms?.contains(id) != false, from: since, through: response.nextBatch)
+            cache.projection.rooms[id, default: .init()].apply(update, incremental: !snapshot && !raced, includeAccountData: !raced,
+                                                               includeTimeline: timelineRooms?.contains(id) != false, potentiallyAhead: potentiallyAhead,
+                                                               from: since, through: response.nextBatch)
             if !raced, markerEvent?.inbox != nil || replaceMissing {
                 recordChange(id)
                 if let pending = cache.outstanding[id], let marker = cache.projection.rooms[id]?.marker, pending.prior != marker {
@@ -578,8 +581,9 @@ private extension BeeperInboxService {
                 let start = ids.firstIndex { $0 > (cache.projection.lastReconciledRoom ?? "") } ?? ids.endIndex
                 for id in ids[start...] + ids[..<start] {
                     guard active, !Task.isCancelled, !reconcilingSelection else { return }
-                    guard writes[id] == nil, let room = cache.projection.rooms[id], room.archived,
-                          let lookup = Self.nextLookup(room: room, id: id, budget: &budget, generation: max(keyOnlyGeneration, keyGenerations[id] ?? 0)) else { continue }
+                    guard writes[id] == nil, var room = cache.projection.rooms[id], room.archived,
+                          let lookup = Self.nextLookup(room: &room, id: id, budget: &budget, generation: max(keyOnlyGeneration, keyGenerations[id] ?? 0)) else { continue }
+                    cache.projection.rooms[id] = room
                     cache.projection.lastReconciledRoom = id
                     await resolve(lookup, id: id, selection: false)
                     needsAnotherPass = true
@@ -598,20 +602,36 @@ private extension BeeperInboxService {
         }
         await waitForReconciliation()
         selectionBudget = BeeperInboxBudget()
-        while let room = cache.projection.rooms[id], room.incomplete {
+        while var room = cache.projection.rooms[id], room.incomplete {
             try Task.checkCancellation()
             guard hasFreshActivity(in: id) else { throw BeeperInboxError.busy }
-            guard let lookup = Self.nextLookup(room: room, id: id, budget: &selectionBudget, generation: sdkGeneration) else { break }
+            guard let lookup = Self.nextLookup(room: &room, id: id, budget: &selectionBudget, generation: sdkGeneration) else { break }
+            cache.projection.rooms[id] = room
             await resolve(lookup, id: id, selection: true)
         }
         try Task.checkCancellation()
     }
     
-    static func nextLookup(room: BeeperInboxProjection.Room, id: String, budget: inout BeeperInboxBudget, generation: Int) -> Lookup? {
-        for candidate in room.prioritizedCandidates where budget.claim(.init(roomID: id, marker: room.marker, token: candidate.activity.id, history: false, generation: generation)) {
+    static func nextLookup(room: inout BeeperInboxProjection.Room, id: String, budget: inout BeeperInboxBudget, generation: Int) -> Lookup? {
+        // A renewed request budget must resume both queues, even when every attempted key was missing.
+        let candidates = room.prioritizedCandidates
+        let start = candidates.firstIndex { $0.activity.id == room.nextCandidateID } ?? 0
+        let gap = room.gap
+        let history = BeeperInboxBudget.Lookup(roomID: id, marker: room.marker, token: gap?.from, history: true, generation: generation)
+        if room.historyDue == true, let gap, budget.claim(history) {
+            room.historyDue = false
+            return .history(gap)
+        }
+        for offset in candidates.indices {
+            let index = (start + offset) % candidates.count
+            let candidate = candidates[index]
+            guard budget.claim(.init(roomID: id, marker: room.marker, token: candidate.activity.id, history: false, generation: generation)) else { continue }
+            room.nextCandidateID = candidates[(index + 1) % candidates.count].activity.id
+            room.historyDue = gap != nil
             return .decrypt(candidate)
         }
-        if let gap = room.gap, budget.claim(.init(roomID: id, marker: room.marker, token: gap.from, history: true, generation: generation)) {
+        if let gap, budget.claim(history) {
+            room.historyDue = false
             return .history(gap)
         }
         return nil

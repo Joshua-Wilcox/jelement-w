@@ -104,7 +104,8 @@ final class InboxServerFixture {
             reply = replies.removeFirst()
         }
         try await beforeReply?(request)
-        let response = try #require(HTTPURLResponse(url: #require(request.url), statusCode: reply.status, httpVersion: nil, headerFields: nil))
+        let url = try #require(request.url)
+        let response = try #require(HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: nil))
         return (Data(reply.body.utf8), response)
     }
 }
