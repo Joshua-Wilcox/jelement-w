@@ -47,3 +47,8 @@
 "screen_roomlist_move_to_inbox" = "Move to Inbox";
 "screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
 "screen_roomlist_waiting_for_sync_ios" = "Waiting for this chat to sync. You can retry the same change while other actions remain available.";
+
+"screen_timeline_reply_history_ios" = "Reply history";
+"screen_timeline_reply_history_limit_ios" = "Open the earliest message to continue.";
+"screen_timeline_reply_history_unavailable_ios" = "Earlier replies are unavailable.";
+"a11y_jump_to_original_message_ios" = "Jump to original message";

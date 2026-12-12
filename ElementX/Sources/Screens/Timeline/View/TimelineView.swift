@@ -24,6 +24,11 @@ struct TimelineView: View {
             .environment(\.timelineContext, timelineContext)
             .environment(\.focussedEventID, timelineContext.viewState.timelineState.focussedEvent?.eventID)
             .alert(item: $timelineContext.alertInfo)
+            .sheet(item: $timelineContext.replyHistory) { history in
+                ReplyHistorySheet(context: timelineContext, history: history)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .sheet(item: $timelineContext.manageMemberViewModel) {
                 ManageRoomMemberSheetView(context: $0.context)
             }

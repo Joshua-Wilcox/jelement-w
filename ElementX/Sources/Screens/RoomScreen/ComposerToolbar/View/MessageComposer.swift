@@ -135,21 +135,29 @@ struct MessageComposer: View {
 }
 
 struct MessageComposerReplyHeader: View {
+    @Environment(\.timelineContext) private var timelineContext
+    
     let replyDetails: TimelineItemReplyDetails
     let action: () -> Void
     
     var body: some View {
-        TimelineReplyView(placement: .composer, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
-            .overlay(alignment: .topTrailing) {
-                Button(action: action) {
-                    CompoundIcon(\.close, size: .small, relativeTo: .compound.bodySMSemibold)
-                        .foregroundColor(.compound.iconTertiary)
-                        .padding(4.0)
-                }
-                .accessibilityLabel(L10n.actionClose)
+        Group {
+            if let timelineContext {
+                LinkedReplyView(context: timelineContext, placement: .composer, details: replyDetails, maxWidth: .infinity)
+            } else {
+                TimelineReplyView(placement: .composer, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
             }
-            .padding(.vertical, 8.0)
-            .padding(.horizontal, -4.0)
+        }
+        .overlay(alignment: .topTrailing) {
+            Button(action: action) {
+                CompoundIcon(\.close, size: .small, relativeTo: .compound.bodySMSemibold)
+                    .foregroundColor(.compound.iconTertiary)
+                    .padding(4.0)
+            }
+            .accessibilityLabel(L10n.actionClose)
+        }
+        .padding(.vertical, 8.0)
+        .padding(.horizontal, -4.0)
     }
 }
 

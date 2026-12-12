@@ -237,7 +237,11 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .stopLiveLocationSharing(let id):
             state.stoppedLiveLocationIDs.insert(id)
             Task { await stopLiveLocationSharing() }
+        case .showReplyHistory(let eventID):
+            guard !state.messageSelection.isActive, state.timelineKind != .pinned else { return }
+            state.bindings.replyHistory = ReplyHistory(startID: eventID, room: roomProxy)
         case .focusOnEventID(let eventID):
+            state.bindings.replyHistory = nil
             Task { await focusOnEvent(eventID: eventID) }
         case .focusLive:
             focusLive()
@@ -946,6 +950,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         
         updateHasNewMessagesAtBottom(with: timelineItemsDictionary)
         
+        state.replyHistoryIndex = ReplyHistoryIndex(timelineItems)
         state.timelineState.itemsDictionary = timelineItemsDictionary
         state.timelineState.recomputeReadMarkerUniqueID()
     }
