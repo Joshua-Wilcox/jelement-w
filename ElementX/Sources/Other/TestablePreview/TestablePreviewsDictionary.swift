@@ -73,6 +73,7 @@ enum TestablePreviewsDictionary {
             "InboxMenuScreen_Previews" : InboxMenuScreen_Previews.self,
             "InboxNetworkFilter_Previews" : InboxNetworkFilter_Previews.self,
             "InboxPreferencesScreen_Previews" : InboxPreferencesScreen_Previews.self,
+            "InboxSelectionBar_Previews" : InboxSelectionBar_Previews.self,
             "InviteUsersConfirmationSheetView_Previews" : InviteUsersConfirmationSheetView_Previews.self,
             "InviteUsersScreen_Previews" : InviteUsersScreen_Previews.self,
             "JoinRoomByAddressView_Previews" : JoinRoomByAddressView_Previews.self,

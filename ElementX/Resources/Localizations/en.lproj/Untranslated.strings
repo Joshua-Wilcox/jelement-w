@@ -134,3 +134,10 @@
 
 "screen_inbox_choose_chat_ios" = "Select a chat or space";
 "a11y_voice_playback_position_ios" = "Voice message playback position";
+"screen_roomlist_select_chats_ios" = "Select Chats";
+"screen_roomlist_confirm_selection_ios" = "Apply this to %1$d of %2$d selected chats?";
+"screen_roomlist_selection_changed_ios" = "Some chats have changed or are still syncing. Review your selection and try again.";
+"screen_roomlist_selection_stopped_ios" = "Couldn’t finish updating the chats. Review the remaining selection before trying again.";
+"screen_roomlist_selection_progress_ios" = "%1$d of %2$d";
+"screen_roomlist_added_to_label_ios" = "Added to label";
+"screen_roomlist_flag_cleared_only_ios" = "The unread mark was cleared, but the read receipt couldn’t be confirmed. The remaining chats were skipped.";

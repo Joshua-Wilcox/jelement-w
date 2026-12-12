@@ -22,6 +22,8 @@ struct HomeScreenRoomList: View {
             let state = context.viewState
             if state.usesPinGrid, !state.sections.pinned.isEmpty {
                 HomeScreenPinnedChats(rooms: state.sections.pinned,
+                                      selection: state.selection,
+                                      toggle: { context.send(viewAction: .selection(.toggle($0))) },
                                       selectedRoomID: state.selectedRoomID,
                                       mediaProvider: context.mediaProvider,
                                       pending: state.pendingRoomActions.union(state.pendingTagRoomIDs),
@@ -45,6 +47,25 @@ struct HomeScreenRoomList: View {
     
     @ViewBuilder
     private func row(_ room: HomeScreenRoom) -> some View {
+        if let selection = context.viewState.selection {
+            if room.isSelectable {
+                HomeScreenRoomCell(room: room, checked: selection.ids.contains(room.id), isSelected: false, mediaProvider: context.mediaProvider) { _ in
+                    context.send(viewAction: .selection(.toggle(room.id)))
+                }
+                .disabled(selection.progress != nil)
+            } else if room.type == .room {
+                HomeScreenRoomCell(room: room, isSelected: false, mediaProvider: context.mediaProvider) { _ in }
+                    .disabled(true)
+            } else {
+                regularRow(room).disabled(true).accessibilityHidden(true)
+            }
+        } else {
+            regularRow(room)
+        }
+    }
+    
+    @ViewBuilder
+    private func regularRow(_ room: HomeScreenRoom) -> some View {
         switch room.type {
         case .placeholder:
             HomeScreenRoomCell(room: room, isSelected: false, mediaProvider: context.mediaProvider, action: context.send)

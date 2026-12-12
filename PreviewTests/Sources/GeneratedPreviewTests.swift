@@ -467,6 +467,13 @@ extension PreviewTests {
     }
 
     @Test
+    func inboxSelectionBar() async throws {
+        for (index, preview) in InboxSelectionBar_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func inviteUsersConfirmationSheetView() async throws {
         for (index, preview) in InviteUsersConfirmationSheetView_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

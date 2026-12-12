@@ -85,8 +85,9 @@ enum JelementStyle {
         static let selectedReaction = adaptiveColor(light: 0xDCE8FF, dark: 0x2A3D60)
     }
     
-    private static func adaptiveColor(light: UInt32, dark: UInt32) -> Color {
-        Color(uiColor: UIColor { traits in
+    // SwiftUI can resolve a dynamic colour on a background render queue.
+    private nonisolated static func adaptiveColor(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { @Sendable traits in
             color(traits.userInterfaceStyle == .dark ? dark : light)
         })
     }

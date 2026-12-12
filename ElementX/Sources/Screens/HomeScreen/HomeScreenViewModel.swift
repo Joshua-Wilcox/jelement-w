@@ -31,7 +31,9 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         let id = UUID()
     }
     
-    private let userSession: UserSessionProtocol
+    var selectionTask: Task<Void, Never>?
+    let selectionAlertID = UUID()
+    let userSession: UserSessionProtocol
     private let availableSessionsPublisher: CurrentValuePublisher<[UserSessionDetails], Never>
     private let spaceFilterSubject: CurrentValueSubject<SpaceServiceFilter?, Never>
     private let analyticsService: AnalyticsServiceProtocol
@@ -227,7 +229,10 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     // MARK: - Public
     
     override func process(viewAction: HomeScreenViewAction) {
+        guard allowsDuringSelection(viewAction) else { return }
         switch viewAction {
+        case .selection(let action):
+            processSelection(action)
         case .selectRoom(let roomIdentifier):
             actionsSubject.send(.presentRoom(roomIdentifier: roomIdentifier))
         case .detachRoom(let roomIdentifier):
@@ -326,6 +331,13 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         }
     }
     
+    func showLabelConfirmation() {
+        userIndicatorController.submitIndicator(UserIndicator(id: UUID().uuidString,
+                                                              type: .toast,
+                                                              title: UntranslatedL10n.screenRoomlistAddedToLabelIos,
+                                                              icon: \.check))
+    }
+    
     // perphery: ignore - used in release mode
     func presentCrashedLastRunAlert() {
         guard userSettings.account.bugReportRageshakeConfiguration.publisher.value.isEnabled else { return }
@@ -395,6 +407,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func selectSpace(_ space: SpaceServiceFilter?) {
+        cancelSelection()
         spaceFilterSubject.send(space)
         if let space {
             var next = state
@@ -523,6 +536,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func setNetwork(_ network: ChatNetwork?) {
+        cancelSelection()
         guard state.selectedSpaceFilter == nil else { return }
         var next = state
         next.selectedNetwork = network
@@ -533,6 +547,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     }
     
     private func showInbox(_ destination: InboxDestination) {
+        cancelSelection()
         var next = state
         next.bindings.isSearchFieldFocused = false
         next.bindings.searchQuery = ""
@@ -783,9 +798,11 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             next.sections = InboxRoomSections(rooms, additionalPins: extraPins, order: saved) {
                 $0.type == .room && $0.isFavourite
             }
+            next.reconcileSelection()
             state = next
         } else {
             next.sections.updatePins(extraPins, order: saved)
+            next.reconcileSelection()
             if next.sections.pinned != state.sections.pinned { state = next }
         }
         if usesGrid, !next.sections.pinned.isEmpty {
