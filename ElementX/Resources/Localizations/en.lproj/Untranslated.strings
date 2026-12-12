@@ -153,3 +153,4 @@
 "screen_room_details_chat_info_ios" = "Chat Info";
 "screen_room_details_more_ios" = "More";
 "screen_room_details_normal_priority_ios" = "Normal Priority";
+"screen_room_details_error_retry_tag_ios" = "Couldn’t retry this change. You can try again while waiting for the chat to sync.";

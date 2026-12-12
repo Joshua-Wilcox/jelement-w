@@ -118,7 +118,7 @@ struct RoomDetailsScreen: View {
                     .accessibilityIdentifier("roomDetails.summary")
                 if let alias = details.canonicalAlias {
                     Text(alias).textSelection(.enabled)
-                } else if details.isDirect, case .heroes(let heroes) = details.avatar, heroes.count == 1, let hero = heroes.first {
+                } else if let hero = state.dmRecipientInfo?.member {
                     if let status = hero.status.displayed {
                         Text(verbatim: "\(status.emoji) \(status.text)")
                     }
@@ -130,7 +130,13 @@ struct RoomDetailsScreen: View {
             
             roomBadges
             headerSectionShortcuts.padding(.top, 8)
-            if state.inboxBusy {
+            if state.tagSync.canRetry {
+                Text(state.tagSync == .retryFailed ? UntranslatedL10n.screenRoomDetailsErrorRetryTagIos : UntranslatedL10n.screenRoomlistWaitingForSyncIos)
+                    .font(.compound.bodySM)
+                Button(L10n.actionRetry) { context.send(viewAction: .retryTag) }
+                    .buttonStyle(.compound(.tertiary, size: .small))
+                    .disabled(state.writingTag)
+            } else if state.inboxBusy {
                 ProgressView().accessibilityLabel(L10n.commonLoading)
             }
         }
@@ -182,7 +188,7 @@ struct RoomDetailsScreen: View {
                     tile(archived ? UntranslatedL10n.screenRoomlistRestoreIos : UntranslatedL10n.screenRoomlistArchiveIos,
                          symbol: archived ? "tray.and.arrow.up" : "archivebox")
                 }
-                .disabled(state.inboxBusy)
+                .disabled(state.archiveBusy || state.writingArchive)
                 .accessibilityIdentifier("roomDetails.archive")
             }
             
@@ -193,7 +199,7 @@ struct RoomDetailsScreen: View {
                     tile(state.isLowPriority ? UntranslatedL10n.screenRoomDetailsNormalPriorityIos : L10n.screenRoomlistFilterLowPriority,
                          symbol: state.isLowPriority ? "chevron.up.2" : "chevron.down.2")
                 }
-                .disabled(state.inboxBusy)
+                .disabled(state.tagsBusy)
                 .accessibilityIdentifier("roomDetails.lowPriority")
             }
             
@@ -368,7 +374,7 @@ struct RoomDetailsScreen: View {
                     kind: .toggle(Binding(get: { context.isFavourite }, set: { value in
                         context.send(viewAction: .toggleFavourite(isFavourite: value))
                     })))
-                    .disabled(context.viewState.inboxBusy)
+                    .disabled(context.viewState.tagsBusy)
                     .accessibilityIdentifier(A11yIdentifiers.roomDetailsScreen.favourite)
             
             if context.viewState.canSeeSecurityAndPrivacy {
@@ -482,6 +488,7 @@ struct RoomDetailsScreen: View {
         Button(item.cancelTitle, role: .cancel) { }
         Button(item.confirmationTitle,
                role: item.action == .ignore ? .destructive : nil) {
+            guard context.viewState.dmRecipientInfo?.member.id == item.userID else { return }
             context.send(viewAction: item.viewAction)
         }
     }

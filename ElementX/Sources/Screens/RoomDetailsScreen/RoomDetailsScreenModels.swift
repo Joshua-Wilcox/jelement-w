@@ -48,8 +48,18 @@ struct RoomDetailsScreenViewState: BindableState {
     var archiveBusy = false
     var lowPriorityEnabled = false
     var isLowPriority = false
-    var writingInbox = false
-    var awaitingTagSync = false
+    enum TagSync {
+        case idle, waiting, overdue, retryFailed
+        
+        var canRetry: Bool { self == .overdue || self == .retryFailed }
+    }
+    
+    var writingArchive = false
+    var writingTag = false
+    var tagSync = TagSync.idle
+    var awaitingTagSync: Bool { tagSync != .idle }
+    var writingInbox: Bool { writingArchive || writingTag }
+    var tagsBusy: Bool { writingTag || awaitingTagSync }
     
     var inboxBusy: Bool { archiveBusy || writingInbox || awaitingTagSync }
     var actionCount: Int { 2 + (isArchived == nil ? 0 : 1) + (lowPriorityEnabled ? 1 : 0) }
@@ -152,6 +162,7 @@ struct RoomDetailsScreenViewStateBindings {
         }
         
         let action: Action
+        let userID: String
         let cancelTitle = L10n.actionCancel
         
         var title: String {
@@ -242,6 +253,7 @@ enum RoomDetailsScreenViewAction {
     case processTapImagePacks
     case toggleFavourite(isFavourite: Bool)
     case setLowPriority(Bool)
+    case retryTag
     case archive(restore: Bool)
     case processTapRolesAndPermissions
     case processTapSecurityAndPrivacy
@@ -319,7 +331,6 @@ enum RoomDetailsScreenErrorType: Hashable {
     case unknown
     /// Last owner
     case lastOwner
-    case tagSync
 }
 
 enum RoomDetailsScreenPinnedEventsActionState {

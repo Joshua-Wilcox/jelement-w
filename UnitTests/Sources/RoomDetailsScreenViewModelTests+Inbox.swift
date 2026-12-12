@@ -15,6 +15,10 @@ extension RoomDetailsScreenViewModelTests {
         private let room = JoinedRoomProxyMock(.init(id: "chat"))
         private let settings = UserSettings.mock()
         private let info = CurrentValueSubject<RoomInfoProxyProtocol, Never>(RoomInfoProxyMock(.init(id: "chat")))
+        private let summaryList = CurrentValueSubject<[RoomSummary], Never>([])
+        private let timeout = Timeout()
+        private let notifications = NotificationSettingsProxyMock(with: .init())
+        private var client: ClientProxyMock!
         private var viewModel: RoomDetailsScreenViewModel!
         private var context: RoomDetailsScreenViewModel.Context { viewModel.context }
         
@@ -99,7 +103,8 @@ extension RoomDetailsScreenViewModelTests {
             #expect(context.viewState.awaitingTagSync)
             context.send(viewAction: .archive(restore: false))
             context.send(viewAction: .toggleFavourite(isFavourite: false))
-            #expect(!context.viewState.writingInbox)
+            #expect(context.viewState.writingArchive)
+            #expect(!context.viewState.writingTag)
             
             let confirmed = RoomInfoProxyMock(.init(id: "chat"))
             confirmed.isLowPriority = true
@@ -153,17 +158,186 @@ extension RoomDetailsScreenViewModelTests {
             #expect(!context.viewState.inboxBusy)
         }
         
-        private mutating func setupViewModel(service: BeeperInboxServiceMock? = nil, summaries: [RoomSummary] = [], lowPriorityEnabled: Bool = true) {
+        @Test("Bridge actions use the joined peer even when the bot comes first", arguments: [true, false])
+        mutating func bridgeRecipient(rawDM: Bool) async throws {
+            let peer = RoomMemberProxyMock.mockDan
+            let bot = RoomMemberProxyMock.mockBob
+            let members: [RoomMemberProxyMock] = [.mockMe, bot, peer]
+            let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: rawDM, members: members))
+            initial.isDM = rawDM
+            info.send(initial)
+            let chat = RoomSummary.mock(id: "chat", name: "Relay")
+            setupViewModel(summaries: [chat.applying(.direct(.init(userID: peer.userID, displayName: "Contact")))], members: members)
+            #expect(context.viewState.contactName == "Contact")
+            #expect(context.viewState.dmRecipientInfo?.member.id == peer.userID)
+            #expect(context.viewState.dmRecipientInfo?.verificationState == nil)
+            try await deferFulfillment(context.observe(\.viewState.dmRecipientInfo?.verificationState)) { $0 == .notVerified }.fulfill()
+            let lookups = client.userIdentityForFallBackToServerReceivedInvocations.filter(\.fallBackToServer)
+            #expect(!lookups.isEmpty)
+            #expect(lookups.allSatisfy { $0.userID == peer.userID })
+            let link = try #require(peer.permalink)
+            #expect(context.viewState.shortcuts.contains(.share(link: link)))
+            var actions = [RoomDetailsScreenViewModelAction]()
+            let subscription = viewModel.actions.sink { actions.append($0) }
+            defer { subscription.cancel() }
+            context.send(viewAction: .processTapRecipientProfile)
+            context.send(viewAction: .processTapInvite)
+            #expect(actions == [.requestRecipientDetailsPresentation(userID: peer.userID),
+                                .requestInviteToNewRoomPresentation(selectedInvitee: .init(member: peer))])
+            #expect(client.ignoreUserReceivedUserID == nil)
+            let ignored = deferFulfillment(context.observe(\.viewState.dmRecipientInfo?.member.isIgnored)) { $0 == true }
+            context.send(viewAction: .ignoreConfirmed)
+            try await ignored.fulfill()
+            #expect(client.ignoreUserReceivedUserID == peer.userID)
+            context.send(viewAction: .processTapUnignore)
+            #expect(context.ignoreUserRoomAlertItem != nil)
+            summaryList.send([chat.applying(.group)])
+            #expect(context.viewState.dmRecipientInfo == nil)
+            #expect(context.viewState.contactName == nil)
+            #expect(context.ignoreUserRoomAlertItem == nil)
+            #expect(!context.viewState.shortcuts.contains(.share(link: link)))
+            context.send(viewAction: .processTapRecipientProfile)
+            #expect(actions.count == 2)
+        }
+        
+        @Test("An unresolved bridge contact never falls back to the only other member")
+        mutating func unresolvedBridge() {
+            let members: [RoomMemberProxyMock] = [.mockMe, .mockBob]
+            info.send(RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members)))
+            let chat = RoomSummary.mock(id: "chat", name: "Relay")
+            setupViewModel(summaries: [chat.applying(.direct(.init(member: RoomMemberProxyMock.mockDan)))], members: members)
+            #expect(context.viewState.dmRecipientInfo == nil)
+            #expect(context.viewState.contactName == "Dan")
+            summaryList.send([chat.applying(.group)])
+            #expect(context.viewState.dmRecipientInfo == nil)
+            #expect(context.viewState.contactName == nil)
+        }
+        
+        @Test("Matrix DMs without a summary require one unambiguous peer", arguments: [true, false])
+        mutating func matrixRecipient(ambiguous: Bool) {
+            let members: [RoomMemberProxyMock] = ambiguous ? [.mockMe, .mockBob, .mockDan] : [.mockMe, .mockDan]
+            let initial = RoomInfoProxyMock(.init(id: "chat", isDirect: true, members: members))
+            initial.isDM = true
+            info.send(initial)
+            setupViewModel(members: members)
+            #expect(context.viewState.dmRecipientInfo?.member.id == (ambiguous ? nil : RoomMemberProxyMock.mockDan.userID))
+        }
+        
+        @Test("A missing confirmation leaves Archive available and a failed retry can be retried until sync")
+        mutating func missingConfirmation() async throws {
+            let service = BeeperInboxServiceMock(.init())
+            setupViewModel(service: service)
+            #expect(context.viewState.tagSync == .idle)
+            let waiting = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .waiting }
+            context.send(viewAction: .toggleFavourite(isFavourite: true))
+            try await waiting.fulfill()
+            context.send(viewAction: .retryTag)
+            #expect(!context.viewState.writingTag)
+            timeout.fire?()
+            #expect(context.viewState.tagSync == .overdue)
+            #expect(context.alertInfo == nil)
+            context.send(viewAction: .archive(restore: false))
+            #expect(context.viewState.writingArchive)
+            context.send(viewAction: .setLowPriority(true))
+            #expect(!context.viewState.writingTag)
+            
+            room.flagAsFavouriteReturnValue = .failure(.eventNotFound)
+            let failed = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .retryFailed }
+            context.send(viewAction: .retryTag)
+            context.send(viewAction: .retryTag)
+            try await failed.fulfill()
+            #expect(context.alertInfo == nil)
+            #expect(context.viewState.tagSync.canRetry)
+            #expect(!context.isFavourite)
+            #expect(room.flagAsFavouriteReceivedInvocations == [true, true])
+            
+            room.flagAsFavouriteReturnValue = .success(())
+            let retried = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .waiting }
+            context.send(viewAction: .retryTag)
+            try await retried.fulfill()
+            #expect(room.flagAsFavouriteReceivedInvocations == [true, true, true])
+            #expect(room.setLowPriorityCallsCount == 0)
+            let confirmed = RoomInfoProxyMock(.init(id: "chat"))
+            confirmed.isFavourite = true
+            let synced = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .idle }
+            info.send(confirmed)
+            try await synced.fulfill()
+            timeout.fire?()
+            #expect(!context.viewState.tagsBusy)
+            #expect(context.isFavourite)
+        }
+        
+        @Test("A tag timeout and failed retry preserve the last owner warning")
+        mutating func competingWarning() async throws {
+            let members: [RoomMemberProxyMock] = [.mockMeCreator, .mockDan]
+            info.send(RoomInfoProxyMock(.init(id: "chat", members: members)))
+            setupViewModel(members: members)
+            try await deferFulfillment(context.observe(\.viewState.accountOwner)) { $0?.role.isOwner == true }.fulfill()
+            #expect(context.alertInfo == nil)
+            let waiting = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .waiting }
+            context.send(viewAction: .setLowPriority(true))
+            try await waiting.fulfill()
+            context.send(viewAction: .processTapLeave)
+            #expect(context.alertInfo?.id == .lastOwner)
+            timeout.fire?()
+            #expect(context.viewState.tagSync == .overdue)
+            #expect(context.alertInfo?.id == .lastOwner)
+            room.setLowPriorityReturnValue = .failure(.eventNotFound)
+            let failed = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .retryFailed }
+            context.send(viewAction: .retryTag)
+            try await failed.fulfill()
+            #expect(context.alertInfo?.id == .lastOwner)
+            context.alertInfo = nil
+            #expect(context.viewState.tagSync.canRetry)
+        }
+        
+        @Test("A pending tag neither replaces nor dismisses a mute error")
+        mutating func competingMuteError() async throws {
+            setupViewModel()
+            try await deferFulfillment(context.observe(\.viewState.notificationSettingsState)) { $0.isLoaded }.fulfill()
+            #expect(!context.viewState.areNotificationsMuted)
+            #expect(context.alertInfo == nil)
+            let waiting = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .waiting }
+            context.send(viewAction: .toggleFavourite(isFavourite: true))
+            try await waiting.fulfill()
+            notifications.setNotificationModeRoomIdModeClosure = { _, _ in throw CancellationError() }
+            let error = deferFulfillment(context.observe(\.alertInfo)) { $0?.message == L10n.screenRoomDetailsErrorMuting }
+            context.send(viewAction: .processToggleMuteNotifications)
+            try await error.fulfill()
+            timeout.fire?()
+            #expect(context.viewState.tagSync == .overdue)
+            #expect(context.alertInfo?.message == L10n.screenRoomDetailsErrorMuting)
+            let confirmed = RoomInfoProxyMock(.init(id: "chat"))
+            confirmed.isFavourite = true
+            let synced = deferFulfillment(context.observe(\.viewState.tagSync)) { $0 == .idle }
+            info.send(confirmed)
+            try await synced.fulfill()
+            #expect(context.alertInfo?.message == L10n.screenRoomDetailsErrorMuting)
+        }
+        
+        private final class Timeout {
+            var fire: (@MainActor @Sendable () -> Void)?
+        }
+        
+        private mutating func setupViewModel(service: BeeperInboxServiceMock? = nil, summaries: [RoomSummary] = [],
+                                             lowPriorityEnabled: Bool = true,
+                                             members: [RoomMemberProxyMock] = []) {
+            room.membersPublisher = CurrentValueSubject<[RoomMemberProxyProtocol], Never>(members).asCurrentValuePublisher()
             room.infoPublisher = info.asCurrentValuePublisher()
             settings.app.lowPriorityFilterEnabled = lowPriorityEnabled
-            let client = ClientProxyMock(.init(beeperInbox: service))
-            client.staticRoomSummaryProvider = RoomSummaryProviderMock(.init(state: .loaded(summaries)))
+            client = ClientProxyMock(.init(beeperInbox: service))
+            let provider = RoomSummaryProviderMock(.init(state: .loaded(summaries)))
+            summaryList.send(summaries)
+            provider.roomListPublisher = summaryList.asCurrentValuePublisher()
+            client.staticRoomSummaryProvider = provider
             viewModel = RoomDetailsScreenViewModel(roomProxy: room,
                                                    userSession: UserSessionMock(.init(clientProxy: client, userSettings: settings)),
                                                    analyticsService: AnalyticsServiceMock(.init()),
                                                    userIndicatorController: UserIndicatorControllerMock(),
-                                                   notificationSettingsProxy: NotificationSettingsProxyMock(with: .init()),
-                                                   attributedStringBuilder: AttributedStringBuilder(mentionBuilder: MentionBuilder()))
+                                                   notificationSettingsProxy: notifications,
+                                                   attributedStringBuilder: AttributedStringBuilder(mentionBuilder: MentionBuilder())) { [timeout] in
+                timeout.fire = $0
+            }
         }
     }
 }
