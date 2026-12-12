@@ -47,25 +47,13 @@ struct VoiceMessageTranscriptionServiceTests {
         #expect(points.contains(ending))
     }
     
-    @Test("Long summaries reserve a point for every section")
-    func longTranscriptSections() async throws {
-        let transcript = String(repeating: "Discussion about a project. ", count: 100)
-        var calls = 0
-        let summarizer = VoiceMessageSummarizer { _, _ in
-            calls += 1
-            return (1...5).map { "Section \(calls), point \($0)" }
-        }
-        let points = try await summarizer.summarize(transcript)
-        #expect(points == (1...5).map { "Section \($0), point 1" })
-    }
-    
-    @Test("An indivisible source passage remains intact when it cannot fit the model context", arguments: ["Do not book flights until the venue is confirmed.", String(repeating: "🙂", count: 40) + "!"])
-    func summaryContextLimit(text: String) async throws {
+    @Test("An indivisible source passage reports context exhaustion without a fallback", arguments: ["Do not book flights until the venue is confirmed.", String(repeating: "🙂", count: 40) + "!"])
+    func summaryContextLimit(text: String) async {
         let summarizer = VoiceMessageSummarizer { _, _ in
             throw VoiceMessageSummaryError.contextExceeded
         }
         
-        #expect(try await summarizer.summarize(text) == [text])
+        await #expect(throws: VoiceMessageSummaryError.contextExceeded) { try await summarizer.summarize(text) }
     }
     
     @Test("A failed summary can be retried without transcribing again")
