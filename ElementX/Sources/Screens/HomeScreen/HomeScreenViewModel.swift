@@ -737,7 +737,10 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             let direct = info.activeMembersCount == 2
             let current = try await settings.getNotificationSettings(roomId: roomID, isEncrypted: encrypted, isOneToOne: direct)
             try Task.checkCancellation()
-            guard (current.mode == .mute) != muted else { return }
+            guard (current.mode == .mute) != muted else {
+                notificationModeChanged(muted: muted, roomID: roomID)
+                return
+            }
             if muted, !current.isDefault {
                 state.bindings.alertInfo = .init(id: UUID(),
                                                  title: UntranslatedL10n.screenRoomlistCustomNotificationsIos,
@@ -754,6 +757,15 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
                 try await settings.unmuteRoom(roomId: roomID, isEncrypted: encrypted, isOneToOne: direct)
             }
         }
+    }
+    
+    private func notificationModeChanged(muted: Bool, roomID: String) {
+        state.bindings.alertInfo = .init(id: UUID(),
+                                         title: muted ? UntranslatedL10n.screenRoomlistAlreadyMutedIos : UntranslatedL10n.screenRoomlistAlreadyUnmutedIos,
+                                         primaryButton: .init(title: muted ? L10n.commonUnmute : L10n.commonMute) { [weak self] in
+                                             self?.setMuted(!muted, roomID: roomID)
+                                         },
+                                         secondaryButton: .init(title: L10n.actionDone, role: .cancel, action: nil))
     }
     
     private func performRoomAction(_ roomID: String,

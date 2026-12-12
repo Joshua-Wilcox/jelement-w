@@ -166,6 +166,10 @@ internal nonisolated enum UntranslatedL10n {
   internal static var screenRoomDetailsChatBackgroundIos: String { return UntranslatedL10n.tr("Untranslated", "screen_room_details_chat_background_ios") }
   /// Add to label
   internal static var screenRoomlistAddLabelIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_add_label_ios") }
+  /// This chat is already muted
+  internal static var screenRoomlistAlreadyMutedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_already_muted_ios") }
+  /// This chat is already unmuted
+  internal static var screenRoomlistAlreadyUnmutedIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_already_unmuted_ios") }
   /// Couldn’t update the archive. The chat will stay here until the change is confirmed.
   internal static var screenRoomlistArchiveErrorIos: String { return UntranslatedL10n.tr("Untranslated", "screen_roomlist_archive_error_ios") }
   /// This chat is still catching up. Try again after it finishes syncing.

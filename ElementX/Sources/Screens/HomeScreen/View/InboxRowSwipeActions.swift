@@ -31,6 +31,17 @@ struct InboxRowSwipeActions: ViewModifier {
     @State private var rowWidth: CGFloat = 0
     private let actionWidth: CGFloat = 80
     
+    private struct Presentation: Hashable {
+        let leading: String?
+        let trailing: String?
+        let allowsFullSwipe: Bool
+        let isEnabled: Bool
+    }
+    
+    private var presentation: Presentation {
+        Presentation(leading: leading?.title, trailing: trailing?.title, allowsFullSwipe: allowsFullSwipe, isEnabled: isEnabled)
+    }
+    
     private var direction: CGFloat { layoutDirection == .leftToRight ? 1 : -1 }
     
     func body(content: Content) -> some View {
@@ -46,6 +57,8 @@ struct InboxRowSwipeActions: ViewModifier {
                 } onPresentationChanged: { isPresented in
                     updatePresentation(isPresented)
                 }
+                // Dismiss a revealed action if a sync changes its meaning before the user releases.
+                .id(presentation)
         } else {
             fallback(content)
         }
@@ -98,7 +111,7 @@ struct InboxRowSwipeActions: ViewModifier {
             .onChange(of: openRoomID) {
                 if openRoomID != roomID, offset != 0 || gestureOrigin != nil { close() }
             }
-            .onChange(of: [leading?.title, trailing?.title, isEnabled ? roomID : nil]) {
+            .onChange(of: presentation) {
                 if openRoomID == roomID { close() }
             }
             .onDisappear {

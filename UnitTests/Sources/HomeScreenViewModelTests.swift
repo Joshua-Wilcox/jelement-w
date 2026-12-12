@@ -306,7 +306,17 @@ final class HomeScreenViewModelTests {
         try await done.fulfill()
         #expect(settings.setNotificationModeRoomIdModeCallsCount == writes)
         #expect(settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCallsCount == restores)
-        #expect(context.alertInfo == nil)
+        if writes + restores == 0 {
+            let prompt = try #require(context.alertInfo)
+            #expect(prompt.primaryButton.title == (muted ? L10n.commonUnmute : L10n.commonMute))
+            let finished = deferFulfillment(context.$viewState.dropFirst()) { !$0.pendingRoomActions.contains("1") && settings.getNotificationSettingsRoomIdIsEncryptedIsOneToOneCallsCount == 2 }
+            prompt.primaryButton.action?()
+            try await finished.fulfill()
+            #expect(settings.setNotificationModeRoomIdModeCallsCount == (muted ? 0 : 1))
+            #expect(settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCallsCount == (muted ? 1 : 0))
+        } else {
+            #expect(context.alertInfo == nil)
+        }
     }
     
     @Test("Quick mute cannot replace a custom notifications policy")
