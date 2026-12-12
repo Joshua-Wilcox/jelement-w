@@ -99,26 +99,18 @@ struct RoomScreen: View {
                 .animation(.elementDefault, value: markAsReadSource)
             }
             .topBanners([
-                TopBannerLayer(verticalBanners: [
-                    TopBannerItem(pinnedItemsBanner, isVisible: isPinnedItemsBannerVisible && !isVoiceOverEnabled),
-                    TopBannerItem(liveLocationBanner, isVisible: isLiveLocationBannerVisible && !isVoiceOverEnabled)
-                ]),
-                // This can overlay on top of the stacked banners
+                TopBannerLayer(liveLocationBanner, isVisible: isLiveLocationBannerVisible && !isVoiceOverEnabled),
                 TopBannerLayer(knockRequestsBanner, isVisible: isKnockRequestsBannerVisible)
             ], footer: dateBadge)
-            .safeAreaInset(edge: .top) {
-                // When VoiceOver is enabled the scroll gestures don't trigger, so the banner never
-                // hides itself and the .overlay layout above would permanently obscure the top of
-                // the timeline. So whenever VoiceOver is enabled we use a safe area inset to
-                // vertically stack it above the timeline instead.
-                if isPinnedItemsBannerVisible || isLiveLocationBannerVisible, isVoiceOverEnabled {
-                    VStack(spacing: 0) {
-                        if isPinnedItemsBannerVisible {
-                            pinnedItemsBanner
-                        }
-                        if isLiveLocationBannerVisible {
-                            liveLocationBanner
-                        }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // A jump to the oldest event cannot scroll any further to uncover a pinned overlay.
+                VStack(spacing: 0) {
+                    if isPinnedItemsBannerVisible {
+                        pinnedItemsBanner
+                            .overlay(alignment: .bottom) { Divider() }
+                    }
+                    if isLiveLocationBannerVisible, isVoiceOverEnabled {
+                        liveLocationBanner
                     }
                 }
             }
@@ -145,7 +137,7 @@ struct RoomScreen: View {
             }
             .particleEffect(timelineContext.viewState.particleEffect)
             .navigationBarBackButtonHidden(isMessageSelectionActive)
-            .toolbarRole(RoomHeaderView.toolbarRole)
+            .toolbarRole(UIDevice.current.isPhone ? .automatic : RoomHeaderView.toolbarRole)
             .fixesTitleViewOnCancelledPop()
             .navigationTitle(L10n.screenRoomTitle) // Hidden but used for back button text.
             .navigationBarTitleDisplayMode(.inline)
@@ -328,7 +320,8 @@ struct RoomScreen: View {
                            roomAvatar: context.viewState.roomAvatar,
                            dmRecipientDetails: context.viewState.dmRecipientDetails,
                            roomHistorySharingState: context.viewState.roomHistorySharingState,
-                           mediaProvider: context.mediaProvider) {
+                           mediaProvider: context.mediaProvider,
+                           isConversationTitle: UIDevice.current.isPhone) {
                 context.send(viewAction: .displayRoomDetails)
             }
             .disabled(isMessageSelectionActive) // The room details would cover the selection.
