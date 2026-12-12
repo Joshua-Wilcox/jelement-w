@@ -14,7 +14,7 @@ struct JelementStyleTests {
     func backgroundColours() async {
         let colours = [JelementStyle.accent, JelementStyle.accentFill, JelementStyle.Inbox.filterSurface,
                        JelementStyle.Conversation.outgoing, JelementStyle.Conversation.incoming,
-                       JelementStyle.Conversation.selectedReaction]
+                       JelementStyle.Conversation.selectedReaction, JelementStyle.Conversation.secondaryText]
         let adaptive = await Task.detached {
             let light = UITraitCollection(userInterfaceStyle: .light)
             let dark = UITraitCollection(userInterfaceStyle: .dark)

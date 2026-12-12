@@ -52,6 +52,8 @@ enum FeatureSmokeFixtures {
             makeSmokeVoiceTimeline(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeVoiceSummaryTimeline:
             makeSmokeVoiceSummaryTimeline(appSettings: appSettings, analytics: analytics)
+        case .jelementSmokeVoiceSummaryDetail:
+            makeSmokeVoiceSummaryDetail(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeMediaFilesVoice:
             makeSmokeMediaFilesVoice(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeVoiceComposer:
@@ -287,6 +289,21 @@ enum FeatureSmokeFixtures {
                                     items: items,
                                     states: states,
                                     transcriptsOnAction: transcriptsOnAction,
+                                    appSettings: appSettings,
+                                    analytics: analytics)
+    }
+    
+    private static func makeSmokeVoiceSummaryDetail(appSettings: AppSettings,
+                                                    analytics: AnalyticsServiceProtocol) -> FeatureSmokeFixture {
+        let source = makeMediaSource("mxc://smoke.local/summary-transcript")
+        let state = VoiceMessageTranscriptionState(status: .completed(transcript: .mockTranscript),
+                                                   summaryStatus: .completed(["Arriving at 5pm and asking you to bring tomorrow’s slides."]))
+        let item = makeVoiceTimelineItem(eventID: "$voice-full-text", senderName: "Alice", duration: 7, source: source)
+        return makeVoiceRoomFixture(roomID: "smoke-voice-detail",
+                                    roomName: "Planning",
+                                    items: [item],
+                                    states: [source: state],
+                                    transcriptsOnAction: [:],
                                     appSettings: appSettings,
                                     analytics: analytics)
     }

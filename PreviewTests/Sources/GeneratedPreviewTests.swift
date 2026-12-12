@@ -1713,6 +1713,13 @@ extension PreviewTests {
     }
 
     @Test
+    func voiceMessageSummaryView() async throws {
+        for (index, preview) in VoiceMessageSummaryView_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func voiceMessageTranscriptionView() async throws {
         for (index, preview) in VoiceMessageTranscriptionView_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

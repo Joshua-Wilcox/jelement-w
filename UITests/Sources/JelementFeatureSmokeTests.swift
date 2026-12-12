@@ -774,6 +774,33 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Record voice message."].waitForExistence(timeout: Constants.timeout))
     }
     
+    func testVoiceSummaryTranscriptDisclosure() {
+        let app = Application.launchForSmokeTest(.jelementSmokeVoiceSummaryDetail, disableTimelineAccessibility: false)
+        let toggle = app.buttons["voiceMessageTranscriptToggle"]
+        let summary = app.staticTexts["Arriving at 5pm and asking you to bring tomorrow’s slides."]
+        let transcript = app.staticTexts["Hi Bob, I'll be there at 5pm. Could you bring the slides for tomorrow's meeting?"]
+        
+        XCTAssertTrue(toggle.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summary.exists)
+        XCTAssertFalse(transcript.exists)
+        XCTAssertEqual(toggle.label, "Show transcript")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        attachScreen("Main point")
+        toggle.tap(.center)
+        XCTAssertTrue(transcript.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(summary.exists)
+        XCTAssertEqual(toggle.label, "Hide transcript")
+        XCTAssertLessThan(summary.frame.maxY, transcript.frame.minY)
+        attachScreen("Transcript open")
+        if !toggle.isHittable {
+            app.swipeDown()
+        }
+        toggle.tap(.center)
+        XCTAssertTrue(transcript.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertEqual(toggle.label, "Show transcript")
+        XCTAssertTrue(summary.exists)
+    }
+    
     func testRoomTimelineVoiceSummaryStatesAndCancel() {
         let app = Application.launchForSmokeTest(.jelementSmokeVoiceSummaryTimeline, disableTimelineAccessibility: false)
         
@@ -794,6 +821,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(loadingTranscript.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(summarisingIndicator.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(cancelSummaryButton.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThanOrEqual(cancelSummaryButton.frame.height, 44)
         XCTAssertFalse(summariseButton.exists)
         
         cancelSummaryButton.tap(.center)

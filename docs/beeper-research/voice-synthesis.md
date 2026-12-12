@@ -51,3 +51,13 @@ On macOS 27.2 on this Apple silicon Mac using the live local model, all 21 devel
 An earlier prompt kept an obsolete time. Requiring the last time blindly then lost a different, still-relevant doors-open time. The current version carries narrowly identified clock relationships into the final merge, checks the candidate, and on rejection retries once with the final update given prominence. The tests also exercise loss of negation, a price that shares digits with a deadline, unrelated names, repeated boilerplate, model cancellation and a late stale response.
 
 The app's combined regression run passed 564 cases in 39 suites on the iOS 27.0 simulator. The timeline and Files flows use injected completion states. They cover rendering and cancellation separately from generation. Actual speech recognition and on-phone generation, including latency and language support, remain device checks.
+
+## Reading a voice note
+
+The timeline and Files use the same transcript view. Completed summaries show the main points first, with a disclosure for the full transcript. A single point reads as a paragraph. Longer lists retain distinct points. The time-aligned transcript remains available during playback. If generation fails, the transcript stays accessible with the original retry action.
+
+The iPhone 17 simulator on iOS 27.0 passed 564 tests in 39 suites. Four light-mode UI flows covered cancellation in Files and the timeline, transcription retry, and showing and hiding the transcript. The disclosure also passed in dark mode and at Accessibility Extra Large. The generated voice summary and reply history accessibility checks passed before the final contrast and target-size pass. Those audits omit contrast and text clipping. Check actual VoiceOver focus, long-recording playback during expansion, Files scrubbing and iPhone model quality manually. The canonical iOS 27.2 snapshot runtime was unavailable.
+
+| Main point | Expanded transcript | Large type | Cancel at large type |
+| --- | --- | --- | --- |
+| ![Voice summary](screenshots/summary-compact.png) | ![Expanded transcript in dark mode](screenshots/summary-dark.png) | ![Transcript at large type](screenshots/summary-large.png) | ![Active summarisation](screenshots/summary-progress-large.png) |
