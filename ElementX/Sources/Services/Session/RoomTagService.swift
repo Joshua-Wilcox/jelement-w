@@ -42,7 +42,7 @@ final class RoomTagService {
         var title: String {
             switch change {
             case .favourite(let pin): pin ? L10n.actionPin : L10n.actionUnpin
-            case .lowPriority(let quiet): quiet ? UntranslatedL10n.screenRoomlistMoveToLowPriority : UntranslatedL10n.screenRoomlistMoveToInbox
+            case .lowPriority(let quiet): quiet ? UntranslatedL10n.screenRoomlistMoveToLowPriority : UntranslatedL10n.screenRoomlistMoveToNormalPriorityIos
             }
         }
         
@@ -72,12 +72,20 @@ final class RoomTagService {
         var task: Task<Void, Never>?
         var indexTags: Tags?
         var indexMatched: Bool { indexTags?.match(change) == true }
+        var result: AsyncStream<Bool>.Continuation?
+        var dispatched = false
         var confirmed = false
         var needsConfirmation = false
         
         init(roomID: String, change: Change) {
             status = Status(roomID: roomID, change: change)
             self.change = change
+        }
+        
+        func resolve(_ confirmed: Bool) {
+            result?.yield(confirmed)
+            result?.finish()
+            result = nil
         }
     }
     
@@ -108,6 +116,36 @@ final class RoomTagService {
         claims[roomID] = claim
         subject.value[roomID] = claim.status
         write(claim, room: room, retry: false, onFavourite: onFavourite, onFailure: onFailure)
+    }
+    
+    /// Waits for this attempt only. A retry from another window owns its own outcome.
+    func setLowPriority(_ value: Bool, roomID: String, isEligible: @escaping () -> Bool) async -> Bool {
+        guard !Task.isCancelled, claims[roomID] == nil else { return false }
+        let claim = Claim(roomID: roomID, change: .lowPriority(value))
+        let (stream, continuation) = AsyncStream.makeStream(of: Bool.self)
+        claim.result = continuation
+        claims[roomID] = claim
+        subject.value[roomID] = claim.status
+        write(claim, room: nil, retry: false, isEligible: isEligible, onFavourite: { }, onFailure: { })
+        // Stop waiting even if lookup or the setter stalls. Keep an in-flight write protected.
+        schedule { [weak self, weak claim] in
+            guard let claim, claim.result != nil else { return }
+            claim.resolve(false)
+            if !claim.dispatched {
+                self?.cancel(claim)
+            } else if claim.status.phase == .waiting {
+                claim.status.phase = .overdue
+                self?.subject.value[roomID] = claim.status
+            }
+        }
+        var iterator = stream.makeAsyncIterator()
+        let confirmed = await iterator.next()
+        if Task.isCancelled, !claim.dispatched { cancel(claim) }
+        guard confirmed == true, !Task.isCancelled, claims[roomID] == nil,
+              let info = claim.room?.infoPublisher.value, info.membership == .joined else { return false }
+        let latest = client.staticRoomSummaryProvider.roomListPublisher.value.first { $0.id == roomID }
+        guard let latest, latest.isJoined else { return false }
+        return claim.change.matches(info) || claim.change.matches(favourite: latest.isFavourite, lowPriority: latest.isLowPriority)
     }
     
     func retry(roomID: String, id: UUID, onFavourite: @escaping () -> Void = { }) {
@@ -165,6 +203,7 @@ final class RoomTagService {
     }
     
     private func write(_ claim: Claim, room: JoinedRoomProxyProtocol?, retry: Bool,
+                       isEligible: @escaping () -> Bool = { true },
                        onFavourite: @escaping () -> Void, onFailure: @escaping () -> Void) {
         let roomID = claim.status.roomID
         claim.task = Task { [weak self, weak claim, change = claim.change, client] in
@@ -175,6 +214,10 @@ final class RoomTagService {
             } else {
                 let result = await client.roomForIdentifier(roomID)
                 guard !Task.isCancelled, let claim, self?.claims[roomID] === claim else { return }
+                guard isEligible() else {
+                    self?.remove(roomID)
+                    return
+                }
                 switch result {
                 case .joined(let joined):
                     target = joined
@@ -195,15 +238,16 @@ final class RoomTagService {
                 return
             }
             if pending.confirmed {
-                self?.remove(roomID)
+                self?.remove(roomID, confirmed: true)
                 return
             }
             if pending.room == nil { self?.observe(target, claim: pending) }
             // A different window can finish the same change during the room lookup.
             if change.matches(target.infoPublisher.value), pending.indexMatched {
-                self?.remove(roomID)
+                self?.remove(roomID, confirmed: true)
                 return
             }
+            pending.dispatched = true
             let result = switch change {
             case .favourite(let value): await target.flagAsFavourite(value)
             case .lowPriority(let value): await target.setLowPriority(value)
@@ -219,19 +263,20 @@ final class RoomTagService {
         case .success:
             if case .favourite = claim.change { onFavourite() }
             if claim.confirmed {
-                remove(roomID)
+                remove(roomID, confirmed: true)
                 return
             }
             claim.needsConfirmation = true
             claim.status.phase = .waiting
             subject.value[roomID] = claim.status
+            guard claim.result == nil else { return }
             schedule { [weak self, id = claim.status.id] in
                 guard let self, let current = claims[roomID], current.status.id == id, current.status.phase == .waiting else { return }
                 current.status.phase = .overdue
                 subject.value[roomID] = current.status
             }
         case .failure(let error):
-            if case .sdkError(let underlying) = error, underlying is CancellationError, !retry {
+            if case .sdkError(let underlying) = error, underlying is CancellationError, !retry, claim.result == nil {
                 remove(roomID)
             } else if claim.indexMatched, let room = claim.room, claim.change.matches(room.infoPublisher.value) {
                 remove(roomID)
@@ -246,6 +291,7 @@ final class RoomTagService {
         guard claims[roomID] === claim else { return }
         // The SDK can set the new tag and fail while removing its opposite.
         // Keep the original intent in the session even if its window disappeared.
+        claim.resolve(false)
         claim.confirmed = false
         claim.status.phase = claim.needsConfirmation ? .retryFailed : .failed
         subject.value[roomID] = claim.status
@@ -256,7 +302,7 @@ final class RoomTagService {
         guard claims[claim.status.roomID] === claim else { return }
         // An intermediate echo can be superseded before the setter returns.
         claim.confirmed = tags.match(claim.change)
-        if claim.confirmed, claim.status.phase != .writing { remove(claim.status.roomID) }
+        if claim.confirmed, claim.status.phase != .writing { remove(claim.status.roomID, confirmed: true) }
     }
     
     private func cancel(_ claim: Claim) {
@@ -265,7 +311,8 @@ final class RoomTagService {
         remove(claim.status.roomID)
     }
     
-    private func remove(_ roomID: String) {
+    private func remove(_ roomID: String, confirmed: Bool = false) {
+        claims[roomID]?.resolve(confirmed)
         claims[roomID] = nil
         if claims.isEmpty { indexObservation = nil }
         subject.value[roomID] = nil

@@ -13,13 +13,15 @@ struct InboxSelection {
     }
     
     enum Operation {
-        case archive, restore, read
+        case archive, restore, read, lowPriority, normalPriority
         
         var title: String {
             switch self {
             case .archive: UntranslatedL10n.screenRoomlistArchiveIos
             case .restore: UntranslatedL10n.screenRoomlistRestoreIos
             case .read: L10n.screenRoomlistMarkAsRead
+            case .lowPriority: UntranslatedL10n.screenRoomlistMoveToLowPriority
+            case .normalPriority: UntranslatedL10n.screenRoomlistMoveToNormalPriorityIos
             }
         }
     }
@@ -66,6 +68,10 @@ extension HomeScreenViewState {
         case .archive, .restore:
             guard supportsArchive else { return [] }
             return selection.ids.filter { archive.archivedRoomIDs.contains($0) == (operation == .restore) }
+        case .lowPriority, .normalPriority:
+            guard lowPriorityEnabled else { return [] }
+            let eligible = Set(selectableRooms.filter { $0.isLowPriority == (operation == .normalPriority) }.map(\.id))
+            return selection.ids.filter { eligible.contains($0) }
         case .read:
             let unread = Set(selectableRooms.filter(\.badges.isDotShown).map(\.id))
             return selection.ids.filter { unread.contains($0) }
@@ -83,6 +89,10 @@ extension HomeScreenViewState {
 }
 
 extension HomeScreenViewModel {
+    private enum PriorityFailure: Error {
+        case unconfirmed
+    }
+    
     private enum ReadFailure: Error {
         case clearedFlagOnly
     }
@@ -144,22 +154,26 @@ extension HomeScreenViewModel {
         let ids = state.targets(for: operation)
         guard !ids.isEmpty else { return }
         let start: () -> Void = { [weak self] in
-            self?.startUpdate(operation, ids: ids, selectionID: selection.id)
+            self?.startUpdate(operation, ids: ids, selection: selection)
         }
-        if selection.ids.count == 1 {
+        if selection.ids.count == 1, operation != .lowPriority {
             start()
         } else {
+            let message = operation == .lowPriority
+                ? UntranslatedL10n.screenRoomlistConfirmLowPriorityIos(ids.count, selection.ids.count)
+                : UntranslatedL10n.screenRoomlistConfirmSelectionIos(ids.count, selection.ids.count)
             state.bindings.alertInfo = .init(id: selectionAlertID,
                                              title: operation.title,
-                                             message: UntranslatedL10n.screenRoomlistConfirmSelectionIos(ids.count, selection.ids.count),
+                                             message: message,
                                              primaryButton: .init(title: operation.title, action: start),
                                              secondaryButton: .init(title: L10n.actionCancel, role: .cancel, action: nil))
         }
     }
     
-    private func startUpdate(_ operation: InboxSelection.Operation, ids: [String], selectionID: UUID) {
+    private func startUpdate(_ operation: InboxSelection.Operation, ids: [String], selection: InboxSelection) {
+        let selectionID = selection.id
         guard state.selection?.id == selectionID, state.selection?.progress == nil else { return }
-        guard ids == state.targets(for: operation), ids.allSatisfy({ state.canUpdate($0) }) else {
+        guard state.selection?.ids == selection.ids, ids == state.targets(for: operation), ids.allSatisfy({ state.canUpdate($0) }) else {
             selectionError(UntranslatedL10n.screenRoomlistSelectionChangedIos)
             return
         }
@@ -189,7 +203,9 @@ extension HomeScreenViewModel {
     
     private func stopSelection(after error: Error) {
         state.selection?.progress = nil
-        if case ReadFailure.clearedFlagOnly = error {
+        if case PriorityFailure.unconfirmed = error {
+            selectionError(UntranslatedL10n.screenRoomlistPriorityStoppedIos)
+        } else if case ReadFailure.clearedFlagOnly = error {
             selectionError(UntranslatedL10n.screenRoomlistFlagClearedOnlyIos)
         } else if case BeeperInboxError.rateLimited = error {
             selectionError(UntranslatedL10n.screenRoomlistArchiveRateLimitIos)
@@ -203,12 +219,36 @@ extension HomeScreenViewModel {
         state.pendingRoomActions.insert(id)
         defer { state.pendingRoomActions.remove(id) }
         switch operation {
+        case .lowPriority, .normalPriority:
+            let confirmed = await userSession.roomTags.setLowPriority(operation == .lowPriority, roomID: id) { [weak self] in
+                self?.canChangePriority(id, operation: operation, selectionID: selectionID) == true
+            }
+            if !confirmed, state.pendingTagRoomIDs.contains(id) { throw PriorityFailure.unconfirmed }
+            guard confirmed, currentChat(id) != nil, state.isSettled(id) else { throw BeeperInboxError.incomplete }
         case .read:
             try await markSelectionRead(id, selectionID: selectionID)
         case .archive, .restore:
             guard let service = userSession.clientProxy.beeperInbox else { throw BeeperInboxError.incomplete }
             try await service.perform(operation == .archive ? .archive : .restore, roomID: id).get()
         }
+    }
+    
+    private func canChangePriority(_ id: String, operation: InboxSelection.Operation, selectionID: UUID) -> Bool {
+        guard state.selection?.id == selectionID, state.indexReady, state.targets(for: operation).contains(id),
+              state.selectedSpaceFilter?.descendants.contains(id) != false,
+              userSession.userSettings.app.lowPriorityFilterEnabled, let summary = currentChat(id),
+              summary.isLowPriority == (operation == .normalPriority) else { return false }
+        let archive = userSession.clientProxy.beeperInbox?.snapshotPublisher.value ?? state.archive
+        guard !archive.isCatchingUp, !archive.busyRoomIDs.contains(id) else { return false }
+        let labels = userSession.inboxLabels
+        return !state.folder.rooms(in: [summary],
+                                   labels: labels.hasLoadError ? [] : labels.labelsPublisher.value,
+                                   archive: archive,
+                                   drafts: userSession.composerDraftPreviews.snapshotsPublisher.value,
+                                   networkID: state.selectedNetwork?.id,
+                                   hidesLowPriority: true,
+                                   showAllActivity: userSession.userSettings.account.showAllRoomListActivity,
+                                   filters: state.bindings.filtersState.activeFilters.set).isEmpty
     }
     
     private func markSelectionRead(_ id: String, selectionID: UUID) async throws {

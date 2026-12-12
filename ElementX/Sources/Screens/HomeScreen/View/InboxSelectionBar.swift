@@ -42,6 +42,15 @@ struct InboxSelectionBar: View {
                     }
                 }
                 operationButton(.read, symbol: "envelope.open")
+                if state.lowPriorityEnabled {
+                    Menu {
+                        priorityAction(.lowPriority)
+                        priorityAction(.normalPriority)
+                    } label: {
+                        icon(UntranslatedL10n.screenRoomlistChangePriorityIos, symbol: "arrow.up.arrow.down")
+                    }
+                    .disabled(selection.ids.isEmpty)
+                }
                 if !state.labelReadError, !state.labels.isEmpty {
                     Menu {
                         ForEach(state.labels) { label in
@@ -66,6 +75,17 @@ struct InboxSelectionBar: View {
         .padding(.vertical, 6)
     }
     
+    @ViewBuilder
+    private func priorityAction(_ operation: InboxSelection.Operation) -> some View {
+        let targets = state.targets(for: operation)
+        if !targets.isEmpty {
+            Button(UntranslatedL10n.screenRoomlistPriorityCountIos(operation.title, targets.count)) {
+                send(.apply(operation))
+            }
+            .disabled(!targets.allSatisfy { state.canUpdate($0) })
+        }
+    }
+    
     private func operationButton(_ operation: InboxSelection.Operation, symbol: String) -> some View {
         let targets = state.targets(for: operation)
         return Button {
@@ -80,7 +100,7 @@ struct InboxSelectionBar: View {
         Label(title, systemImage: symbol)
             .font(.compound.bodyLG)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .frame(minWidth: 50, minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
             .accessibilityLabel(title)
     }
@@ -96,16 +116,23 @@ struct InboxSelectionBar_Previews: PreviewProvider, TestablePreview {
         content(["pin", "chat"], restoring: true)
             .preferredColorScheme(.dark)
             .previewDisplayName("Unarchive")
+        content(["pin", "chat"], lowPriority: true)
+            .frame(width: 320)
+            .environment(\.dynamicTypeSize, .accessibility3)
+            .previewDisplayName("Mixed priorities")
+        content(["chat"], lowPriority: true)
+            .previewDisplayName("Normal priority action")
         content(["chat"], progress: .init(total: 2, completed: 1))
             .environment(\.dynamicTypeSize, .accessibility3)
             .previewDisplayName("Updating")
     }
     
-    private static func content(_ ids: [String], restoring: Bool = false, progress: InboxSelection.Progress? = nil) -> some View {
+    private static func content(_ ids: [String], restoring: Bool = false, lowPriority: Bool = false, progress: InboxSelection.Progress? = nil) -> some View {
         let model = HomeScreen_Previews.viewModel(.rooms, rooms: [.mock(id: "pin", name: "Mira", isFavourite: true),
-                                                                  .mock(id: "chat", name: "Grace", unreadMessagesCount: 2)])
+                                                                  .mock(id: "chat", name: "Grace", isLowPriority: lowPriority, unreadMessagesCount: 2)])
         model.state.selection = .init(ids: ids, progress: progress)
         model.state.supportsArchive = true
+        model.state.lowPriorityEnabled = true
         model.state.indexReady = true
         model.state.labels = [.init(name: "Weekend", roomIDs: [])]
         if restoring { model.state.archive.archivedRoomIDs = Set(ids) }

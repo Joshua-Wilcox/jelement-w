@@ -313,12 +313,83 @@ struct RoomTagServiceTests {
         #expect(room.flagAsFavouriteReceivedInvocations == [true])
     }
     
+    @Test("An index echo superseded by both tags cannot advance a priority batch")
+    func prioritySuperseded() async throws {
+        index.send([.mock(id: "chat", name: "Chat", isFavourite: true)])
+        #expect(session.roomTags.updates.value.isEmpty)
+        room.setLowPriorityClosure = { [index, info] _ in
+            index.send([.mock(id: "chat", name: "Chat", isLowPriority: true)])
+            let partial = RoomInfoProxyMock(JoinedRoomProxyMockConfiguration(id: "chat"))
+            partial.isFavourite = true
+            partial.isLowPriority = true
+            info.send(partial)
+            return .success(())
+        }
+        let stopped = try await startPriorityChange()
+        let timeout = try #require(timer.fire)
+        timeout()
+        let confirmed = try await stopped.fulfill()
+        #expect(confirmed == false)
+        #expect(home.state.tagRetries.first?.phase == .overdue)
+    }
+    
+    @Test("A blocked attempt cannot inherit a different window’s confirmation")
+    func priorityConflict() async throws {
+        #expect(session.roomTags.updates.value.isEmpty)
+        session.roomTags.submit(.lowPriority(true), roomID: "chat", onFavourite: { }, onFailure: { })
+        try await waitFor(.waiting)
+        let confirmed = await session.roomTags.setLowPriority(true, roomID: "chat") { true }
+        #expect(!confirmed)
+        #expect(room.setLowPriorityReceivedInvocations == [true])
+        index.send([.mock(id: "chat", name: "Chat", isLowPriority: true)])
+        #expect(session.roomTags.updates.value.isEmpty)
+    }
+    
+    @Test("An unchanged SDK result times out and a later successful retry cannot complete the batch")
+    func priorityRetry() async throws {
+        #expect(session.roomTags.updates.value.isEmpty)
+        let stopped = try await startPriorityChange()
+        let timeout = try #require(timer.fire)
+        timeout()
+        let status = try #require(session.roomTags.updates.value["chat"])
+        #expect(status.phase == .overdue)
+        session.roomTags.retry(roomID: "chat", id: status.id)
+        try await waitFor(.waiting)
+        index.send([.mock(id: "chat", name: "Chat", isLowPriority: true)])
+        #expect(session.roomTags.updates.value.isEmpty)
+        #expect(room.setLowPriorityReceivedInvocations == [true, true])
+        let confirmed = try await stopped.fulfill()
+        #expect(confirmed == false)
+    }
+    
+    @Test("Leaving a chat while waiting for priority sync fails the attempt")
+    func priorityDeparture() async throws {
+        #expect(session.roomTags.updates.value.isEmpty)
+        let stopped = try await startPriorityChange()
+        info.send(RoomInfoProxyMock(JoinedRoomProxyMockConfiguration(id: "chat", membership: .left)))
+        let confirmed = try await stopped.fulfill()
+        #expect(confirmed == false)
+        #expect(session.roomTags.updates.value.isEmpty)
+        #expect(home.state.tagRetries.isEmpty)
+    }
+    
     private enum Lookup: CaseIterable {
         case invited, knocked, banned, left, missing
     }
     
     private final class Timer {
         var fire: (@MainActor @Sendable () -> Void)?
+    }
+    
+    private func startPriorityChange() async throws -> DeferredFulfillment<Bool?> {
+        let outcome = CurrentValueSubject<Bool?, Never>(nil)
+        let stopped = deferFulfillment(outcome) { $0 != nil }
+        Task {
+            let confirmed = await session.roomTags.setLowPriority(true, roomID: "chat") { true }
+            outcome.send(confirmed)
+        }
+        try await waitFor(.waiting)
+        return stopped
     }
     
     private func waitFor(_ phase: RoomTagService.Phase) async throws {

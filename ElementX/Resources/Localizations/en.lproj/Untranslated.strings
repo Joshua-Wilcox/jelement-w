@@ -43,6 +43,12 @@
 "error_composer_draft_conflict_ios" = "Another window changed the saved draft. Copy any text you want to keep before closing this window.";
 "error_composer_attachment_draft_ios" = "This draft contains an attachment. You can edit its caption here. Open it in a composer that supports attachments to send it.";
 
+"screen_roomlist_priority_stopped_ios" = "Couldn’t confirm the priority change. Cancel Select Chats to check for a retry in the inbox.";
+"screen_roomlist_change_priority_ios" = "Change priority";
+"screen_roomlist_move_to_normal_priority_ios" = "Move to Normal Priority";
+/* Localazy: change %1$@ -> %1$s */
+"screen_roomlist_priority_count_ios" = "%1$@ (%2$d)";
+"screen_roomlist_confirm_low_priority_ios" = "Move %1$d of %2$d selected chats to Low Priority? This will unpin any pinned chats you move.";
 "screen_roomlist_move_to_low_priority" = "Move to Low Priority";
 "screen_roomlist_move_to_inbox" = "Move to Inbox";
 "screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
