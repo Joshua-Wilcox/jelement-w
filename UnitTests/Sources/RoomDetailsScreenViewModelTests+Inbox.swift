@@ -281,6 +281,36 @@ extension RoomDetailsScreenViewModelTests {
             #expect(actions.count == 2)
         }
         
+        @Test("Chat Info refreshes the photo and editor together and dismisses a superseded full-screen picture")
+        mutating func liveContactPhoto() async throws {
+            let members: [RoomMemberProxyMock] = [.mockMe, .mockBob, .mockAlice]
+            let peer = try #require(members.last)
+            let original = UserProfile(member: peer)
+            let direct = BeeperRoomPresentation.direct(original, joinedIDs: Set(members.map(\.userID)))
+            let chat = RoomSummary.mock(id: "chat", name: "Relay", activeMembersCount: 3).applying(direct)
+            info.send(RoomInfoProxyMock(JoinedRoomProxyMockConfiguration(id: "chat", members: members)))
+            peer.avatarURL = .mockMXCVideo
+            setupViewModel(summaries: [chat], members: members)
+            #expect(context.viewState.contactAvatar == .heroes([original.withAvatarURL(.mockMXCVideo)]))
+            #expect(context.viewState.editableContact?.avatarURL == .mockMXCVideo)
+            let loaded = deferFulfillment(context.observe(\.viewState.bindings.mediaPreviewItem)) { $0 != nil }
+            context.send(viewAction: .displayAvatar(.mockMXCVideo))
+            let preview = try await loaded.fulfill()
+            #expect(preview?.previewItemTitle == peer.displayName)
+            
+            let updated = deferFulfillment(context.observe(\.viewState.editableContact?.avatarURL)) { $0 == .mockMXCImage }
+            peer.avatarURL = .mockMXCImage
+            membersSubject.send(members)
+            try await updated.fulfill()
+            #expect(context.viewState.contactAvatar == .heroes([original.withAvatarURL(.mockMXCImage)]))
+            #expect(context.mediaPreviewItem == nil)
+            let cleared = deferFulfillment(context.observe(\.viewState.contactAvatar)) { $0 == .heroes([original]) }
+            peer.avatarURL = nil
+            membersSubject.send(members)
+            try await cleared.fulfill()
+            #expect(context.viewState.editableContact?.avatarURL == nil)
+        }
+        
         @Test("Chat Info drops a contact and any pending block action when the bridge member is replaced")
         mutating func changedBridgeMember() async throws {
             let members: [RoomMemberProxyMock] = [.mockMe, .mockBob, .mockDan]

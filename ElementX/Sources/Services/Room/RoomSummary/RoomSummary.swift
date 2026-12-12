@@ -55,6 +55,7 @@ nonisolated struct RoomSummary {
     var network: ChatNetwork?
     private(set) var bridgedContact: UserProfile?
     private(set) var bridgeRoster: BeeperRoomPresentation.Roster?
+    private(set) var bridgeAvatarWasCleared = false
     private(set) var localContact: UserProfile?
     
     let id: String
@@ -260,6 +261,14 @@ nonisolated extension RoomSummary {
                 result.isDirect = false
                 return result
             }
+            var contact = contact
+            if contact.avatarURL == nil, !presentation.avatarWasCleared {
+                let matches = heroes.filter { $0.id == contact.id }
+                if matches.count == 1, let url = matches.first?.avatarURL?.bridgeAvatarURL {
+                    contact = contact.withAvatarURL(url)
+                }
+            }
+            result.bridgeAvatarWasCleared = presentation.avatarWasCleared
             result.bridgedContact = contact
             result.bridgeRoster = presentation.roster
             result.isDM = true

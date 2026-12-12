@@ -100,6 +100,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["roomDetails.search"].waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(element(containing: "Mira Stone", in: app).waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(element(containing: "Mira Stone + 2 others", in: app).exists)
+        XCTAssertTrue(app.buttons[A11yIdentifiers.roomDetailsScreen.avatar].waitForExistence(timeout: Constants.timeout))
         attachScreen("Bridge chat info")
         let people = app.buttons[A11yIdentifiers.roomDetailsScreen.people]
         scrollToElement(people, in: app)
@@ -109,6 +110,45 @@ final class JelementFeatureSmokeTests: XCTestCase {
             XCTAssertTrue(member.waitForExistence(timeout: Constants.timeout))
         }
         attachScreen("Bridge participants")
+    }
+    
+    func testBridgePhotoSearchAndProfile() {
+        let app = Application.launchForSmokeTest(.jelementSmokeBridgeDirect)
+        let search = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", A11yIdentifiers.homeTabs.search, "Search")).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap(.center)
+        let query = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Mira'")).firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: Constants.timeout))
+        query.tap(.center)
+        let hit = app.buttons[A11yIdentifiers.searchScreen.roomName("Mira Stone")].firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Bridge photo in search")
+        hit.tap(.center)
+        let header = app.buttons[A11yIdentifiers.roomScreen.name]
+        XCTAssertTrue(header.waitForExistence(timeout: Constants.timeout))
+        header.tap(.center)
+        let profile = app.buttons["Profile"].firstMatch
+        scrollToElement(profile, in: app)
+        profile.tap(.center)
+        XCTAssertTrue(app.buttons[A11yIdentifiers.roomMemberDetailsScreen.directChat].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(element(containing: "Mira Stone", in: app).waitForExistence(timeout: Constants.timeout))
+        attachScreen("Bridge recipient profile")
+    }
+    
+    func testBridgeFullScreenPhoto() {
+        let app = Application.launchForSmokeTest(.jelementSmokeBridgeDirect)
+        let pin = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn Lee")]
+        XCTAssertTrue(pin.waitForExistence(timeout: 20))
+        pin.tap(.center)
+        let header = app.buttons[A11yIdentifiers.roomScreen.name]
+        XCTAssertTrue(header.waitForExistence(timeout: Constants.timeout))
+        header.tap(.center)
+        let avatar = app.buttons[A11yIdentifiers.roomDetailsScreen.avatar]
+        XCTAssertTrue(avatar.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Bridge member photo")
+        avatar.tap(.center)
+        XCTAssertTrue(app.navigationBars["Finn Lee"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Bridge full-screen portrait")
     }
     
     func testBridgeMenuFilters() {
@@ -894,6 +934,7 @@ extension JelementFeatureSmokeTests {
         XCTAssertTrue(overriddenRow.waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(originalRow.exists)
         
+        attachScreen("Bridge nickname with original photo")
         // Reopening and clearing the local name restores the original contact name.
         overriddenRow.tap(.center)
         XCTAssertTrue(roomHeader.waitForExistence(timeout: Constants.timeout))
@@ -915,6 +956,7 @@ extension JelementFeatureSmokeTests {
         }
         XCTAssertTrue(originalRow.waitForExistence(timeout: Constants.timeout))
         XCTAssertFalse(overriddenRow.exists)
+        attachScreen("Bridge original restored")
     }
     
     func testLocalContactOverrideFromUserProfile() {

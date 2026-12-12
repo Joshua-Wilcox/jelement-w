@@ -85,6 +85,36 @@ struct RoomScreenViewModelTests {
             #expect(context.viewState.dmRecipientDetails.verification == .notVerified)
         }
         
+        @Test("The conversation uses the current joined recipient’s picture and respects changes and removals")
+        mutating func livePhoto() {
+            let contact = UserProfile(member: peer)
+            let own = RoomMemberProxyMock.mockMe
+            let roster = [own, bot, peer]
+            let identity = BeeperRoomPresentation.direct(contact, joinedIDs: Set(roster.map(\.userID)))
+            let direct = chat.applying(identity)
+            members.send(roster)
+            summaries.send([direct])
+            setupViewModel(rawDM: false)
+            #expect(context.viewState.roomAvatar == .heroes([contact]))
+            peer.avatarURL = .mockMXCVideo
+            members.send(roster)
+            #expect(context.viewState.roomAvatar == .heroes([contact.withAvatarURL(.mockMXCVideo)]))
+            let name = LocalContactOverride(name: "P")
+            summaries.send([direct.applying(name, to: contact)])
+            #expect(context.viewState.roomAvatar == .heroes([name.applying(to: contact.withAvatarURL(.mockMXCVideo))]))
+            peer.avatarURL = nil
+            members.send(roster)
+            #expect(context.viewState.roomAvatar == .heroes([name.applying(to: contact)]))
+            let photo = LocalContactOverride(photo: Data([1]))
+            summaries.send([direct.applying(photo, to: contact)])
+            peer.avatarURL = .mockMXCImage
+            members.send(roster)
+            let original = contact.withAvatarURL(.mockMXCImage)
+            #expect(context.viewState.roomAvatar == .heroes([photo.applying(to: original)]))
+            summaries.send([direct])
+            #expect(context.viewState.roomAvatar == .heroes([original]))
+        }
+        
         enum SummaryChange: CaseIterable {
             case group, network, missing
         }

@@ -61,16 +61,32 @@ enum InboxSmokeFixture {
         return labels
     }
     
+    static func configureBridgePhotos(_ userSession: UserSessionMock) {
+        userSession.userSettings.account.searchBreadcrumbs = [.query("Mira")]
+        (userSession.mediaProvider as? MediaProviderMock)?.loadFileFromSourceFilenameClosure = { source, _ in
+            guard let url = source.url else { return .failure(.failedRetrievingFile) }
+            let resource = switch url {
+            case .mockMXCUserAvatar: "preview_avatar_user"
+            case .mockMXCVideo: "preview_video"
+            case .mockMXCAvatar: "preview_avatar_room"
+            default: "preview_image"
+            }
+            guard let file = Bundle.main.url(forResource: resource, withExtension: "jpg") else { return .failure(.failedRetrievingFile) }
+            return .success(.unmanaged(url: file))
+        }
+    }
+    
     static func bridgeRooms(ownUserID: String) -> [RoomSummary] {
         let legacy = room("legacy", "Mira Stone + 2 others", "See you at the station", group: true, count: 1, memberCount: 3)
         let group = room("trio", "Weekend plans", "Mira: Does Saturday work?", minutes: 9, group: true, memberCount: 3)
-        let second = room("modern", "Finn Lee + 2 others", "I’ll bring the camera", minutes: 19, group: true, memberCount: 3)
+        let second = room("modern", "Finn Lee + 2 others", "I’ll bring the camera", minutes: 19, pin: true, group: true, memberCount: 3)
         let roster = """
         {"type":"m.room.member","state_key":"\(ownUserID)","content":{"membership":"join"}},
         {"type":"m.room.member","state_key":"@bot:portal.test","content":{"membership":"join","displayname":"Relay Bridge Bot"}},
         {"type":"m.room.member","state_key":"@mira:portal.test","content":{"membership":"join","displayname":"Mira Stone"}}
         """
-        let other = roster.replacingOccurrences(of: "@mira:", with: "@finn:").replacingOccurrences(of: "Mira Stone", with: "Finn Lee")
+        let other = roster.replacingOccurrences(of: "@mira:", with: "@finn:")
+            .replacingOccurrences(of: #""Mira Stone""#, with: #""Finn Lee","avatar_url":"\#(URL.mockMXCVideo.absoluteString)""#)
         let json = """
         {"next_batch":"cold","rooms":{"join":{
           "\(legacy.id)":{"state":{"events":[\(roster),
@@ -90,6 +106,11 @@ enum InboxSmokeFixture {
         return [legacy, group, second].map {
             var raw = $0
             raw.isDM = false
+            raw.avatarURL = .mockMXCAvatar
+            raw.heroes = [.init(userID: "@bot:portal.test", displayName: "Relay Bridge Bot", avatarURL: .mockMXCImage)]
+            if raw.id == legacy.id {
+                raw.heroes.append(.init(userID: "@mira:portal.test", displayName: "Mira Stone", avatarURL: .mockMXCUserAvatar))
+            }
             return raw.applying(presentations[raw.id])
         }
     }

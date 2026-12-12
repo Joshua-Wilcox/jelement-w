@@ -20,6 +20,7 @@ nonisolated struct BeeperRoomPresentation: Equatable {
     let kind: Kind?
     var network: ChatNetwork?
     var roster: Roster?
+    var avatarWasCleared = false
     
     static var group: Self { Self(kind: .group) }
     
@@ -93,7 +94,8 @@ nonisolated struct BeeperRoomMetadata {
         
         discardRooms(Set((response.rooms?.leave ?? [:]).keys))
         for (roomID, room) in response.rooms?.join ?? [:] {
-            for event in (room.state?.events ?? []) + (room.timeline?.events ?? []) {
+            let state = room.state?.events ?? []
+            for (offset, event) in (state + (room.timeline?.events ?? [])).enumerated() {
                 guard let key = event.stateKey else { continue }
                 switch event.type {
                 case "m.bridge", "uk.half-shot.bridge":
@@ -103,7 +105,7 @@ nonisolated struct BeeperRoomMetadata {
                     guard key.isEmpty else { continue }
                     rooms[roomID, default: RoomState()].updateHints(type: event.type, members: event.content.serviceMembers)
                 case "m.room.member":
-                    rooms[roomID, default: RoomState()].updateMember(key, content: event.content, ownUserID: ownUserID)
+                    rooms[roomID, default: RoomState()].updateMember(key, content: event.content, ownUserID: ownUserID, inTimeline: offset >= state.count)
                 default:
                     break
                 }
@@ -136,6 +138,7 @@ nonisolated struct BeeperRoomMetadata {
         var pendingMembers: Set<String> = []
         private var hasKnownGroup = false
         private var hasBeeperBot = false
+        private var clearedAvatars = Set<String>()
         
         mutating func updateBridge(_ key: BridgeKey, info: BridgeInfo?) {
             bridges[key] = info
@@ -156,15 +159,22 @@ nonisolated struct BeeperRoomMetadata {
             hints[type] = members.isEmpty ? nil : members
         }
         
-        mutating func updateMember(_ userID: String, content: Content, ownUserID: String) {
-            members[userID] = nil
+        mutating func updateMember(_ userID: String, content: Content, ownUserID: String, inTimeline: Bool) {
+            let previous = members.removeValue(forKey: userID)
             pendingMembers.remove(userID)
             switch content.membership {
             case "join":
                 members[userID] = UserProfile(userID: userID, displayName: content.displayName, avatarURL: content.avatarURL)
+                // A sparse first profile may need the SDK hero. A known removal must win over an older hero.
+                if content.avatarURL != nil {
+                    clearedAvatars.remove(userID)
+                } else if content.hasAvatarField || previous?.avatarURL != nil || (inTimeline && previous != nil) {
+                    clearedAvatars.insert(userID)
+                }
             case "leave", "ban":
-                break
+                clearedAvatars.remove(userID)
             default:
+                clearedAvatars.remove(userID)
                 pendingMembers.insert(userID)
             }
             
@@ -183,7 +193,10 @@ nonisolated struct BeeperRoomMetadata {
             // Keep unresolved portals distinct from ordinary Matrix rooms, even without a protocol badge.
             guard kind != nil || network != nil || !bridges.isEmpty || hasBeeperBot else { return nil }
             var presentation = BeeperRoomPresentation(kind: kind, network: network)
-            if case .direct = kind { presentation.roster = .init(joinedIDs: Set(members.keys)) }
+            if case .direct(let peer) = kind {
+                presentation.roster = .init(joinedIDs: Set(members.keys))
+                presentation.avatarWasCleared = clearedAvatars.contains(peer.id)
+            }
             return presentation
         }
         
@@ -422,6 +435,7 @@ nonisolated struct BeeperRoomMetadata {
         let membership: String?
         let displayName: String?
         let avatarURL: URL?
+        let hasAvatarField: Bool
         let serviceMembers: Set<String>?
         let direct: [String: [String]]?
         
@@ -437,6 +451,7 @@ nonisolated struct BeeperRoomMetadata {
             membership = nil
             displayName = nil
             avatarURL = nil
+            hasAvatarField = false
             serviceMembers = nil
             self.direct = direct
         }
@@ -446,7 +461,8 @@ nonisolated struct BeeperRoomMetadata {
             bridge = nil
             membership = try? content.decode(String.self, forKey: .membership)
             displayName = try? content.decode(String.self, forKey: .displayName)
-            avatarURL = (try? content.decode(URL.self, forKey: .avatarURL)).flatMap { $0.scheme == "mxc" ? $0 : nil }
+            hasAvatarField = content.contains(.avatarURL)
+            avatarURL = (try? content.decode(URL.self, forKey: .avatarURL))?.bridgeAvatarURL
             serviceMembers = content.contains(.serviceMembers) ? try? content.decode(Set<String>.self, forKey: .serviceMembers) : []
             direct = nil
         }
