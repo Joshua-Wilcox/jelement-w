@@ -947,6 +947,7 @@ class MockScreen: Identifiable {
         case .jelementSmokeSession,
              .jelementSmokeInbox,
              .jelementSmokeUnanswered,
+             .jelementSmokeTyping,
              .jelementSmokeInboxMenu,
              .jelementSmokeInboxPreferences,
              .jelementSmokeLabelPicker,

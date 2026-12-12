@@ -888,6 +888,96 @@ final class HomeScreenViewModelTests {
         #expect(userSettings.account.pinnedRoomOrder == ["two", "one"])
     }
     
+    @Test("Only the current, visible and opted-in Home window presents typing")
+    func visibleTyping() async throws {
+        let service = InboxTypingServiceMock(typing: ["one", "another"])
+        let inbox = ViewportProvider()
+        userSettings.account.sharePresence = true
+        let unlocked = CurrentValueSubject<Bool, Never>(true)
+        setupViewModel(roomSummaryProvider: inbox, typing: service, uncovered: unlocked)
+        let viewport = context.viewState.typing
+        context.send(viewAction: .roomVisibilityChanged(id: "one", pinned: false, visible: true))
+        #expect(service.viewports.isEmpty)
+        context.send(viewAction: .screenAppeared)
+        #expect(service.viewports.isEmpty)
+        context.send(viewAction: .sceneActive(true))
+        #expect(Array(service.viewports.values) == [["one"]])
+        context.send(viewAction: .sceneActive(false))
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        unlocked.send(false)
+        context.send(viewAction: .sceneActive(true))
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        unlocked.send(true)
+        #expect(Array(service.viewports.values) == [["one"]])
+        #expect(viewport.typingIDs == ["one"])
+        userSettings.account.sharePresence = false
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        service.typing.send(["one"])
+        #expect(viewport.typingIDs.isEmpty)
+        userSettings.account.sharePresence = true
+        #expect(viewport.typingIDs == ["one"])
+        context.isSearchFieldFocused = true
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        try await deferFulfillment(context.$viewState) { $0.rooms.isEmpty }.fulfill()
+        context.isSearchFieldFocused = false
+        try await deferFulfillment(context.$viewState) { !$0.rooms.isEmpty }.fulfill()
+        #expect(viewport.typingIDs == ["one"])
+        context.send(viewAction: .screenDisappeared)
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        #expect(inbox.ids == ["one"])
+    }
+    
+    @Test("An invite can keep the same viewport position without retaining a typing listener")
+    func typingMembership() async throws {
+        let service = InboxTypingServiceMock()
+        let invite = try #require([RoomSummary].mockInvites.first)
+        let joined = RoomSummary.mock(id: invite.id, name: "Joined")
+        let page = CurrentValueSubject<[RoomSummary], Never>([joined])
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([joined])))
+        provider.roomListPublisher = page.asCurrentValuePublisher()
+        userSettings.account.sharePresence = true
+        setupViewModel(roomSummaryProvider: provider, typing: service, uncovered: .init(true))
+        context.send(viewAction: .screenAppeared)
+        context.send(viewAction: .sceneActive(true))
+        context.send(viewAction: .roomVisibilityChanged(id: invite.id, pinned: false, visible: true))
+        service.typing.send([invite.id])
+        #expect(context.viewState.typing.typingIDs == [invite.id])
+        page.send([invite])
+        try await deferFulfillment(context.$viewState) { $0.rooms.first?.isSelectable == false }.fulfill()
+        #expect(service.viewports.isEmpty)
+        #expect(context.viewState.typing.typingIDs.isEmpty)
+        service.typing.send([])
+        page.send([joined])
+        try await deferFulfillment(context.$viewState) { $0.rooms.first?.isSelectable == true }.fulfill()
+        #expect(Array(service.viewports.values) == [[invite.id]])
+        #expect(context.viewState.typing.typingIDs.isEmpty)
+    }
+    
+    @Test("Typing dots never replace draft text, pending sends or failed message feedback")
+    func typingPrecedence() {
+        let service = InboxTypingServiceMock(typing: ["one"])
+        let viewport = InboxTypingViewport()
+        viewport.connect(service)
+        viewport.isAllowed = true
+        viewport.sceneActive = true
+        viewport.isVisible = true
+        viewport.updateVisibleIDs(["one"])
+        let summary = RoomSummary.mock(id: "one", name: "Chat")
+        var room = HomeScreenRoom(summary: summary)
+        #expect(viewport.showsIndicator(for: room))
+        room.draft = .init(plainText: "Draft", kind: .message)
+        #expect(!viewport.showsIndicator(for: room))
+        for pending in [RoomSummary.LastMessageState.sending, .failed] {
+            let message = RoomSummary.mock(id: "one", name: "Chat", lastMessageState: pending)
+            #expect(!viewport.showsIndicator(for: HomeScreenRoom(summary: message)))
+        }
+    }
+    
     @Test("Focusing an empty search clears exact subscriptions and returning restores visible rows")
     func emptySearchViewport() async throws {
         let inbox = ViewportProvider()
@@ -1254,6 +1344,8 @@ extension HomeScreenViewModelTests {
                                 roomSummaryProvider: RoomSummaryProviderProtocol? = nil,
                                 staticRoomSummaryProvider: RoomSummaryProviderMock? = nil,
                                 archive: BeeperInboxServiceMock? = nil,
+                                typing: InboxTypingServiceMock? = nil,
+                                uncovered: CurrentValueSubject<Bool, Never>? = nil,
                                 labels: InboxLabelStore = .inMemory(),
                                 drafts: ComposerDraftPreviewStore = .init(),
                                 observeNetworks: Bool = false,
@@ -1278,6 +1370,7 @@ extension HomeScreenViewModelTests {
         
         if let staticRoomSummaryProvider { clientProxy.staticRoomSummaryProvider = staticRoomSummaryProvider }
         clientProxy.beeperInbox = archive
+        clientProxy.inboxTyping = typing
         if !spaceFilters.isEmpty { clientProxy.spaceService = SpaceServiceProxyMock(.init(spaceFilters: spaceFilters)) }
         
         clientProxy.joinRoomViaReturnValue = .success(())
@@ -1311,6 +1404,7 @@ extension HomeScreenViewModelTests {
         }
         
         viewModel = HomeScreenViewModel(userSession: userSession,
+                                        mainContentVisiblePublisher: uncovered?.asCurrentValuePublisher(),
                                         availableSessionsPublisher: .init(sessionDetails),
                                         selectedRoomPublisher: CurrentValueSubject<String?, Never>(nil).asCurrentValuePublisher(),
                                         analyticsService: analyticsService,

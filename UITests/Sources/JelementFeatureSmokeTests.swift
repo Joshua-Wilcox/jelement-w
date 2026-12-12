@@ -182,6 +182,24 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
     }
     
+    func testVisibleTyping() {
+        let app = Application.launchForSmokeTest(.jelementSmokeTyping)
+        let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        let jo = app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")]
+        let typing = NSPredicate(format: "label CONTAINS %@", "Typing…")
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: typing, object: mira)], timeout: Constants.timeout), .completed)
+        attachScreen("Typing pin")
+        if !grace.isHittable { app.swipeUp() }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: typing, object: grace)], timeout: Constants.timeout), .completed)
+        if !jo.isHittable { app.swipeUp() }
+        XCTAssertTrue(jo.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(jo.label.contains("Draft"))
+        XCTAssertFalse(jo.label.contains("Typing…"))
+        attachScreen("Typing row and preserved draft")
+    }
+    
     func testPinOrderAndFiltering() {
         let app = Application.launchForSmokeTest(.jelementSmokeInbox)
         let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]

@@ -12,6 +12,7 @@ import MatrixRustSDKMocks
 import SwiftUI
 
 struct HomeScreenRoomCell: View {
+    @Environment(InboxTypingViewport.self) private var typing: InboxTypingViewport?
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.redactionReasons) private var redactionReasons
     
@@ -187,7 +188,9 @@ struct HomeScreenRoomCell: View {
     
     @ViewBuilder
     private var lastMessage: some View {
-        if let displayedLastMessage = room.displayedLastMessage {
+        if typing?.showsIndicator(for: room) == true {
+            InboxTypingIndicator()
+        } else if let displayedLastMessage = room.displayedLastMessage {
             Text(displayedLastMessage)
                 .font(.compound.bodyMD)
                 .lastMessageFormatting(hasFailed: room.lastMessageState == .failed)

@@ -33,9 +33,10 @@ enum FeatureSmokeFixtures {
                             analytics: AnalyticsServiceProtocol,
                             userIndicatorController: UserIndicatorControllerProtocol) -> FeatureSmokeFixture {
         switch id {
-        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered:
+        case .jelementSmokeSession, .jelementSmokeInbox, .jelementSmokeUnanswered, .jelementSmokeTyping:
             makeSmokeSession(inbox: id != .jelementSmokeSession,
                              unanswered: id == .jelementSmokeUnanswered,
+                             typing: id == .jelementSmokeTyping,
                              windowManager: windowManager,
                              navigationRootCoordinator: navigationRootCoordinator,
                              appSettings: appSettings,
@@ -75,6 +76,7 @@ enum FeatureSmokeFixtures {
     
     private static func makeSmokeSession(inbox: Bool,
                                          unanswered: Bool,
+                                         typing: Bool,
                                          windowManager: SecureWindowManagerProtocol,
                                          navigationRootCoordinator: NavigationRootCoordinator,
                                          appSettings: AppSettings,
@@ -98,6 +100,10 @@ enum FeatureSmokeFixtures {
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings))
         if inbox { InboxSmokeFixture.configure(userSession, client: clientProxy) }
+        if typing {
+            userSettings.account.sharePresence = true
+            clientProxy.inboxTyping = InboxTypingServiceMock(typing: ["smoke-inbox-mira", "smoke-inbox-grace", "smoke-inbox-jo"])
+        }
         userSession.chatBackgroundStore = chatBackgroundStore
         
         let appMediator = AppMediatorMock(.init())

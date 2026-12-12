@@ -2574,6 +2574,7 @@ nonisolated class ClientProxyMock: ClientProxyProtocol, @unchecked Sendable {
     }
     nonisolated(unsafe) var underlyingHomeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>!
     @MainActor var beeperInbox: BeeperInboxServiceProtocol?
+    @MainActor var inboxTyping: InboxTypingServiceProtocol?
     nonisolated(unsafe) var localContactStore: LocalContactStore?
     var userID: String {
         get { return underlyingUserID }
@@ -17246,6 +17247,8 @@ nonisolated class VoiceMessageTranscriptionServiceMock: VoiceMessageTranscriptio
     }
 }
 nonisolated class WindowManagerMock: WindowManagerProtocol, @unchecked Sendable {
+    @MainActor init() {}
+    @MainActor var mainContentVisiblePublisher: CurrentValuePublisher<Bool, Never>?
     nonisolated(unsafe) var mainWindow: UIWindow!
     nonisolated(unsafe) var overlayWindow: UIWindow!
     nonisolated(unsafe) var alternateWindow: UIWindow!

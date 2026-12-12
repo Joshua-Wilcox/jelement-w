@@ -59,6 +59,7 @@ enum UITestsScreenIdentifier: String {
     case jelementSmokeSession
     case jelementSmokeInbox
     case jelementSmokeUnanswered
+    case jelementSmokeTyping
     case jelementSmokeInboxMenu
     case jelementSmokeInboxPreferences
     case jelementSmokeLabelPicker

@@ -69,6 +69,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     
     // swiftlint:disable:next function_body_length
     init(userSession: UserSessionProtocol,
+         mainContentVisiblePublisher: CurrentValuePublisher<Bool, Never>? = nil,
          availableSessionsPublisher: CurrentValuePublisher<[UserSessionDetails], Never>,
          selectedRoomPublisher: CurrentValuePublisher<String?, Never>,
          analyticsService: AnalyticsServiceProtocol,
@@ -214,6 +215,16 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         if userSettings.account.inboxSelection != nil { restoreInbox() }
         observeNetworks()
         observeFilterSelection()
+        if let service = userSession.clientProxy.inboxTyping, let mainContentVisiblePublisher {
+            let typing = state.typing
+            typing.connect(service)
+            userSettings.account.sharePresencePublisher
+                .combineLatest(mainContentVisiblePublisher)
+                .map { $0 && $1 }
+                .removeDuplicates()
+                .sink { [weak typing] in typing?.isAllowed = $0 }
+                .store(in: &cancellables)
+        }
         setupRoomListSubscriptions()
         
         updateRooms()
@@ -256,9 +267,14 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         case .dismissNewSoundBanner:
             userSettings.app.hasSeenNewSoundBanner = true
         case .screenAppeared:
+            state.typing.isVisible = true
             userSession.inboxLabels.retryLoading()
             // Use a task otherwise the presentation isn't animated.
             Task { presentMultiAccountAnnouncementIfNeeded() }
+        case .sceneActive(let active):
+            state.typing.sceneActive = active
+        case .screenDisappeared:
+            state.typing.isVisible = false
         case .multiAccountAnnouncementAppeared:
             MXLog.info("The multi-account announcement has been seen.")
             userSettings.app.hasSeenMultiAccountAnnouncement = true
@@ -273,11 +289,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         case .label(let request):
             actionsSubject.send(.label(request))
         case .toggleLabel(let roomID, let labelID):
-            do {
-                try userSession.inboxLabels.toggle(roomID: roomID, labelID: labelID)
-            } catch {
-                displayError(message: UntranslatedL10n.screenLabelErrorSaveIos)
-            }
+            toggleLabel(roomID, labelID: labelID)
         case .archive(let id, let restore):
             guard state.archive.archivedRoomIDs.contains(id) == restore else { return }
             changeArchive(restore ? .restore : .archive, roomID: id)
@@ -285,10 +297,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             state.bindings.isPresentingMultiAccountAnnouncement = false
             actionsSubject.send(.addAccount)
         case .roomVisibilityChanged(let id, let pinned, let visible):
-            if pinned {
-                if visible { visiblePins.insert(id) } else { visiblePins.remove(id) }
-            } else if visible { visibleRows.insert(id) } else { visibleRows.remove(id) }
-            updateViewport()
+            visibilityChanged(id, pinned: pinned, visible: visible)
         case .movePin(let source, let destination):
             movePin(source, to: destination)
         case .startChat:
@@ -813,29 +822,6 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         updateViewport()
     }
     
-    private func movePin(_ source: String, to destination: String) {
-        let pins = state.sections.pinned.map(\.id)
-        guard state.usesPinGrid, pins.contains(source), pins.contains(destination),
-              state.pendingRoomActions.union(state.pendingTagRoomIDs).isDisjoint(with: [source, destination]) else { return }
-        var order = InboxPinOrder(saved: userSettings.account.pinnedRoomOrder, current: pins)
-        order.move(source, to: destination)
-        userSettings.account.pinnedRoomOrder = order.ids
-        updateSections()
-    }
-    
-    private func updateViewport(hidden: Bool? = nil, usesGrid: Bool? = nil) {
-        guard let roomSummaryProvider else { return }
-        let isHidden = hidden ?? state.shouldHideRoomList
-        let (range, ids) = state.sections.viewport(rows: isHidden ? [] : visibleRows, pins: isHidden ? [] : visiblePins, usesGrid: usesGrid ?? state.usesPinGrid)
-        if let provider = roomSummaryProvider as? SparseRoomSummaryProvider {
-            guard hadVisibleRooms || !ids.isEmpty else { return }
-            hadVisibleRooms = !ids.isEmpty
-            provider.updateVisibleRange(usingIndex ? nil : range, visibleRoomIDs: ids.sorted())
-        } else if let range {
-            roomSummaryProvider.updateVisibleRange(range)
-        }
-    }
-    
     private func setMuted(_ muted: Bool, roomID: String) {
         performRoomAction(roomID) { [self] room in
             let settings = userSession.clientProxy.notificationSettings
@@ -1133,5 +1119,48 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         state.bindings.alertInfo = .init(id: UUID(),
                                          title: title ?? L10n.commonError,
                                          message: message ?? L10n.errorUnknown)
+    }
+}
+
+// MARK: - Inbox layout and labels
+
+private extension HomeScreenViewModel {
+    func toggleLabel(_ roomID: String, labelID: UUID) {
+        do {
+            try userSession.inboxLabels.toggle(roomID: roomID, labelID: labelID)
+        } catch {
+            displayError(message: UntranslatedL10n.screenLabelErrorSaveIos)
+        }
+    }
+    
+    func movePin(_ source: String, to destination: String) {
+        let pins = state.sections.pinned.map(\.id)
+        guard state.usesPinGrid, pins.contains(source), pins.contains(destination),
+              state.pendingRoomActions.union(state.pendingTagRoomIDs).isDisjoint(with: [source, destination]) else { return }
+        var order = InboxPinOrder(saved: userSettings.account.pinnedRoomOrder, current: pins)
+        order.move(source, to: destination)
+        userSettings.account.pinnedRoomOrder = order.ids
+        updateSections()
+    }
+    
+    func visibilityChanged(_ id: String, pinned: Bool, visible: Bool) {
+        if pinned {
+            if visible { visiblePins.insert(id) } else { visiblePins.remove(id) }
+        } else if visible { visibleRows.insert(id) } else { visibleRows.remove(id) }
+        updateViewport()
+    }
+    
+    func updateViewport(hidden: Bool? = nil, usesGrid: Bool? = nil) {
+        guard let roomSummaryProvider else { return }
+        let isHidden = hidden ?? state.shouldHideRoomList
+        let (range, ids) = state.sections.viewport(rows: isHidden ? [] : visibleRows, pins: isHidden ? [] : visiblePins, usesGrid: usesGrid ?? state.usesPinGrid)
+        state.typing.updateVisibleIDs(state.sections.eligibleForTyping(ids, rooms: state.rooms))
+        if let provider = roomSummaryProvider as? SparseRoomSummaryProvider {
+            guard hadVisibleRooms || !ids.isEmpty else { return }
+            hadVisibleRooms = !ids.isEmpty
+            provider.updateVisibleRange(usingIndex ? nil : range, visibleRoomIDs: ids.sorted())
+        } else if let range {
+            roomSummaryProvider.updateVisibleRange(range)
+        }
     }
 }
