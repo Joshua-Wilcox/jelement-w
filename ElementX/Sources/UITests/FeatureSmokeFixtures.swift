@@ -605,6 +605,12 @@ private final class SmokeRoomSummaryBridge {
 
 /// Drives ``ComposerToolbar`` through synthetic voice recording, pause, preview, resume, and delete states without touching audio hardware.
 private final class VoiceComposerSmokeCoordinator: CoordinatorProtocol {
+    private let events = VoiceComposerSmokeEvents()
+    private static let previewSamples: [Float] = (0..<2048).map { index in
+        let t = Float(index)
+        return 0.22 + 0.6 * abs(sin(t / 37) * cos(t / 19)) + 0.13 * abs(sin(t / 5))
+    }
+    
     private let composerViewModel: ComposerToolbarViewModel
     private var recorderState: AudioRecorderState?
     private var cancellables = Set<AnyCancellable>()
@@ -623,7 +629,7 @@ private final class VoiceComposerSmokeCoordinator: CoordinatorProtocol {
     }
     
     func toPresentable() -> AnyView {
-        AnyView(VoiceComposerSmokeView(composerContext: composerViewModel.context))
+        AnyView(VoiceComposerSmokeView(composerContext: composerViewModel.context, events: events))
     }
     
     private func handleVoiceAction(_ action: ComposerToolbarVoiceMessageAction) {
@@ -638,7 +644,7 @@ private final class VoiceComposerSmokeCoordinator: CoordinatorProtocol {
                                                title: L10n.commonVoiceMessage,
                                                duration: 10.0)
             composerViewModel.process(timelineAction: .setMode(mode: .previewVoiceMessage(state: playerState,
-                                                                                          waveform: .data(Array(repeating: 0.6, count: 80)),
+                                                                                          waveform: .data(Self.previewSamples),
                                                                                           isUploading: false)))
         case .resumeRecording:
             let state = recorderState ?? AudioRecorderState()
@@ -648,20 +654,35 @@ private final class VoiceComposerSmokeCoordinator: CoordinatorProtocol {
         case .cancelRecording, .deleteRecording:
             recorderState = nil
             composerViewModel.process(timelineAction: .setMode(mode: .default))
-        case .startPlayback, .pausePlayback, .scrubPlayback, .seekPlayback, .send:
+        case .seekPlayback(let progress):
+            guard case .previewVoiceMessage(let player, _, _) = composerViewModel.state.composerMode else { return }
+            Task { await player.updateState(progress: progress) }
+        case .send:
+            events.sent = true
+        case .startPlayback, .pausePlayback, .scrubPlayback:
             break
         }
     }
 }
 
+@Observable
+private final class VoiceComposerSmokeEvents {
+    var sent = false
+}
+
 private struct VoiceComposerSmokeView: View {
     @ObservedObject var composerContext: ComposerToolbarViewModel.Context
+    let events: VoiceComposerSmokeEvents
     
     var body: some View {
         ElementNavigationStack {
             VStack(spacing: 0) {
                 Spacer()
                 
+                if events.sent {
+                    Image(systemName: "checkmark.circle")
+                        .accessibilityIdentifier(A11yIdentifiers.roomScreen.composerToolbar.voicePreviewSent)
+                }
                 ComposerToolbar(context: composerContext)
                     .padding(.top, 8)
                     .background(Color.compound.bgCanvasDefault)

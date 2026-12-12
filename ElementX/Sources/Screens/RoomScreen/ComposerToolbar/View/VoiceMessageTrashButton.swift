@@ -23,6 +23,8 @@ struct VoiceMessageTrashButton: View {
                 CompoundIcon(\.delete)
                     .scaledToFit()
                     .scaledFrame(size: 30, relativeTo: .compound.headingLG)
+                    .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.compound(.textLink))
         }
@@ -47,7 +49,8 @@ struct VoiceMessageTrashButton: View {
         private func label(content: Content) -> some View {
             content
                 .foregroundStyle(isEnabled ? .compound.iconOnSolidPrimary : .compound.iconDisabled)
-                .scaledPadding(10, relativeTo: .compound.headingLG)
+                .frame(width: JelementStyle.minimumHitSize, height: JelementStyle.minimumHitSize)
+                .contentShape(Rectangle())
         }
     }
 }

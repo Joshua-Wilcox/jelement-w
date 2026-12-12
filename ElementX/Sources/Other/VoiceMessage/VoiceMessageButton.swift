@@ -49,9 +49,11 @@ struct VoiceMessageButton: View {
         Button(action: action) {
             buttonLabel
                 .frame(width: buttonSize, height: buttonSize)
+                .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
                 .overlay {
                     Circle().stroke(.compound.borderInteractiveSecondary)
                 }
+                .contentShape(Rectangle())
         }
         .animation(nil, value: state)
         .buttonStyle(VoiceMessageButtonStyle(color: iconColor))

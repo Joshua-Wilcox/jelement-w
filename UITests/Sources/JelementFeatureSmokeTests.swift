@@ -708,6 +708,8 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertFalse(resumeButton.exists)
         XCTAssertFalse(deleteButton.exists)
         
+        attachScreen("Ready to record")
+        
         // Start synthetic recording: floating pause button, delete button, and enabled send appear.
         recordButton.tap(.center)
         XCTAssertTrue(pauseButton.waitForExistence(timeout: Constants.timeout))
@@ -716,12 +718,32 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(sendButton.isEnabled)
         XCTAssertTrue(recordButton.waitForNonExistence(timeout: Constants.timeout))
         
+        attachScreen("Recording a voice note")
+        
         // Pause recording: transitions to preview with floating resume button and preview playback control.
         pauseButton.tap(.center)
         XCTAssertTrue(resumeButton.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(playPreviewButton.waitForExistence(timeout: Constants.timeout))
         XCTAssertTrue(pauseButton.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(deleteButton.exists)
+        
+        attachScreen("Voice note preview")
+        
+        let waveform = app.descendants(matching: .any)[A11yIdentifiers.roomScreen.composerToolbar.voiceWaveform].firstMatch
+        XCTAssertTrue(waveform.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThanOrEqual(waveform.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(playPreviewButton.frame.height, 44)
+        let start = waveform.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.5))
+        let end = waveform.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5))
+        let sent = app.images[A11yIdentifiers.roomScreen.composerToolbar.voicePreviewSent]
+        XCTAssertEqual(waveformPercentage(waveform), 0)
+        start.press(forDuration: 0.15, thenDragTo: end)
+        XCTAssertTrue((85...100).contains(waveformPercentage(waveform)))
+        attachScreen("Scrub near send")
+        end.press(forDuration: 0.15, thenDragTo: start)
+        XCTAssertTrue((0...15).contains(waveformPercentage(waveform)))
+        XCTAssertTrue(deleteButton.exists)
+        XCTAssertFalse(sent.exists)
         
         // Resume recording: transitions back to recording with pause button restored.
         resumeButton.tap(.center)
@@ -735,9 +757,21 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(pauseButton.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(resumeButton.waitForNonExistence(timeout: Constants.timeout))
         XCTAssertTrue(deleteButton.waitForNonExistence(timeout: Constants.timeout))
+        XCTAssertFalse(sent.exists)
+        
+        recordButton.tap(.center)
+        XCTAssertTrue(sendButton.waitForExistence(timeout: Constants.timeout))
+        sendButton.tap(.center)
+        XCTAssertTrue(sent.waitForExistence(timeout: Constants.timeout))
     }
     
     // MARK: - Helpers
+    
+    private func waveformPercentage(_ waveform: XCUIElement) -> Int {
+        guard let value = waveform.value as? String else { return -1 }
+        let digits = value.compactMap(\.wholeNumberValue)
+        return digits.isEmpty ? -1 : digits.reduce(0) { $0 * 10 + $1 }
+    }
     
     private func fullSwipe(_ chat: XCUIElement, towardsLeading: Bool) {
         let leading = chat.coordinate(withNormalizedOffset: .init(dx: 0.08, dy: 0.5))

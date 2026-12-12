@@ -16,7 +16,7 @@ A fresh agent should read this document, [code audit](beeper-research/fork-audit
 | --- | --- |
 | Required starting HEAD | `maintenance/beeper-media-compatibility`, `fc4e64a8f132b2b7283094c818635a000603162b`, initially 14 commits ahead of origin/develop and clean |
 | Starting maintenance PR | No open PR, checked fork-explicitly on 11 December |
-| Integration | `beeper-ux/integration`, created at that HEAD, tracking origin/integration rather than develop |
+| Integration | `beeper-ux/integration`, created at that HEAD, tracking `origin/beeper-ux/integration` |
 | SDK | `matrix-rust-components-swift -> .sdk-build/matrix-rust-sdk`, Rust `058d6ce64b4cfa815fc7e4074392243108f5e5a3`, components 26.12.02; intentionally patched for FLOE |
 | SDK validation | `prepare_sdk.py verify` passed for simulator and device; no SDK mutations by this program |
 | Pilot | [PR #25](https://github.com/Joshua-Wilcox/jelement-w/pull/25) merged, report `0247a9b7c`, merge `065850eaf`; build-for-testing 415.61 seconds |
@@ -163,15 +163,15 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 
 | Item | Beeper evidence / confidence | Fork today: inspected code | Remaining gap / size / priority |
 | --- | --- | --- | --- |
-| Rounded compact input | O/H S06 | ComposerToolbar, MessageComposer, formatting/send controls | Shared capsule/attachment/voice tokens, keyboard/IME/large type. M/P1 |
+| Rounded compact input | O/H S06 | ComposerToolbar and MessageComposer use a rounded field, separate plus, and blue round send and voice controls. | Test hardware keyboards, IME and dictation with long input. S/P1 |
 | Photos/camera/files/location/poll | O/H Photos/Camera/File; polls current, exact location menu M | RoomAttachmentPicker + feature-gated location/poll + coordinator uploads | Reuse routes; optional recent photos panel with limited/denied permissions. M/P1 |
 | Paste/drag images/files | O/H S38 | MessageComposerTextField.paste, TimelineView drop, provider handler | Preserve one/many/HEIF/provider failures/focus. S/P1 |
 | GIF/sticker/emoji pickers | O/H emoji completion + GIF search; iOS stickers M | Mention completion, reaction emoji picker; GIF/sticker display | Composer emoji completion first, provider/capability-backed GIF/sticker send later. M/L/P1/P2 |
 | Mentions | O/H montage/releases | CompletionSuggestionService/toolbar: user/room/audience IDs | Style, local-name lookup, don't replace IDs with display names. S/P1 |
-| Hold/tap record + pause/resume | O/H voice; pause exact Beeper iOS L | Recorder/record button/interaction handler with paused segments, preview/send/delete | Preserve fork pause/resume and accessible gestures; style waveform. S/M/P1 |
+| Hold/tap record + pause/resume | O/H voice; pause exact Beeper iOS L | Tap to record, pause, scrub preview, resume, send or delete. The recording timer and waveform stack at accessibility sizes. | Hardware capture, VoiceOver seeking and hold-to-lock need separate checks. M/P1 |
 | Draft persistence/preview/sync | O/H S03/S37 | ComposerDraftService SDK-local room/thread rich draft store | Local index and rows in place. Encrypted draft sync still needs a verified contract and cryptography. M/XL/P0/P1 |
 | Send Later | O/H S09 iOS plus->Schedule | Immediate send only | Durable device schedule, relaunch/offline/missed state; device must run/online. L/P2 |
-| Reply/edit banners | O/H S06/release | MessageComposer.header variants | Compact styling, keep reply identity/edit draft and keyboard controls. S/P1 |
+| Reply/edit banners | O/H S06/release | Composer headers reserve their own close control and wrap the title. | Keep editing and focus stable while traversing reply history. S/P1 |
 | Return-to-send | O/H S02 default off; hardware separate | Return/Shift-Return/Escape/Cmd-Return handlers exist | Preference must cover plain/rich/soft/hardware input without breaking IME. M/P2 |
 
 ### Chat details and app
@@ -187,11 +187,11 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 | Network/account information | O/H S02/S04 | Beeper DM type/contact, Matrix account settings | Verified m.bridge network/receiver first; bridge status directory candidate. M/L/P2 |
 | New chat via network/phone/username | O/H S12 | Matrix StartChat/UserDiscoveryService, no bridge contact creation | Provisioning/capability-backed network chooser/lookup, no unsupported fake send. XL/P2 |
 | Notes to Self | L current iOS destination unverified | No special self-chat destination found | Research supported self-room and identity semantics before shortcut. M/P2 |
-| Appearance/theme/text/icon | O/H S02 theme/wallpaper; accent/bubble options iOS L | AppAppearance themes, Compound, Dynamic Type, JelementAppIcon | Coherent original tokens first; don't add Android-only controls as parity. M/P1/P2 |
+| Appearance/theme/text/icon | O/H S02 theme/wallpaper; accent/bubble options iOS L | System, light and dark with Dynamic Type and the existing Jelement icon. Shared action tokens use adaptive blue. Semantic success, warning, danger and identity colours remain. | User-selectable accent and bubble options have thin iOS evidence. M/P2 |
 | Notifications/sounds/actions | O/H S15 | NotificationSettingsProxy/NSE content; UN reply/default/mark-read routes | Account-scoped local contact/network cache for NSE, per-chat sound contract. L/P2 |
 | Privacy/app lock | M exact current Beeper layout | Existing AppLockService/settings/lock flow | Preserve security, integrate calm settings and device check. S/P2 |
 | Accounts/status | O/H S22 multi-cloud | Root account add/switch, Matrix status; no external bridge directory | Don't confuse Matrix presence with bridge health. L/P2 |
-| iPad columns/windows/keyboard | O/H S04/S22 | NavigationSplitCoordinator, detached rooms, Cmd-K/settings/search/composer shortcuts | Adapt grid/density/selection/toolbar at narrow and wide widths. M/P1/P2 |
+| iPad columns/windows/keyboard | O/H S04/S22 | NavigationSplitCoordinator, detached rooms, Cmd-K, settings and composer shortcuts. A neutral chat prompt replaces the branded session detail placeholder. | Verify keyboard shortcuts, multiple windows and narrow/wide columns. M/P1 |
 | Fast cached startup/scroll | O/M performance fixes; cache-first architecture I | Cached list states/SDK store, deferred providers, off-main summarization/cache | Profile large inbox/history, no per-row network, avoid stale rebuilds. M/P0 |
 | Bridge login/management/Focus | O/H S02/S14 | No bridge provisioning/Focus workflow | Behind messaging, labels/OS API prerequisites. XL/P3 |
 
@@ -244,14 +244,16 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Bridge warnings | [Diagnosis](beeper-research/sender-device-diagnosis.md) integrated `c5fbd47fd` | The upstream mautrix FAQ explains this exact warning for a shared bridge encryption device. The Rust SDK detects different users. A specific account attribution needs a bridged/native comparison. Trust checks unchanged. |
 | Archive | [#29](https://github.com/Joshua-Wilcox/jelement-w/pull/29) merged `6402c9a33`, head `091329cd0` | Fixed initial replay and bounded reconciliation starvation. [Evidence and limitations](beeper-research/archive-correctness.md). Two local runs of 260 tests in 13 suites passed. Home reads the service. Hosted round trips remain open. |
 | Draft index | [#30](https://github.com/Joshua-Wilcox/jelement-w/pull/30) merged `50270a7b8`, head `6f98d876d` | 165 tests in six suites passed, repeated within #29. [Competing-window ownership](beeper-research/draft-correctness.md). Per-session conflict recovery holds only the latest losing plain text per scope. |
-| Home and pins | [#32](https://github.com/Joshua-Wilcox/jelement-w/pull/32) merged `86c670a46`, head `2c7e34a95` | [Pin acceptance and screenshots](beeper-research/pin-review.md). 238 unit tests and five UI tests passed. Preferences are not exposed until swipe controls and badges work. |
+| Home and pins | [#32](https://github.com/Joshua-Wilcox/jelement-w/pull/32) merged `86c670a46`, head `2c7e34a95` | [Pin acceptance and screenshots](beeper-research/pin-review.md). 238 unit tests and five UI tests passed. Preferences shipped with #35. |
 | Folders and Menu | [#33](https://github.com/Joshua-Wilcox/jelement-w/pull/33) merged `57485571d`, head `a9bdb629d` | [Acceptance, fixtures and screenshots](beeper-research/folders-review.md). 276 tests, four iPhone UI flows, then two repeated flows and a dedicated iPad sidebar test after independent review. One iPhone cold-launch timeout before increasing the initial wait. |
 | Labels | Included in Folders and Menu | Picker and editor with protected storage recovery, stale edit reload and explicit membership checks. The simulator created and opened a label, including a separate fixture with a Low Priority member. |
-| Inbox controls | `beeper-ux/inbox-swipes` · verified locally | [Gesture acceptance](beeper-research/swipe-review.md) covers 371 tests in 27 suites and four iPhone flows including tap-to-confirm, full swipe, mute and folder restore. Hardware and older OS checks remain. |
+| Inbox controls | [#35](https://github.com/Joshua-Wilcox/jelement-w/pull/35) merged `3ec5b222e`, head `5e578302e` | [Swipe tests and screenshots](beeper-research/swipe-review.md) cover 371 tests in 27 suites and four iPhone flows including tap-to-confirm, full swipe, mute and folder restore. Hardware and older OS checks remain. |
 | Voice and video | In integration queue | Synthesis candidate `4822ed7a8` passed 29 isolated tests. For video `6214d4eb8`, verify encrypted thumbnail limits, descriptor identity and transient scan retry. The old native upload path requested the 5 s frame. |
 | Networks | [#34](https://github.com/Joshua-Wilcox/jelement-w/pull/34) merged `49518a050`, head `16156221c` | [Bridge identity and limitations](beeper-research/bridge-network.md). 291 unit tests across 23 suites, plus network intersection, menu and pin-order UI flows. The screenshots cover light, dark and large text. No inferred accounts. |
 | Reply history | Active | Follow explicit reply ancestry only. Protect redactions and skip inferred thread parents. |
-| Composer polish | After conversation tokens | Compact capsule/voice/reply/edit, original attachment panel, preserve permissions/upload/recording |
+| Composer polish | Ready for integration | [Composer and iPad acceptance](beeper-research/appearance-review.md). Direct initial scrubbing and explicit send isolation passed in all three iPhone variants. |
+| Unanswered | Candidate `841da2b20` | DM-only inference, real direction and full index. Review found filtered label errors can look empty. Test Retry under active filters. |
+| Remember selections | Active | Account-local restoration with delayed labels and network choices. |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
 | Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |

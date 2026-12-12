@@ -128,3 +128,6 @@
 
 "screen_roomlist_already_muted_ios" = "This chat is already muted";
 "screen_roomlist_already_unmuted_ios" = "This chat is already unmuted";
+
+"screen_inbox_choose_chat_ios" = "Select a chat or space";
+"a11y_voice_playback_position_ios" = "Voice message playback position";
