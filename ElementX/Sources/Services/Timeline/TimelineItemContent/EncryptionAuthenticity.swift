@@ -43,6 +43,11 @@ nonisolated enum EncryptionAuthenticity: Hashable {
         }
     }
     
+    var alertExplanation: String? {
+        guard case .mismatchedSender = self else { return nil }
+        return L10n.screenTimelineMismatchedSenderExplanationIos
+    }
+    
     var color: Color {
         switch self {
         case .notGuaranteed(let color),

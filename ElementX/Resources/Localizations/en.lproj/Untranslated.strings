@@ -151,3 +151,4 @@
 "action_hide_transcript_ios" = "Hide transcript";
 "a11y_show_video_ios" = "Show video";
 "screen_home_typing_ios" = "Typing…";
+"screen_timeline_mismatched_sender_explanation_ios" = "A chat bridge can encrypt messages for several people using one device. This sender is still unverified. Confirm sensitive requests with the person another way.";

@@ -22,7 +22,12 @@ enum TimelineAppearanceSmokeFixture {
                                                   ownUserID: userID))
         roomProxy.pinnedEventsTimelineReturnValue = .success(pinnedTimeline())
         roomProxy.loadOrFetchEventDetailsForReturnValue = .success(TimelineEventSDKMock())
-        let items = TimelineAppearanceSamples.messages + TimelineAppearanceSamples.warnings
+        var items = TimelineAppearanceSamples.messages + TimelineAppearanceSamples.warnings
+        if let index = items.firstIndex(where: { $0.id.eventOrTransactionID == .eventID("$appearance-last") }),
+           var item = items[index] as? TextRoomTimelineItem {
+            item.properties.encryptionAuthenticity = .mismatchedSender(color: .red)
+            items[index] = item
+        }
         let timelineController = TimelineControllerMock(.init(roomProxy: roomProxy, timelineItems: items))
         timelineController.toggleReactionToClosure = { [weak timelineController] key, itemID in
             guard let timelineController,

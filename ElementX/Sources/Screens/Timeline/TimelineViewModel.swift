@@ -776,8 +776,8 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
             
         } else if let forwarderMessage = eventTimelineItem.properties.encryptionForwarder?.message {
             displayAlert(.encryptionForwarder(forwarderMessage))
-        } else if let authenticityMessage = eventTimelineItem.properties.encryptionAuthenticity?.message {
-            displayAlert(.encryptionAuthenticity(authenticityMessage))
+        } else if let authenticity = eventTimelineItem.properties.encryptionAuthenticity {
+            displayAlert(.encryptionAuthenticity(authenticity))
         }
     }
     
@@ -1156,9 +1156,10 @@ private extension TimelineViewModel {
                                                       self?.abortSending(itemID, target: target)
                                                   }]
                                              })
-        case .encryptionAuthenticity(let message):
+        case .encryptionAuthenticity(let authenticity):
             state.bindings.alertInfo = .init(id: type,
-                                             title: message,
+                                             title: authenticity.message,
+                                             message: authenticity.alertExplanation,
                                              primaryButton: .init(title: L10n.actionOk, action: nil))
         case .encryptionForwarder(let message):
             state.bindings.alertInfo = .init(id: type,

@@ -283,7 +283,7 @@ enum TimelineAlertInfoType: Hashable {
     case audioRecodingPermissionError
     case pollEndConfirmation(String)
     case sendingFailed(reason: String?, itemID: TimelineItemIdentifier, target: SendTarget?)
-    case encryptionAuthenticity(String)
+    case encryptionAuthenticity(EncryptionAuthenticity)
     case encryptionForwarder(String)
     case inviteAgain
     case unableToInvite
