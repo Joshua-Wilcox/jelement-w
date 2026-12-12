@@ -714,10 +714,11 @@ struct SearchScreen_Previews: PreviewProvider, TestablePreview {
         let names: [String: String] = ["!room1:matrix.org": "Alice", "!room2:matrix.org": "Bob", "!room3:matrix.org": "Coline",
                                        "!room4:matrix.org": "Bob", "!room5:matrix.org": "Office", "!room6:matrix.org": "Data analytics",
                                        "!room7:matrix.org": "Alice", "!room8:matrix.org": "Bob", "!room9:matrix.org": "Coline"]
-        mock.roomSummaryForIdentifierClosure = { id in
-            let name = names[id] ?? id
-            return .mock(id: id, name: name, canonicalAlias: "#\(name.lowercased()):matrix.org")
+        let rooms = names.map { id, name in
+            RoomSummary.mock(id: id, name: name, canonicalAlias: "#\(name.lowercased()):matrix.org")
         }
+        mock.staticRoomSummaryProvider = RoomSummaryProviderMock(.init(state: .loaded(rooms)))
+        mock.roomSummaryForIdentifierClosure = { id in rooms.first { $0.id == id } }
         return mock
     }
 }
