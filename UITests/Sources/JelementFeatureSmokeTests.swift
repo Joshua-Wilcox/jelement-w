@@ -145,7 +145,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         let mira = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
         let finn = app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")]
         let grace = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
-        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(mira.waitForExistence(timeout: 20))
         XCTAssertTrue(finn.waitForExistence(timeout: Constants.timeout))
         XCTAssertEqual(mira.frame.midY, finn.frame.midY, accuracy: 15)
         XCTAssertLessThan(mira.frame.midX, finn.frame.midX)
@@ -171,6 +171,100 @@ final class JelementFeatureSmokeTests: XCTestCase {
         app.buttons["Unpin"].tap()
         XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
         XCTAssertGreaterThan(mira.frame.minY, finn.frame.maxY)
+    }
+    
+    func testInboxFoldersAndRestore() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let chat = app.buttons[A11yIdentifiers.homeScreen.roomName("Grace Morgan")]
+        XCTAssertTrue(chat.waitForExistence(timeout: 20))
+        chat.press(forDuration: 1)
+        let archive = app.buttons["Archive"].firstMatch
+        XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Inbox context actions")
+        archive.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        let title = app.buttons[A11yIdentifiers.homeScreen.folderMenu].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: Constants.timeout))
+        title.tap()
+        XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Choose a folder")
+        archive.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+        chat.press(forDuration: 1)
+        app.buttons["Unarchive"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: Constants.timeout))
+        title.tap()
+        app.buttons["Drafts"].firstMatch.tap()
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Jo Taylor")].waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(app.buttons[A11yIdentifiers.homeScreen.roomName("Studio group")].exists)
+        XCTAssertFalse(chat.exists)
+        attachScreen("Draft previews")
+        title.tap()
+        app.buttons["Inbox"].firstMatch.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testInboxMenuAndLabels() {
+        let app = Application.launchForSmokeTest(.jelementSmokeInbox)
+        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap(.center)
+        let weekend = app.buttons["Weekend"].firstMatch
+        XCTAssertTrue(weekend.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Menu")
+        weekend.tap()
+        let library = app.buttons[A11yIdentifiers.homeScreen.roomName("Library")]
+        XCTAssertTrue(library.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(app.buttons[A11yIdentifiers.homeScreen.roomName("Finn")].exists)
+        menu.tap(.center)
+        app.buttons["New label"].firstMatch.tap()
+        let mira = app.buttons["Mira"].firstMatch
+        XCTAssertTrue(mira.waitForExistence(timeout: Constants.timeout))
+        mira.tap()
+        let next = app.buttons["Next"].firstMatch
+        XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: Constants.timeout))
+        attachScreen("Pick chats for a label")
+        next.tap()
+        let field = app.textFields[A11yIdentifiers.homeScreen.labelName]
+        XCTAssertTrue(field.waitForExistence(timeout: Constants.timeout))
+        field.tap()
+        field.typeText("Friends")
+        attachScreen("Label appearance")
+        app.buttons["Save"].firstMatch.tap()
+        let selected = app.buttons[A11yIdentifiers.homeScreen.roomName("Mira")]
+        XCTAssertTrue(selected.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(library.exists)
+        menu.tap(.center)
+        XCTAssertTrue(app.buttons["Friends"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        let spaces = app.buttons["Spaces"].firstMatch
+        scrollToElement(spaces, in: app)
+        spaces.tap()
+        XCTAssertTrue(app.navigationBars["Spaces"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Friends"].firstMatch.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testReturnToMenuFromSelectedSpace() throws {
+        let app = Application.launchForSmokeTest(.userSessionSpacesFlow)
+        try XCTSkipUnless(app.frame.width > 800, "The sidebar must remain visible alongside the selected space")
+        let menu = app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap(.center)
+        let spaces = app.buttons["Spaces"].firstMatch
+        scrollToElement(spaces, in: app)
+        spaces.tap()
+        let space = app.buttons[A11yIdentifiers.spacesScreen.spaceRoomName("The Foundation")].firstMatch
+        XCTAssertTrue(space.waitForExistence(timeout: Constants.timeout))
+        space.tap()
+        XCTAssertTrue(app.staticTexts["The Foundation"].firstMatch.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Space open beside sidebar")
+        let back = app.navigationBars["Spaces"].buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: Constants.timeout))
+        back.tap()
+        XCTAssertTrue(spaces.waitForExistence(timeout: Constants.timeout))
+        spaces.tap()
+        XCTAssertTrue(space.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Spaces reopened")
     }
     
     // MARK: - Global Search Navigation

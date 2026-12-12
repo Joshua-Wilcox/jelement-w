@@ -19,6 +19,7 @@ class UserSession: UserSessionProtocol {
     let clientProxy: ClientProxyProtocol
     let userSettings: UserSettings
     let userHooks: UserHooks
+    let inboxLabels: InboxLabelStore
     let composerDraftPreviews: ComposerDraftPreviewStore
     
     let mediaProvider: MediaProviderProtocol
@@ -40,6 +41,7 @@ class UserSession: UserSessionProtocol {
     init(clientProxy: ClientProxyProtocol,
          userSettings: UserSettings,
          userHooks: UserHooks,
+         inboxLabels: InboxLabelStore,
          composerDraftPreviews: ComposerDraftPreviewStore,
          mediaProvider: MediaProviderProtocol,
          voiceMessageMediaManager: VoiceMessageMediaManagerProtocol,
@@ -52,6 +54,7 @@ class UserSession: UserSessionProtocol {
         self.clientProxy = clientProxy
         self.userSettings = userSettings
         self.userHooks = userHooks
+        self.inboxLabels = inboxLabels
         self.composerDraftPreviews = composerDraftPreviews
         
         self.mediaProvider = mediaProvider

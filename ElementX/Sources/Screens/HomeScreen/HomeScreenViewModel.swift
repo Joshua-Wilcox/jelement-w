@@ -40,6 +40,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private let userIndicatorController: UserIndicatorControllerProtocol
     
     private let roomSummaryProvider: RoomSummaryProviderProtocol?
+    private var draftPreviews: [String: ComposerDraftPreview] = [:]
     private var indexedPins: [HomeScreenRoom] = []
     private var hadVisibleRooms = false
     private var visiblePins = Set<String>()
@@ -214,6 +215,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .sink { [weak self] in self?.state.showsPinnedChats = $0 }
             .store(in: &cancellables)
         
+        observeFolders()
         setupRoomListSubscriptions()
         
         updateRooms()
@@ -253,6 +255,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         case .dismissNewSoundBanner:
             userSettings.app.hasSeenNewSoundBanner = true
         case .screenAppeared:
+            userSession.inboxLabels.retryLoading()
             // Use a task otherwise the presentation isn't animated.
             Task { presentMultiAccountAnnouncementIfNeeded() }
         case .multiAccountAnnouncementAppeared:
@@ -260,6 +263,21 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             userSettings.app.hasSeenMultiAccountAnnouncement = true
         case .dismissMultiAccountAnnouncement:
             state.bindings.isPresentingMultiAccountAnnouncement = false
+        case .reloadLabels:
+            userSession.inboxLabels.retryLoading()
+        case .showInbox(let destination):
+            showInbox(destination)
+        case .label(let request):
+            actionsSubject.send(.label(request))
+        case .toggleLabel(let roomID, let labelID):
+            do {
+                try userSession.inboxLabels.toggle(roomID: roomID, labelID: labelID)
+            } catch {
+                displayError(message: UntranslatedL10n.screenLabelErrorSaveIos)
+            }
+        case .archive(let id, let restore):
+            guard state.archive.archivedRoomIDs.contains(id) == restore else { return }
+            changeArchive(restore ? .restore : .archive, roomID: id)
         case .addAccount:
             state.bindings.isPresentingMultiAccountAnnouncement = false
             actionsSubject.send(.addAccount)
@@ -273,26 +291,12 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         case .startChat:
             actionsSubject.send(.presentStartChatScreen)
         case .spaceFilters:
-            if spaceFilterSubject.value != nil {
-                spaceFilterSubject.send(nil)
-            } else {
-                state.bindings.spaceFiltersViewModel = ChatsSpaceFiltersScreenViewModel(spaceService: userSession.clientProxy.spaceService,
-                                                                                        mediaProvider: userSession.mediaProvider)
-                
-                state.bindings.spaceFiltersViewModel?.actionsPublisher.sink { [weak self] action in
-                    guard let self else { return }
-                    
-                    switch action {
-                    case .confirm(let spaceServiceFilter):
-                        spaceFilterSubject.send(spaceServiceFilter)
-                        state.bindings.spaceFiltersViewModel = nil
-                    case .cancel:
-                        state.bindings.spaceFiltersViewModel = nil
-                    }
-                }
-                .store(in: &cancellables)
-            }
+            toggleSpaceFilters()
         case .markRoomAsUnread(let roomIdentifier):
+            if state.archive.archivedRoomIDs.contains(roomIdentifier) {
+                changeArchive(.markUnreadAndRestore, roomID: roomIdentifier)
+                return
+            }
             performRoomAction(roomIdentifier) { room in
                 try await room.flagAsUnread(true).get()
                 self.analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
@@ -339,7 +343,122 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     
     // MARK: - Private
     
+    private func toggleSpaceFilters() {
+        if spaceFilterSubject.value != nil {
+            spaceFilterSubject.send(nil)
+        } else {
+            state.bindings.spaceFiltersViewModel = ChatsSpaceFiltersScreenViewModel(spaceService: userSession.clientProxy.spaceService,
+                                                                                    mediaProvider: userSession.mediaProvider)
+            
+            state.bindings.spaceFiltersViewModel?.actionsPublisher.sink { [weak self] action in
+                guard let self else { return }
+                
+                switch action {
+                case .confirm(let spaceServiceFilter):
+                    spaceFilterSubject.send(spaceServiceFilter)
+                    state.bindings.spaceFiltersViewModel = nil
+                case .cancel:
+                    state.bindings.spaceFiltersViewModel = nil
+                }
+            }
+            .store(in: &cancellables)
+        }
+    }
+    
+    private func observeFolders() {
+        let labels = userSession.inboxLabels
+        state.labels = labels.labelsPublisher.value
+        state.labelReadError = labels.hasLoadError
+        refreshIndexReadiness()
+        labels.labelsPublisher.dropFirst().sink { [weak self] labels in
+            guard let self else { return }
+            state.labels = labels
+            state.labelReadError = userSession.inboxLabels.hasLoadError
+            if state.labelReadError {
+                if case .label = state.folder { updateRooms() }
+                return
+            }
+            guard case .label(let id) = state.folder else { return }
+            if labels.contains(where: { $0.id == id }) {
+                updateRooms()
+            } else {
+                showInbox(.folder(.inbox))
+            }
+        }
+        .store(in: &cancellables)
+        
+        let previews = userSession.composerDraftPreviews.snapshotsPublisher
+        draftPreviews = previews.value
+        previews.removeDuplicates().dropFirst().sink { [weak self] drafts in
+            self?.draftPreviews = drafts
+            self?.updateRooms()
+        }
+        .store(in: &cancellables)
+        
+        guard let service = userSession.clientProxy.beeperInbox else { return }
+        state.supportsArchive = true
+        state.archive = service.snapshotPublisher.value
+        service.snapshotPublisher.removeDuplicates().dropFirst().sink { [weak self] snapshot in
+            guard let self else { return }
+            let changed = snapshot.archivedRoomIDs != state.archive.archivedRoomIDs
+            state.archive = snapshot
+            if changed { updateRooms() }
+        }
+        .store(in: &cancellables)
+    }
+    
+    private func showInbox(_ destination: InboxDestination) {
+        var next = state
+        next.bindings.isSearchFieldFocused = false
+        next.bindings.searchQuery = ""
+        next.bindings.filtersState.clearFilters()
+        next.selectedSpaceFilter = nil
+        switch destination {
+        case .folder(let folder):
+            next.folder = folder
+        case .filter(let filter):
+            next.folder = .inbox
+            next.bindings.filtersState.activateFilter(filter)
+        }
+        next.bindings.filtersState.joinedOnly = next.inFolder
+        if spaceFilterSubject.value != nil { spaceFilterSubject.send(nil) }
+        state = next
+        updateFilter()
+        if !next.inFolder { updateRooms() }
+    }
+    
+    private func changeArchive(_ action: BeeperInboxAction, roomID: String) {
+        guard let service = userSession.clientProxy.beeperInbox,
+              !state.archive.busyRoomIDs.contains(roomID),
+              !state.pendingTagRoomIDs.contains(roomID),
+              state.pendingRoomActions.insert(roomID).inserted else { return }
+        Task {
+            defer { state.pendingRoomActions.remove(roomID) }
+            switch await service.perform(action, roomID: roomID) {
+            case .success:
+                if case .markUnreadAndRestore = action {
+                    analyticsService.trackInteraction(name: .MobileRoomListRoomContextMenuUnreadToggle)
+                }
+            case .failure(.cancelled):
+                break
+            case .failure(let error):
+                let message = switch error {
+                case .permissionDenied: UntranslatedL10n.screenRoomlistArchivePermissionIos
+                case .rateLimited: UntranslatedL10n.screenRoomlistArchiveRateLimitIos
+                case .unreadApplied: UntranslatedL10n.screenRoomlistArchivePartialIos
+                case .incomplete, .busy: UntranslatedL10n.screenRoomlistArchiveIncompleteIos
+                default: UntranslatedL10n.screenRoomlistArchiveErrorIos
+                }
+                displayError(message: message)
+            }
+        }
+    }
+    
     private func updateFilter() {
+        if state.inFolder {
+            updateRooms()
+            return
+        }
         if state.shouldHideRoomList {
             roomSummaryProvider?.setFilter(.excludeAll)
         } else if state.bindings.isSearchFieldFocused {
@@ -352,6 +471,12 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         }
     }
     
+    private func refreshIndexReadiness() {
+        let index = userSession.clientProxy.staticRoomSummaryProvider
+        let ready = index.statePublisher.value.isLoaded && (index.statePublisher.value.totalNumberOfRooms == 0 || !index.roomListPublisher.value.isEmpty)
+        if state.indexReady != ready { state.indexReady = ready }
+    }
+    
     private func setupRoomListSubscriptions() {
         guard let roomSummaryProvider else {
             MXLog.error("Room summary provider unavailable")
@@ -361,7 +486,10 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         roomSummaryProvider.roomListPublisher
             .dropFirst()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.updateRooms() }
+            .sink { [weak self] _ in
+                guard let self, !state.inFolder else { return }
+                updateRooms()
+            }
             .store(in: &cancellables)
         
         roomSummaryProvider.statePublisher
@@ -369,11 +497,18 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
             .sink { [weak self] _ in self?.refreshRoomListMode() }
             .store(in: &cancellables)
         
+        userSession.clientProxy.staticRoomSummaryProvider.statePublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshIndexReadiness() }
+            .store(in: &cancellables)
+        
         userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] rooms in
                 guard let self else { return }
                 confirmTagChanges(using: rooms)
+                refreshIndexReadiness()
+                if state.inFolder { updateRooms() }
                 if state.rooms.isEmpty, state.roomListMode != .rooms { refreshRoomListMode() }
             }
             .store(in: &cancellables)
@@ -404,7 +539,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     
     private func refreshRoomListMode() {
         guard let roomSummaryProvider else { return }
-        let hasRooms = !state.rooms.isEmpty || (state.usesPinGrid && !state.sections.pinned.isEmpty)
+        let hasRooms = state.inFolder || !state.archive.archivedRoomIDs.isEmpty || !state.rooms.isEmpty || (state.usesPinGrid && !state.sections.pinned.isEmpty)
         let hasLowPriorityRooms = !hasRooms && state.lowPriorityEnabled &&
             userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value.contains(where: \.isLowPriority)
         updateRoomListMode(with: roomSummaryProvider.statePublisher.value, hasRooms: hasRooms || hasLowPriorityRooms)
@@ -427,9 +562,11 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
     private func updateRoomListMode(with roomSummaryProviderState: RoomSummaryProviderState, hasRooms: Bool) {
         let isFiltering = state.bindings.filtersState.isFiltering || state.selectedSpaceFilter != nil || state.bindings.isSearchFieldFocused
         
-        let roomListMode: HomeScreenRoomListMode = if !roomSummaryProviderState.isLoaded {
+        let roomListMode: HomeScreenRoomListMode = if state.inFolder {
+            .rooms
+        } else if !roomSummaryProviderState.isLoaded {
             .skeletons // Still loading.
-        } else if roomSummaryProviderState.totalNumberOfRooms == 0 {
+        } else if roomSummaryProviderState.totalNumberOfRooms == 0, !state.inFolder, state.archive.archivedRoomIDs.isEmpty {
             .empty // Loaded, there are no rooms at all.
         } else if hasRooms || isFiltering {
             .rooms // Loaded and the summaries have published (or filtered down to nothing).
@@ -467,8 +604,24 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         let seenInvites = userSettings.account.seenInvites
         let showAllActivity = userSettings.account.showAllRoomListActivity
         
-        let rooms = roomSummaryProvider.roomListPublisher.value.map {
-            HomeScreenRoom(summary: $0, showAllActivity: showAllActivity, seenInvites: seenInvites)
+        let summaries: [RoomSummary]
+        if state.inFolder {
+            let source = userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher.value
+            summaries = state.folder.rooms(in: source,
+                                           labels: state.labelReadError ? [] : state.labels,
+                                           archive: state.archive,
+                                           drafts: draftPreviews,
+                                           filters: state.bindings.filtersState.activeFilters.set)
+        } else {
+            summaries = roomSummaryProvider.roomListPublisher.value
+        }
+        let archived = state.archive.archivedRoomIDs
+        let hideArchived = !state.inFolder && !state.bindings.isSearchFieldFocused
+        let rooms = summaries.compactMap { summary -> HomeScreenRoom? in
+            if hideArchived, summary.isJoined, summary.joinRequestType == nil, archived.contains(summary.id) { return nil }
+            var room = HomeScreenRoom(summary: summary, showAllActivity: showAllActivity, seenInvites: seenInvites)
+            if room.type == .room { room.draft = draftPreviews[summary.id] }
+            return room
         }
         
         updateSections(rooms: rooms)
@@ -478,7 +631,12 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         let usesGrid = state.usesPinGrid
         let saved = usesGrid ? userSettings.account.pinnedRoomOrder : []
         var next = state
-        let extraPins = usesGrid ? indexedPins : []
+        let extraPins = usesGrid ? indexedPins.compactMap { pin -> HomeScreenRoom? in
+            guard !state.archive.archivedRoomIDs.contains(pin.id) else { return nil }
+            var room = pin
+            room.draft = draftPreviews[pin.id]
+            return room
+        } : []
         if let rooms {
             next.rooms = rooms
             next.sections = InboxRoomSections(rooms, additionalPins: extraPins, order: saved) {
@@ -514,7 +672,7 @@ class HomeScreenViewModel: HomeScreenViewModelType, HomeScreenViewModelProtocol 
         if let provider = roomSummaryProvider as? SparseRoomSummaryProvider {
             guard hadVisibleRooms || !ids.isEmpty else { return }
             hadVisibleRooms = !ids.isEmpty
-            provider.updateVisibleRange(range, visibleRoomIDs: ids.sorted())
+            provider.updateVisibleRange(state.inFolder ? nil : range, visibleRoomIDs: ids.sorted())
         } else if let range {
             roomSummaryProvider.updateVisibleRange(range)
         }

@@ -77,6 +77,36 @@ struct HomeScreenRoomList: View {
         }
         .disabled(context.viewState.pendingRoomActions.contains(room.id))
         
+        if context.viewState.supportsArchive {
+            let archived = context.viewState.archive.archivedRoomIDs.contains(room.id)
+            Button {
+                context.send(viewAction: .archive(roomID: room.id, restore: archived))
+            } label: {
+                Label(archived ? UntranslatedL10n.screenRoomlistRestoreIos : UntranslatedL10n.screenRoomlistArchiveIos,
+                      systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+            }
+            .disabled(context.viewState.pendingRoomActions.contains(room.id) || context.viewState.pendingTagRoomIDs.contains(room.id) ||
+                context.viewState.archive.busyRoomIDs.contains(room.id))
+        }
+        if !room.isTombstoned, !context.viewState.labelReadError {
+            Menu {
+                ForEach(context.viewState.labels) { label in
+                    Button {
+                        context.send(viewAction: .toggleLabel(roomID: room.id, labelID: label.id))
+                    } label: {
+                        Label(label.name, systemImage: label.roomIDs.contains(room.id) ? "checkmark" : "tag")
+                    }
+                }
+                Button {
+                    context.send(viewAction: .label(.init(roomIDs: [room.id])))
+                } label: {
+                    Label(UntranslatedL10n.screenLabelNewIos, systemImage: "plus")
+                }
+            } label: {
+                Label(UntranslatedL10n.screenInboxMenuLabelsIos, systemImage: "tag")
+            }
+        }
+        
         if supportsMultipleWindows {
             Button {
                 context.send(viewAction: .detachRoom(roomIdentifier: room.id))

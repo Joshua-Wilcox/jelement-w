@@ -57,6 +57,7 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
         case initial
         /// The root screen for this flow.
         case tabBar
+        case labelEditor
         /// Showing the settings screen.
         case settingsScreen
     }
@@ -69,8 +70,11 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
         case showSettingsScreen
         /// The settings screen has been dismissed.
         case dismissedSettingsScreen
+        case showLabelEditor
+        case dismissedLabelEditor
     }
     
+    private var labelSubscription: AnyCancellable?
     private let stateMachine: StateMachine<State, Event>
     private var cancellables: Set<AnyCancellable> = []
     
@@ -107,9 +111,9 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
         spacesTabFlowCoordinator = SpacesTabFlowCoordinator(navigationSplitCoordinator: spacesSplitCoordinator,
                                                             flowParameters: flowParameters)
         spacesTabDetails = .init(tag: HomeTab.spaces,
-                                 title: L10n.screenHomeTabSpaces,
-                                 icon: \.space,
-                                 selectedIcon: \.spaceSolid,
+                                 title: UntranslatedL10n.screenInboxMenuTitleIos,
+                                 icon: \.listBulleted,
+                                 selectedIcon: \.listBulleted,
                                  accessibilityIdentifier: A11yIdentifiers.homeTabs.spaces)
         
         spacesTabDetails.navigationSplitCoordinator = spacesSplitCoordinator
@@ -171,6 +175,9 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
             if ProcessInfo.processInfo.isiOSAppOnMac, flowParameters.windowManager.secondaryWindowsEnabled {
                 startSettingsFlow(detached: true)
             } else {
+                if stateMachine.state == .labelEditor {
+                    clearPresentedSheets(animated: false)
+                }
                 if stateMachine.state != .settingsScreen {
                     stateMachine.tryEvent(.showSettingsScreen)
                 }
@@ -210,7 +217,7 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
         switch stateMachine.state {
         case .initial, .tabBar:
             break
-        case .settingsScreen:
+        case .settingsScreen, .labelEditor:
             navigationTabCoordinator.setSheetCoordinator(nil, animated: animated)
         }
     }
@@ -231,6 +238,14 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
             attemptStartingOnboarding()
         }
         
+        stateMachine.addRoutes(event: .showLabelEditor, transitions: [.tabBar => .labelEditor]) { [weak self] context in
+            guard let request = context.userInfo as? InboxLabelRequest else { return }
+            self?.presentLabelEditor(request)
+        }
+        stateMachine.addRoutes(event: .dismissedLabelEditor, transitions: [.labelEditor => .tabBar]) { [weak self] _ in
+            self?.labelSubscription = nil
+        }
+        
         stateMachine.addRoutes(event: .showSettingsScreen, transitions: [.tabBar => .settingsScreen]) { [weak self] _ in
             self?.startSettingsFlow(detached: false)
         }
@@ -248,6 +263,8 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
             .sink { [weak self] action in
                 guard let self else { return }
                 switch action {
+                case .label(let request):
+                    stateMachine.tryEvent(.showLabelEditor, userInfo: request)
                 case .switchToChatsTab:
                     navigationTabCoordinator.selectedTab = .chats
                 case .showSettings:
@@ -264,6 +281,10 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
             .sink { [weak self] action in
                 guard let self else { return }
                 switch action {
+                case .showInbox(let destination):
+                    showInbox(destination)
+                case .label(let request):
+                    stateMachine.tryEvent(.showLabelEditor, userInfo: request)
                 case .verifyUser(let userID):
                     actionsSubject.send(.verifyUser(userID: userID))
                 case .showSettings:
@@ -426,6 +447,29 @@ class UserSessionFlowCoordinator: FlowCoordinatorProtocol {
             navigationTabCoordinator.setSheetCoordinator(navigationStackCoordinator) { [weak self] in
                 self?.stateMachine.tryEvent(.dismissedSettingsScreen)
             }
+        }
+    }
+    
+    private func showInbox(_ destination: InboxDestination) {
+        chatsTabFlowCoordinator.showInbox(destination)
+        navigationTabCoordinator.selectedTab = .chats
+    }
+    
+    private func presentLabelEditor(_ request: InboxLabelRequest) {
+        let coordinator = InboxLabelEditorScreenCoordinator(parameters: .init(store: userSession.inboxLabels,
+                                                                              staticRoomSummaryProvider: userSession.clientProxy.staticRoomSummaryProvider,
+                                                                              mediaProvider: userSession.mediaProvider,
+                                                                              labelID: request.id,
+                                                                              preselectedRoomIDs: request.roomIDs))
+        labelSubscription = coordinator.actionsPublisher.sink { [weak self] action in
+            guard let self else { return }
+            navigationTabCoordinator.setSheetCoordinator(nil)
+            if case .saved(let id) = action {
+                showInbox(.folder(.label(id)))
+            }
+        }
+        navigationTabCoordinator.setSheetCoordinator(coordinator) { [weak self] in
+            self?.stateMachine.tryEvent(.dismissedLabelEditor)
         }
     }
     

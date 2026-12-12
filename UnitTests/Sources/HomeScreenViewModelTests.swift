@@ -8,6 +8,7 @@
 
 import Combine
 @testable import ElementX
+import Foundation
 import class MatrixRustSDK.RoomList
 import Testing
 
@@ -24,6 +25,123 @@ final class HomeScreenViewModelTests {
     private let userSettings = UserSettings.mock()
     
     var cancellables = Set<AnyCancellable>()
+    
+    @Test("Folder membership is confirmed by the archive publisher and never resurrects a pin")
+    func archivePlacement() async throws {
+        let chat = RoomSummary.mock(id: "pin", name: "A", isFavourite: true)
+        let other = RoomSummary.mock(id: "other", name: "B")
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([chat, other])))
+        let archive = BeeperInboxServiceMock(.init())
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: archive)
+        #expect(context.viewState.sections.pinned.map(\.id) == ["pin"])
+        let finished = deferFulfillment(context.$viewState.dropFirst()) { $0.pendingRoomActions.isEmpty }
+        context.send(viewAction: .archive(roomID: "pin", restore: false))
+        try await finished.fulfill()
+        #expect(context.viewState.sections.pinned.map(\.id) == ["pin"])
+        archive.snapshots.send(.init(archivedRoomIDs: ["pin"]))
+        #expect(context.viewState.sections.pinned.isEmpty)
+        #expect(context.viewState.rooms.map(\.id) == ["other"])
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        #expect(context.viewState.rooms.map(\.id) == ["pin"])
+        archive.snapshots.send(.init())
+        #expect(context.viewState.showsFolderEmptyState)
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        #expect(context.viewState.sections.pinned.map(\.id) == ["pin"])
+    }
+    
+    @Test("Mark unread from archive surfaces a partial restore instead of claiming full success")
+    func unreadRestoreFailed() async throws {
+        let chat = RoomSummary.mock(id: "a", name: "A")
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([chat])))
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["a"])) { action, id in
+            guard case .markUnreadAndRestore = action, id == "a" else {
+                Issue.record("Expected an unread and restore write")
+                return .failure(.unavailable)
+            }
+            return .failure(.unreadApplied(restoreError: .unconfirmed))
+        })
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: archive)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        let alert = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil }
+        context.send(viewAction: .markRoomAsUnread(roomIdentifier: "a"))
+        try await alert.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistArchivePartialIos)
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+    }
+    
+    @Test("Explicit folders use the full index, update on membership changes and retain saved replies")
+    func localFolders() throws {
+        let label = InboxLabel(name: "Friends", roomIDs: ["a", "low", "missing", "left"])
+        let labels = InboxLabelStore.inMemory()
+        try labels.save(label)
+        let a = RoomSummary.mock(id: "a", name: "A")
+        let b = RoomSummary.mock(id: "low", name: "B", isLowPriority: true)
+        let left = RoomSummary.mock(id: "left", name: "C", isJoined: false)
+        let drafts = ComposerDraftPreviewStore(initialPreviews: ["low": .init(plainText: "A saved reply", kind: .reply)])
+        let page = RoomSummaryProviderMock(.init(state: .loaded([a])))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([b, a, left])))
+        setupViewModel(roomSummaryProvider: page, staticRoomSummaryProvider: index, labels: labels, drafts: drafts)
+        #expect(!context.viewState.supportsArchive)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        #expect(context.viewState.rooms.map(\.id) == ["low", "a"])
+        context.send(viewAction: .toggleLabel(roomID: "a", labelID: label.id))
+        #expect(context.viewState.rooms.map(\.id) == ["low"])
+        try labels.delete(#require(labels.labelsPublisher.value.first))
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        #expect(context.viewState.rooms.map(\.id) == ["low"])
+        let text = try #require(context.viewState.rooms.first?.displayedLastMessage)
+        #expect(String(text.characters).contains("A saved reply"))
+        drafts.invalidate()
+        #expect(context.viewState.showsFolderEmptyState)
+    }
+    
+    @Test("Archive distinguishes a delayed full index, catch-up and incomplete history from an empty folder")
+    func archiveReadiness() async throws {
+        let index = RoomSummaryProviderMock(.init(state: .loading))
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let loaded = CurrentValueSubject<RoomSummaryProviderState, Never>(.notLoaded)
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        index.statePublisher = loaded.asCurrentValuePublisher()
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["cached"])))
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        #expect(context.viewState.folderNotice == .loading)
+        loaded.send(.loaded(totalNumberOfRooms: 10))
+        #expect(context.viewState.folderNotice == .loading)
+        let ready = deferFulfillment(context.$viewState) { $0.indexReady }
+        rooms.send([.mock(id: "another", name: "A")])
+        try await ready.fulfill()
+        #expect(context.viewState.folderNotice == .incomplete)
+        archive.snapshots.send(.init(isCatchingUp: true))
+        #expect(context.viewState.folderNotice == .loading)
+        archive.snapshots.send(.init(incompleteRoomIDs: ["a"]))
+        #expect(context.viewState.folderNotice == .incomplete)
+        archive.snapshots.send(.init())
+        #expect(context.viewState.folderNotice == .empty)
+    }
+    
+    @Test("Home can retry unavailable labels without showing stale chats")
+    func retryLabels() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = InboxLabelStore(file: url)
+        let label = InboxLabel(name: "Meetings", roomIDs: ["a"])
+        try store.save(label)
+        let saved = try Data(contentsOf: url)
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "a", name: "A")])))
+        setupViewModel(staticRoomSummaryProvider: index, labels: store)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        try Data("invalid".utf8).write(to: url)
+        store.reload()
+        #expect(context.viewState.labelReadError)
+        #expect(context.viewState.rooms.isEmpty)
+        #expect(context.viewState.folderNotice == .labelsUnavailable)
+        try saved.write(to: url)
+        context.send(viewAction: .reloadLabels)
+        #expect(!context.viewState.labelReadError)
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+    }
     
     @Test("Selecting a room asks to present it")
     func selectRoom() async {
@@ -798,7 +916,10 @@ final class HomeScreenViewModelTests {
                                 securityStatePublisher: CurrentValuePublisher<SessionSecurityState, Never>? = nil,
                                 invites: InviteType? = nil,
                                 roomSummaryProvider: RoomSummaryProviderProtocol? = nil,
-                                staticRoomSummaryProvider: RoomSummaryProviderMock? = nil) {
+                                staticRoomSummaryProvider: RoomSummaryProviderMock? = nil,
+                                archive: BeeperInboxServiceMock? = nil,
+                                labels: InboxLabelStore = .inMemory(),
+                                drafts: ComposerDraftPreviewStore = .init()) {
         cancellables.removeAll()
         
         var rooms: [RoomSummary] = .mockRooms
@@ -818,6 +939,7 @@ final class HomeScreenViewModelTests {
                                             roomSummaryProvider: self.roomSummaryProvider))
         
         if let staticRoomSummaryProvider { clientProxy.staticRoomSummaryProvider = staticRoomSummaryProvider }
+        clientProxy.beeperInbox = archive
         
         clientProxy.joinRoomViaReturnValue = .success(())
         clientProxy.joinRoomAliasReturnValue = .success(())
@@ -838,7 +960,8 @@ final class HomeScreenViewModelTests {
         }
         
         notificationService = NotificationServiceMock(.init())
-        let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings, notificationService: notificationService))
+        let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings, inboxLabels: labels,
+                                                composerDraftPreviews: drafts, notificationService: notificationService))
         if let securityStatePublisher {
             userSession.sessionSecurityStatePublisher = securityStatePublisher
         }

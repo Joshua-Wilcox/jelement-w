@@ -439,6 +439,20 @@ extension PreviewTests {
     }
 
     @Test
+    func inboxLabelEditorScreen() async throws {
+        for (index, preview) in InboxLabelEditorScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxMenuScreen() async throws {
+        for (index, preview) in InboxMenuScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func inboxPreferencesScreen() async throws {
         for (index, preview) in InboxPreferencesScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)

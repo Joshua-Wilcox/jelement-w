@@ -155,7 +155,7 @@ private struct HomeScreenPinnedChatCell: View {
     
     @ViewBuilder
     private var teaser: some View {
-        if room.badges.isDotShown, let message = room.displayedLastMessage, !message.characters.isEmpty {
+        if room.badges.isDotShown || room.draft != nil, let message = room.displayedLastMessage, !message.characters.isEmpty {
             Text(String(message.characters.prefix(80)))
                 .font(dynamicTypeSize <= .large ? .compound.bodyXS : .compound.bodySM)
                 .foregroundStyle(.compound.textPrimary)

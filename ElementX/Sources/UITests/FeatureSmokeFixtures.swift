@@ -39,6 +39,10 @@ enum FeatureSmokeFixtures {
                              navigationRootCoordinator: navigationRootCoordinator,
                              appSettings: appSettings,
                              analytics: analytics)
+        case .jelementSmokeInboxMenu:
+            InboxSmokeFixture.menu(appSettings: appSettings)
+        case .jelementSmokeLabelPicker:
+            InboxSmokeFixture.picker()
         case .jelementSmokeUserProfile:
             makeSmokeUserProfile(appSettings: appSettings, analytics: analytics)
         case .jelementSmokeVoiceTimeline:
@@ -78,6 +82,7 @@ enum FeatureSmokeFixtures {
                                                localContactStore: localContactStore)
         
         let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings))
+        if inbox { InboxSmokeFixture.configure(userSession, client: clientProxy) }
         userSession.chatBackgroundStore = chatBackgroundStore
         
         let appMediator = AppMediatorMock(.init())

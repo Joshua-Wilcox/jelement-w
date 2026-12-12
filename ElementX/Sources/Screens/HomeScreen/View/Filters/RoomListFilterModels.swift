@@ -91,6 +91,7 @@ struct RoomListFiltersState {
     private(set) var activeFilters: OrderedSet<RoomListFilter>
     /// Whether there are pending invites, or `nil` when they aren't checked because the prominent invites filter is off.
     var hasInvites: Bool?
+    var joinedOnly = false
     private let userSettings: UserSettings
     
     init(activeFilters: OrderedSet<RoomListFilter> = [],
@@ -111,6 +112,8 @@ struct RoomListFiltersState {
                 availableFilters.insert(.invites, at: 0)
             }
         }
+        
+        if joinedOnly { availableFilters.remove(.invites) }
         
         if !userSettings.app.lowPriorityFilterEnabled {
             availableFilters.remove(.lowPriority)

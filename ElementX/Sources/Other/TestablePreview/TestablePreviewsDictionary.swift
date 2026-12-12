@@ -69,6 +69,8 @@ enum TestablePreviewsDictionary {
             "ImageMediaEventsTimelineView_Previews" : ImageMediaEventsTimelineView_Previews.self,
             "ImagePackScreen_Previews" : ImagePackScreen_Previews.self,
             "ImageRoomTimelineView_Previews" : ImageRoomTimelineView_Previews.self,
+            "InboxLabelEditorScreen_Previews" : InboxLabelEditorScreen_Previews.self,
+            "InboxMenuScreen_Previews" : InboxMenuScreen_Previews.self,
             "InboxPreferencesScreen_Previews" : InboxPreferencesScreen_Previews.self,
             "InviteUsersConfirmationSheetView_Previews" : InviteUsersConfirmationSheetView_Previews.self,
             "InviteUsersScreen_Previews" : InviteUsersScreen_Previews.self,

@@ -251,6 +251,14 @@ extension AccessibilityTests {
         try await performAccessibilityAudit(named: "ImageRoomTimelineView_Previews")
     }
 
+    func testInboxLabelEditorScreen() async throws {
+        try await performAccessibilityAudit(named: "InboxLabelEditorScreen_Previews")
+    }
+
+    func testInboxMenuScreen() async throws {
+        try await performAccessibilityAudit(named: "InboxMenuScreen_Previews")
+    }
+
     func testInboxPreferencesScreen() async throws {
         try await performAccessibilityAudit(named: "InboxPreferencesScreen_Previews")
     }
