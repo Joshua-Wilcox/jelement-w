@@ -151,3 +151,10 @@
 "action_hide_transcript_ios" = "Hide transcript";
 "a11y_show_video_ios" = "Show video";
 "screen_home_typing_ios" = "Typing…";
+
+"screen_room_details_chat_info_ios" = "Chat Info";
+"screen_room_details_more_ios" = "More";
+"screen_room_details_normal_priority_ios" = "Normal Priority";
+
+"screen_room_details_error_retry_tag_ios" = "Couldn’t retry this change. You can try again while waiting for the chat to sync.";
+"screen_room_details_error_pins_ios" = "Couldn’t open pinned messages. Check your connection and try again.";

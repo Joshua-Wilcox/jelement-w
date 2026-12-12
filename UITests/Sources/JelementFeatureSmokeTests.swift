@@ -139,7 +139,7 @@ final class JelementFeatureSmokeTests: XCTestCase {
         if cancelSearch.exists, cancelSearch.isHittable {
             cancelSearch.tap(.center)
         }
-        tapBackButton(labeled: "Room info", in: app)
+        tapBackButton(labeled: "Chat Info", in: app)
         tapBackButton(labeled: "Chat", in: app)
         if UIDevice.current.userInterfaceIdiom == .phone {
             tapBackButton(labeled: "Inbox", in: app)
@@ -180,6 +180,57 @@ final class JelementFeatureSmokeTests: XCTestCase {
         XCTAssertTrue(room.waitForNonExistence(timeout: Constants.timeout))
         app.buttons["Clear filters"].tap()
         XCTAssertTrue(room.waitForExistence(timeout: Constants.timeout))
+    }
+    
+    func testPinnedMessagesFromChatInfo() {
+        let app = Application.launchForSmokeTest(.jelementSmokeChatInfo)
+        let pins = app.buttons["roomDetails.pinnedMessages"]
+        XCTAssertTrue(app.buttons["roomDetails.archive"].waitForExistence(timeout: Constants.timeout))
+        scrollToElement(pins, in: app)
+        XCTAssertTrue(pins.isEnabled)
+        pins.tap(.center)
+        XCTAssertTrue(element(containing: "Pin important messages", in: app).waitForExistence(timeout: Constants.timeout))
+        attachScreen("Empty pinned messages")
+    }
+    
+    func testChatInfoShortcuts() {
+        let app = Application.launchForSmokeTest(.jelementSmokeChatInfo)
+        let archive = app.buttons["roomDetails.archive"]
+        let priority = app.buttons["roomDetails.lowPriority"]
+        XCTAssertTrue(archive.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(priority.waitForExistence(timeout: Constants.timeout))
+        XCTAssertGreaterThanOrEqual(archive.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(priority.frame.height, 44)
+        attachScreen("Chat Info")
+        let initialTitle = archive.label
+        archive.tap(.center)
+        XCTAssertNotEqual(archive.label, initialTitle)
+        archive.tap(.center)
+        XCTAssertEqual(archive.label, initialTitle)
+        let previous = priority.label
+        priority.tap(.center)
+        XCTAssertNotEqual(priority.label, previous)
+        attachScreen("Quiet chat")
+        priority.tap(.center)
+        XCTAssertEqual(priority.label, previous)
+        let labels = app.buttons["roomDetails.labels"]
+        scrollToElement(labels, in: app)
+        labels.tap(.center)
+        let projects = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Projects")).firstMatch
+        XCTAssertTrue(projects.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Chat labels")
+        projects.tap(.center)
+        let newLabel = app.buttons["New label"]
+        if newLabel.exists {
+            attachScreen("Selected labels")
+            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.09)).tap()
+            XCTAssertTrue(newLabel.waitForNonExistence(timeout: Constants.timeout))
+        }
+        attachScreen("After the labels menu closes")
+        let assigned = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label == %@", "roomDetails.assignedLabel", "Projects")).firstMatch
+        XCTAssertTrue(assigned.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Updated membership")
     }
     
     func testVisibleTyping() {

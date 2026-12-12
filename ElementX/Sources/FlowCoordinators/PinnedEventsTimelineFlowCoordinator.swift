@@ -61,7 +61,9 @@ class PinnedEventsTimelineFlowCoordinator: FlowCoordinatorProtocol {
         guard case let .success(timelineController) = await flowParameters.timelineControllerFactory.buildPinnedEventsTimelineController(roomProxy: roomProxy,
                                                                                                                                          timelineItemFactory: timelineItemFactory,
                                                                                                                                          mediaProvider: userSession.mediaProvider) else {
-            fatalError("This can never fail because we allow this view to be presented only when the timeline is fully loaded and not nil")
+            MXLog.error("The pinned messages timeline became unavailable")
+            actionsSubject.send(.finished)
+            return
         }
         
         let coordinator = PinnedEventsTimelineScreenCoordinator(parameters: .init(roomProxy: roomProxy,

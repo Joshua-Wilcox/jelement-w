@@ -88,7 +88,7 @@ class UserSessionScreenTests: XCTestCase {
     }
     
     func testRoomDetails() {
-        let app = Application.launch(.userSessionScreen)
+        let app = Application.launchForSmokeTest(.userSessionScreen, disableTimelineAccessibility: true)
         
         app.buttons[A11yIdentifiers.homeScreen.roomName(firstRoomName)].tap()
         XCTAssert(app.buttons[firstRoomName].waitForExistence(timeout: 5.0))
@@ -125,7 +125,7 @@ class UserSessionScreenTests: XCTestCase {
         tapOnBackButton("People", app)
         
         // Go back to the room details
-        tapOnBackButton("Room info", app)
+        tapOnBackButton("Chat Info", app)
         
         // Go back to the room
         tapOnBackButton("Chat", app)

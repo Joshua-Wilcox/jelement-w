@@ -26,6 +26,7 @@ enum RoomDetailsScreenViewModelAction: Equatable {
     case requestRolesAndPermissionsPresentation
     case displayPinnedEventsTimeline
     case displayMediaEventsTimeline
+    case createLabel
     case displayKnockingRequests
     case displaySecurityAndPrivacy
     case displayReportRoom
@@ -41,6 +42,31 @@ struct DMRecipientInfo {
 
 struct RoomDetailsScreenViewState: BindableState {
     var details: RoomDetails
+    var network: ChatNetwork?
+    var labels: [InboxLabel] = []
+    var labelsUnavailable = false
+    var selectedLabels: [InboxLabel] { labels.filter { $0.roomIDs.contains(details.id) } }
+    var contactName: String?
+    var contactAvatar: RoomAvatar?
+    var isArchived: Bool?
+    var archiveBusy = false
+    var lowPriorityEnabled = false
+    var isLowPriority = false
+    enum TagSync {
+        case idle, waiting, overdue, retryFailed
+        
+        var canRetry: Bool { self == .overdue || self == .retryFailed }
+    }
+    
+    var writingArchive = false
+    var writingTag = false
+    var tagSync = TagSync.idle
+    var awaitingTagSync: Bool { tagSync != .idle }
+    var writingInbox: Bool { writingArchive || writingTag }
+    var tagsBusy: Bool { writingTag || awaitingTagSync }
+    
+    var inboxBusy: Bool { archiveBusy || writingInbox || awaitingTagSync }
+    var actionCount: Int { 2 + (isArchived == nil ? 0 : 1) + (lowPriorityEnabled ? 1 : 0) }
     
     var isEncrypted: Bool
     var isDirect: Bool
@@ -50,6 +76,7 @@ struct RoomDetailsScreenViewState: BindableState {
     var topicSummary: AttributedString?
     
     var joinedMembersCount: Int
+    var showsPeople = true
     var hasMemberIdentityVerificationStateViolations = false
     
     var isProcessingIgnoreRequest = false
@@ -65,7 +92,8 @@ struct RoomDetailsScreenViewState: BindableState {
     var isCallingEnabled = true
     var isNativeCallingEnabled = false
     var canJoinCall = false
-    var pinnedEventsActionState = RoomDetailsScreenPinnedEventsActionState.loading
+    var pinnedEventCount = 0
+    var openingPins = false
     
     var isKnockableRoom = false
     var knockRequestsCount = 0
@@ -82,7 +110,7 @@ struct RoomDetailsScreenViewState: BindableState {
     }
     
     var canEditBaseInfo: Bool {
-        !isDirect && (canEditRoomName || canEditRoomTopic || canEditRoomAvatar)
+        !isDirect && contactName == nil && (canEditRoomName || canEditRoomTopic || canEditRoomAvatar)
     }
     
     var hasTopicSection: Bool {
@@ -140,6 +168,7 @@ struct RoomDetailsScreenViewStateBindings {
         }
         
         let action: Action
+        let userID: String
         let cancelTitle = L10n.actionCancel
         
         var title: String {
@@ -229,11 +258,17 @@ enum RoomDetailsScreenViewAction {
     case processTapPolls
     case processTapImagePacks
     case toggleFavourite(isFavourite: Bool)
+    case setLowPriority(Bool)
+    case retryTag
+    case archive(restore: Bool)
     case processTapRolesAndPermissions
     case processTapSecurityAndPrivacy
     case processTapCall(isVoiceCall: Bool)
     case processTapPinnedEvents
     case processTapMediaEvents
+    case setLabel(UUID, included: Bool)
+    case createLabel
+    case retryLabels
     case processTapRequestsToJoin
     case processTapReport
 }
@@ -305,27 +340,4 @@ enum RoomDetailsScreenErrorType: Hashable {
     case unknown
     /// Last owner
     case lastOwner
-}
-
-enum RoomDetailsScreenPinnedEventsActionState {
-    case loading
-    case loaded(numberOfItems: Int)
-    
-    var count: String {
-        switch self {
-        case .loading:
-            return ""
-        case .loaded(let numberOfItems):
-            return "\(numberOfItems)"
-        }
-    }
-    
-    var isLoading: Bool {
-        switch self {
-        case .loading:
-            return true
-        default:
-            return false
-        }
-    }
 }

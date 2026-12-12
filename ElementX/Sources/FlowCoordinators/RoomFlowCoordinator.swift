@@ -95,6 +95,7 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
     private let stateMachine: StateMachine<State, Event> = .init(state: .initial)
     
     private var cancellables = Set<AnyCancellable>()
+    private var labelEditorSubscription: AnyCancellable?
     
     private let actionsSubject: PassthroughSubject<RoomFlowCoordinatorAction, Never> = .init()
     var actions: AnyPublisher<RoomFlowCoordinatorAction, Never> {
@@ -965,9 +966,12 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
             case .presentRolesAndPermissionsScreen:
                 stateMachine.tryEvent(.presentRolesAndPermissionsScreen)
             case .presentPinnedEventsTimeline:
+                guard case .roomDetails = stateMachine.state, labelEditorSubscription == nil else { return }
                 stateMachine.tryEvent(.presentPinnedEventsTimeline)
             case .presentKnockingRequestsListScreen:
                 stateMachine.tryEvent(.presentKnockRequestsListScreen)
+            case .createLabel:
+                presentNewLabel()
             case .presentMediaEventsTimeline:
                 stateMachine.tryEvent(.presentMediaEventsTimeline)
             case .presentSecurityAndPrivacyScreen:
@@ -1007,6 +1011,20 @@ class RoomFlowCoordinator: FlowCoordinatorProtocol {
         
         navigationStackCoordinator.push(coordinator) { [weak self] in
             self?.stateMachine.tryEvent(.dismissKnockRequestsListScreen)
+        }
+    }
+    
+    private func presentNewLabel() {
+        guard labelEditorSubscription == nil else { return }
+        let coordinator = InboxLabelEditorScreenCoordinator(parameters: .init(store: userSession.inboxLabels,
+                                                                              staticRoomSummaryProvider: userSession.clientProxy.staticRoomSummaryProvider,
+                                                                              mediaProvider: userSession.mediaProvider,
+                                                                              preselectedRoomIDs: [roomProxy.id]))
+        labelEditorSubscription = coordinator.actionsPublisher.sink { [weak self] _ in
+            self?.navigationStackCoordinator.setSheetCoordinator(nil)
+        }
+        navigationStackCoordinator.setSheetCoordinator(coordinator) { [weak self] in
+            self?.labelEditorSubscription = nil
         }
     }
     
