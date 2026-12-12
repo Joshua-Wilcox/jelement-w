@@ -20,21 +20,17 @@ private struct HighlightedTimelineItemModifier: ViewModifier {
     
     func body(content: Content) -> some View {
         content
-            .padding(.top, isHighlighted ? 1 : 0)
             .background {
                 if isHighlighted {
-                    VStack(spacing: 0) {
-                        Color.compound.gradientSubtleStop1
-                        LinearGradient(gradient: .compound.subtle,
-                                       startPoint: .top,
-                                       endPoint: .bottom)
-                            .frame(maxHeight: 200)
-                            .layoutPriority(1)
-                    }
-                    .overlay(alignment: .top) {
-                        Color.compound.borderAccentSubtle
-                            .frame(height: 1)
-                    }
+                    JelementStyle.accent.opacity(0.13)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(JelementStyle.accent)
+                                .frame(width: 3)
+                                .padding(.vertical, 2)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
     }

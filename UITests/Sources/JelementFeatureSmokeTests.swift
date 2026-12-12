@@ -24,6 +24,29 @@ final class JelementFeatureSmokeTests: XCTestCase {
     
     // MARK: - Session Navigation, Filters, Room Details & Member Profiles
     
+    func testRoomHeaderAndPinnedMessages() {
+        let app = Application.launchForSmokeTest(.jelementSmokeTimelineAppearance)
+        let header = app.buttons[A11yIdentifiers.roomScreen.name]
+        let viewAll = app.buttons["View All"]
+        let newest = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "The café opens at ten.")).firstMatch
+        let oldest = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Can we meet by the station?")).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(viewAll.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(newest.waitForExistence(timeout: Constants.timeout))
+        XCTAssertTrue(header.isHittable)
+        XCTAssertTrue(viewAll.isHittable)
+        XCTAssertGreaterThanOrEqual(viewAll.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(newest.frame.height, 44)
+        attachScreen("Room title and second pin")
+        newest.tap(.center)
+        XCTAssertTrue(oldest.waitForExistence(timeout: Constants.timeout))
+        XCTAssertFalse(newest.exists)
+        attachScreen("First pin after next")
+        oldest.tap(.center)
+        XCTAssertTrue(newest.waitForExistence(timeout: Constants.timeout))
+        attachScreen("Oldest pinned message revealed")
+    }
+    
     func testSessionNavigationRoomDetailsAndMemberProfile() {
         let app = Application.launchForSmokeTest(.jelementSmokeSession)
         

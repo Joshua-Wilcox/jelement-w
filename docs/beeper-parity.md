@@ -137,6 +137,7 @@ Each row gives a verified source or explicit uncertainty, current inspected impl
 
 | Item | Beeper evidence / confidence | Fork today: inspected code | Remaining gap / size / priority |
 | --- | --- | --- | --- |
+| Conversation title | O/H S04, S06 iPhone and iPad galleries | Stacked avatar and glass name in portrait, centred horizontal fallback for large text and landscape. iPad keeps its previous leading alignment. | Check long names with calls, status and trust badges, plus cancelled edge swipes. S/P1 |
 | Compact native bubbles/grouping | O/H S04/S06; tails L | TimelineItemBubbledStylerView, shapes/group styler, sender avatar/name | Coherent blue/neutral tokens, tighter gaps and readable dark/wallpaper adaptation; preserve states. M/P1, active |
 | Emoji-only messages | O/M montage, exact threshold L | SDK shouldBoost -> factory -> FormattedBodyText | Preserve boost, mixed emoji/large-text layout. S/P1 |
 | Message long-press/reactions | O/H menu/reaction capabilities; overlay geometry L | LongPressWithFeedback -> TimelineItemMenu **sheet**, Mac menu | Explore anchored presentation after geometry/interaction design; keep permissions/actions/picker. L/P1 |
@@ -254,9 +255,9 @@ Beeper Desktop's local API supplies archive/read/unread/PATCH flags, reminders/s
 | Reply history | Active | Follow explicit reply ancestry only. Protect redactions and skip inferred thread parents. |
 | Composer polish | [#36](https://github.com/Joshua-Wilcox/jelement-w/pull/36) merged `131a51086`, head `f8a71fddb` | [Composer and iPad acceptance](beeper-research/appearance-review.md). 475 tests three times. Direct initial scrubbing and explicit send isolation passed in all three iPhone variants. |
 | Unanswered | [#37](https://github.com/Joshua-Wilcox/jelement-w/pull/37) merged `eef5aabfc`, head `aa20c1f19` | [Evidence](beeper-research/unanswered.md). 483 cases in 34 suites, four light UI flows and Unanswered in dark and accessibility text. Real bridge peers still need device confirmation. |
-| Chat header | Candidate `12f593f88` | Centred room title and accessible pinned-message preview. |
+| Chat header | Simulator acceptance | [Room title, pin navigation and focus](beeper-research/room-header.md). Three pin runs plus profile and contact checks. |
 | Remember selections | [#38](https://github.com/Joshua-Wilcox/jelement-w/pull/38) merged `be8089a01`, head `4d4d95944` | [Acceptance](beeper-research/inbox-restoration.md). 494 cases in 34 suites and three UI cases. Checked light, dark and large text. |
-| Select Chats | Local acceptance passed | [Selection across pins and rows](beeper-research/select-chats.md). 508 unit cases in 36 suites and seven UI runs. Includes a fix for dynamic colour resolution off the main actor. |
+| Select Chats | [#39](https://github.com/Joshua-Wilcox/jelement-w/pull/39) merged `f68f654f9`, head `26fa19171` | [Evidence](beeper-research/select-chats.md). 508 unit cases in 36 suites and seven UI runs. Includes a fix for dynamic colour resolution off the main actor. |
 | Search/details/settings | Then P2 | Complete scoped search/API gaps, coherent details/local features, privacy/notification improvements as supported |
 | Reminders/merge/send later | P2/P3, not started | Independent verified adapters and durable delivery semantics; no decorative stubs |
 | Integration/final PR | Parent, pending | Fresh reviews of risky changes, regenerate/build/test/render combined result, final integration->origin/develop PR **left unmerged** |

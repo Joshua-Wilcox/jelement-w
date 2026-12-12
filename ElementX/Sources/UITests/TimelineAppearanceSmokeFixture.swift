@@ -6,6 +6,7 @@
 //
 
 import MatrixRustSDK
+import MatrixRustSDKMocks
 import SwiftUI
 
 enum TimelineAppearanceSmokeFixture {
@@ -17,9 +18,10 @@ enum TimelineAppearanceSmokeFixture {
         let roomProxy = JoinedRoomProxyMock(.init(id: "smoke-timeline-appearance",
                                                   name: "Weekend plans",
                                                   hasOngoingCall: false,
-                                                  pinnedEventIDs: ["$appearance-first"],
+                                                  pinnedEventIDs: ["$appearance-first", "$appearance-middle"],
                                                   ownUserID: userID))
         roomProxy.pinnedEventsTimelineReturnValue = .success(pinnedTimeline())
+        roomProxy.loadOrFetchEventDetailsForReturnValue = .success(TimelineEventSDKMock())
         let items = TimelineAppearanceSamples.messages + TimelineAppearanceSamples.warnings
         let timelineController = TimelineControllerMock(.init(roomProxy: roomProxy, timelineItems: items))
         timelineController.toggleReactionToClosure = { [weak timelineController] key, itemID in
@@ -51,15 +53,17 @@ enum TimelineAppearanceSmokeFixture {
     private static func pinnedTimeline() -> TimelineProxyMock {
         let timeline = TimelineProxyMock(.init(timelineStartReached: true))
         let provider = timeline.timelineItemProvider as? TimelineItemProviderMock
-        let body = TimelineAppearanceSamples.station
-        let message = MessageType.text(content: .init(body: body, formatted: nil))
-        let content = TimelineItemContent.msgLike(content: .init(kind: .message(content: .init(msgType: message, body: body, isEdited: false, mentions: nil)),
-                                                                 inReplyTo: nil,
-                                                                 threadRoot: nil,
-                                                                 threadSummary: nil))
-        let event = EventTimelineItem(configuration: .init(eventID: "$appearance-first", sender: "@alice:example.org", content: content))
+        let pins = [("first", TimelineAppearanceSamples.station), ("middle", "The café opens at ten.")]
         provider?.kind = .pinned
-        provider?.itemProxies = [.event(.init(item: event, uniqueID: .init("first")))]
+        provider?.itemProxies = pins.map { id, body in
+            let message = MessageType.text(content: .init(body: body, formatted: nil))
+            let content = TimelineItemContent.msgLike(content: .init(kind: .message(content: .init(msgType: message, body: body, isEdited: false, mentions: nil)),
+                                                                     inReplyTo: nil,
+                                                                     threadRoot: nil,
+                                                                     threadSummary: nil))
+            let event = EventTimelineItem(configuration: .init(eventID: "$appearance-\(id)", sender: "@alice:example.org", content: content))
+            return .event(.init(item: event, uniqueID: .init(id)))
+        }
         return timeline
     }
     
