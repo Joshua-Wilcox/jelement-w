@@ -42,7 +42,10 @@ struct VoiceMessageSummarizer {
         run.schedule = VoiceSummarySchedule(source: text)
         let points = try await run.summarizeChunks(Self.chunks(of: text))
         try Task.checkCancellation()
-        guard !points.isEmpty else { throw VoiceMessageSummaryError.generationFailed }
+        guard !points.isEmpty, run.schedule?.matches(points) != false,
+              !points.contains(where: { $0.count > 48 && text.localizedCaseInsensitiveContains($0) }) else {
+            throw VoiceMessageSummaryError.generationFailed
+        }
         return points
     }
     
@@ -84,7 +87,7 @@ struct VoiceMessageSummarizer {
         return prompt
     }
     
-    private static func generate(_ text: String, isCombining: Bool, schedule: VoiceSummarySchedule?) async throws -> [String] {
+    private static func generate(_ text: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool) async throws -> [String] {
         try Task.checkCancellation()
         guard #available(iOS 26.0, *) else { throw VoiceMessageSummaryError.unavailable }
         let model = SystemLanguageModel.default
@@ -94,53 +97,23 @@ struct VoiceMessageSummarizer {
             let language = NLLanguageRecognizer.dominantLanguage(for: text).flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0.rawValue) } ?? "the original language"
             return try await synthesize(source: text, combining: isCombining, schedule: schedule) { retry in
                 var instruction = instructions(isCombining: isCombining)
-                if retry {
+                if retry, !isCombining || schedule != nil {
                     instruction += " Prefer one shorter, faithful main point. Check names, exact evidence and final corrections before answering."
                 }
                 instruction = "Write in \(language). " + instruction + " Use \(language) for every field."
                 let session = LanguageModelSession(model: model, instructions: instruction)
-                let input = try prompt(for: text)
-                let numbers = text.matches(of: #/\p{Nd}+(?:[.,:/-]\p{Nd}+)*/#).map { String($0.output) }
-                let timing = numbers.last.map { " Keep all current times, prices and quantities exactly as written. The latest numeric detail in the note is \($0)." } ?? ""
-                let requestText = """
-                \(input)
-                
-                Write a short summary of this voice note in \(language). Include the main news and any action requested, who does what and when.\(timing)
-                Use your own words. Use one or two short sentences in total. Include only the current plan and omit abandoned arrangements.
-                Keep suggestions tentative. Distinguish requests from decisions.
-                """
-                let mergeText = """
-                \(input)
-                
-                These are consecutive notes from a single voice message in chronological order. Write a short summary in \(language).
-                Start with the final update and any action still needed. Add earlier details only if they are still relevant.
-                Keep distinct deadlines and the time of each separate event. When a plan changed, state just the replacement plan.
-                Never repeat an old time, meeting place or price that changed.
-                Give one or two sentences in your own words. Keep names and numbers exactly as written.
-                """
-                var request = isCombining ? mergeText : requestText
-                if let schedule {
-                    request += "\n" + schedule.guidance
-                }
-                if retry, isCombining, let lastNote = text.split(whereSeparator: \.isNewline).last {
-                    let priority = try prompt(for: String(lastNote))
-                    request = """
-                    \(input)
-                    
-                    In \(language), give the current plan and requested actions in one short sentence.
-                    The final update was \(priority). Omit outdated details. \(schedule?.guidance ?? "")
-                    """
-                }
+                let request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
                 let response = try await session.respond(to: request,
-                                                         options: .init(samplingMode: .greedy, maximumResponseTokens: 210))
+                                                         options: .init(samplingMode: .greedy, maximumResponseTokens: compact ? 160 : 210))
                 return response.content.split(whereSeparator: \.isNewline).map { cleanPassage($0) }.filter { !$0.isEmpty }
             } audit: { input in
-                let review = LanguageModelSession(model: model, instructions: auditInstructions)
+                let coverage = isCombining ? " Check every section separately. Reject omissions of distinct current decisions, quantities or actions from any section." : ""
+                let review = LanguageModelSession(model: model, instructions: auditInstructions + coverage)
                 let response = try await review.respond(to: input,
                                                         generating: Audit.self,
                                                         options: .init(samplingMode: .greedy, maximumResponseTokens: 128))
                 let result = response.content
-                return result.supported && result.preservesIntent && result.current && result.concise
+                return result.supported && result.preservesIntent && result.current && result.concise && result.complete
             }
         } catch {
             try Task.checkCancellation()
@@ -167,6 +140,54 @@ struct VoiceMessageSummarizer {
             }
             throw VoiceMessageSummaryError.generationFailed
         }
+    }
+    
+    private static func request(for text: String, language: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool, retry: Bool) throws -> String {
+        let input = try prompt(for: text)
+        let task: String
+        if compact {
+            task = """
+            Summarise in \(language) in two short sentences. Keep the current decision and requested action from each section.
+            Paraphrase without numbering. Retain exact names, places and quantities. Omit superseded details.
+            """
+        } else if !isCombining {
+            let numbers = text.matches(of: #/\p{Nd}+(?:[.,:/-]\p{Nd}+)*/#)
+            let timing = numbers.last.map { " Keep all current times, prices and quantities exactly as written. The latest numeric detail in the note is \($0.output)." } ?? ""
+            task = """
+            Write a short summary of this voice note in \(language). Include the main news and any action requested, who does what and when.\(timing)
+            Use your own words. Use one or two short sentences in total. Include only the current plan and omit abandoned arrangements.
+            Keep suggestions tentative. Distinguish requests from decisions.
+            """
+        } else if retry, let schedule, let lastNote = text.split(whereSeparator: \.isNewline).last {
+            return try """
+            \(input)
+            
+            In \(language), give the current plan and requested actions in one short sentence.
+            The final update was \(prompt(for: String(lastNote))). Omit outdated details. \(schedule.guidance)
+            """
+        } else if schedule != nil || text.matches(of: #/\p{Sc}\h?\p{Nd}/#).count > 1 {
+            task = """
+            These are consecutive notes from a single voice message in chronological order. Write a short summary in \(language).
+            Start with the final update and any action still needed. Add earlier details only if they are still relevant.
+            Keep distinct deadlines and the time of each separate event. When a plan changed, state just the replacement plan.
+            Never repeat an old time, meeting place or price that changed.
+            Give one or two sentences in your own words. Keep names and numbers exactly as written.
+            """
+        } else {
+            task = """
+            Combine these chronological notes in \(language). Give up to four brief points, one per line, in your own words.
+            Include each distinct decision and request from the beginning, middle and end. Preserve names, quantities and deadlines.
+            Keep separate events and their times. Replace only arrangements that were changed, omitting the obsolete details.
+            """
+        }
+        var request = input + "\n\n" + task
+        if retry, isCombining {
+            request += "\nUse one short paragraph. Keep all current decisions, including the final update."
+        }
+        if let schedule {
+            request += "\n" + schedule.guidance
+        }
+        return request
     }
     
     struct ReviewInput: Codable {
@@ -207,7 +228,7 @@ struct VoiceMessageSummarizer {
     static func hasSupport(_ summary: String, source: String, combining: Bool = false) -> Bool {
         let claim = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !claim.isEmpty, claim.utf8.count <= 300, !claim.contains(where: \.isNewline) else { return false }
-        if !combining, claim.count > 48, source.localizedCaseInsensitiveContains(claim) { return false }
+        if !combining, source.localizedCaseInsensitiveContains(claim) { return false }
         return VoiceSummaryChecks.preservesQuantities(claim, in: source) && VoiceSummaryChecks.preservesMeaning(claim, in: source)
     }
     
@@ -229,8 +250,10 @@ struct VoiceMessageSummarizer {
     }
     
     private func summarizeChunk(_ chunk: String) async throws -> [String] {
+        try Task.checkCancellation()
+        if Self.isFiller(chunk) { return [] }
         do {
-            return try await generatePoints(chunk, isCombining: false)
+            return try await generateSection(chunk)
         } catch VoiceMessageSummaryError.contextExceeded {
             try Task.checkCancellation()
             let passages = Self.passages(from: chunk)
@@ -245,21 +268,32 @@ struct VoiceMessageSummarizer {
         }
     }
     
+    private func generateSection(_ chunk: String) async throws -> [String] {
+        do {
+            return try await generatePoints(chunk, isCombining: false)
+        } catch VoiceMessageSummaryError.generationFailed {
+            return try await generatePoints(chunk, isCombining: false, compact: true)
+        }
+    }
+    
     private func combine(_ lists: [[String]]) async throws -> [String] {
         try Task.checkCancellation()
         guard lists.count > 1 else { return lists.first ?? [] }
+        let text = lists.map { $0.joined(separator: " ") }.joined(separator: "\n")
         do {
-            let text = lists.map { $0.joined(separator: " ") }.joined(separator: "\n")
             guard text.utf8.count <= Self.chunkUTF8Limit else { throw VoiceMessageSummaryError.contextExceeded }
             return try await generatePoints(text, isCombining: true)
-        } catch VoiceMessageSummaryError.contextExceeded {
-            guard lists.count > 2 else { throw VoiceMessageSummaryError.contextExceeded }
+        } catch VoiceMessageSummaryError.contextExceeded, VoiceMessageSummaryError.generationFailed {
+            // A pair cannot be split further. Keep both notes and use a shorter request in a fresh session.
+            if lists.count == 2 {
+                return try await generatePoints(text, isCombining: true, compact: true)
+            }
             let first = try await combine(Array(lists.prefix(2)))
             return try await combine([first, lists[2]])
         }
     }
     
-    private func generatePoints(_ text: String, isCombining: Bool) async throws -> [String] {
+    private func generatePoints(_ text: String, isCombining: Bool, compact: Bool = false) async throws -> [String] {
         try Task.checkCancellation()
         let points: [String]
         do {
@@ -267,7 +301,7 @@ struct VoiceMessageSummarizer {
                 points = try await generate(text, isCombining)
             } else {
                 let applicable = schedule.flatMap { $0.applies(to: text) ? $0 : nil }
-                points = try await Self.generate(text, isCombining: isCombining, schedule: applicable)
+                points = try await Self.generate(text, isCombining: isCombining, schedule: applicable, compact: compact)
             }
         } catch {
             try Task.checkCancellation()
@@ -532,5 +566,7 @@ struct VoiceMessageSummarizer {
         var current: Bool
         @Guide(description: "The summary is concise, in the same language as the source and has no filler or long extracts.")
         var concise: Bool
+        @Guide(description: "Every distinct current decision and requested action from all sections is represented, including the final update.")
+        var complete: Bool
     }
 }

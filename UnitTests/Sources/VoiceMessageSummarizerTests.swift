@@ -258,16 +258,18 @@ struct VoiceMessageSummarizerTests {
         #expect(output == ["Jamie will call Sam."])
     }
     
-    @Test("A long copied passage is never returned as a summary")
-    func repeatedExtract() async {
-        let text = "The repair team came to the depot this morning and found a puncture in the front tyre of the van."
+    @Test("A copied passage is never returned as a summary", arguments: [
+        "The repair team came to the depot this morning and found a puncture in the front tyre of the van.",
+        "Call the depot."
+    ])
+    func repeatedExtract(text: String) async {
         var attempts = 0
         await #expect(throws: VoiceMessageSummaryError.generationFailed) {
             try await VoiceMessageSummarizer.synthesize(source: text, combining: false) { _ in
                 attempts += 1
                 return [text]
             } audit: { _ in
-                Issue.record("The long extract should be rejected before review.")
+                Issue.record("The extract should be rejected before review.")
                 return true
             }
         }
@@ -425,6 +427,10 @@ struct VoiceMessageSummarizerTests {
         #expect(!revised.applies(to: "Meet at 08:00."))
         #expect(revised.applies(to: "Meet at 08:00.\nMeeting at 11:30."))
         
+        let afternoon = try #require(VoiceSummarySchedule(source: "Meet at 1 pm. The time has changed to 3 pm."))
+        #expect(afternoon.matches(["Meeting at 3 pm."]))
+        #expect(!afternoon.matches(["Meeting at 1 pm and 3 pm."]))
+        
         let distinct = try #require(VoiceSummarySchedule(source: "Doors open at 17:00. The show starts at 18:15."))
         #expect(!distinct.matches(["Concert at 18:15."]))
         #expect(distinct.matches(["Doors at 17:00, concert at 18:15."]))
@@ -511,7 +517,7 @@ struct VoiceMessageSummarizerTests {
         #expect(inputs == [transcript, first, second, "Avoid booking rail.\nLook into flights?"])
     }
     
-    @Test("A three-part context overflow retries pairs and stops if even a pair fails", arguments: [false, true])
+    @Test("A three-part context overflow retries pairs and stops after one unsuccessful pair retry", arguments: [false, true])
     func mergeContextLimit(pairFails: Bool) async throws {
         let transcript = String(repeating: "We discussed options. ", count: 200) + "Wait for approval."
         var batches: [Int] = []
@@ -524,11 +530,207 @@ struct VoiceMessageSummarizerTests {
         }
         if pairFails {
             await #expect(throws: VoiceMessageSummaryError.contextExceeded) { try await summarizer.summarize(transcript) }
-            #expect(batches == [3, 2])
+            #expect(batches == [3, 2, 2])
         } else {
             #expect(try await summarizer.summarize(transcript) == ["Decision pending approval."])
             #expect(batches == [3, 2, 2])
         }
+    }
+    
+    @Test("A transient pair overflow retries both notes and retains three decisions and the corrected deadline")
+    func transientPairOverflow() async throws {
+        var batches: [String] = []
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if !combining { return Self.sectionPoints(text) }
+            batches.append(text)
+            if batches.count <= 2 { throw VoiceMessageSummaryError.contextExceeded }
+            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
+                batches.count == 3 ? Self.firstPair : Self.finalPoints
+            } audit: { input in
+                let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
+                return review.source == text && review.proposals == (batches.count == 3 ? Self.firstPair : Self.finalPoints)
+            }
+        }
+        #expect(try VoiceMessageSummarizer.chunks(of: Self.longNote).count == 3)
+        let points = try await summarizer.summarize(Self.longNote)
+        #expect(points == Self.finalPoints)
+        #expect(batches == [Self.sections.joined(separator: "\n"), Self.pair, Self.pair, Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
+    }
+    
+    @Test("A rejection before or during review retries in order with a fresh audit of every new proposal", arguments: [false, true])
+    func rejectedReduction(auditRejects: Bool) async throws {
+        var proposals = 0
+        var audits = 0
+        var batches: [String] = []
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if !combining { return Self.sectionPoints(text) }
+            batches.append(text)
+            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
+                proposals += 1
+                if proposals <= 2 { return auditRejects ? ["The exhibition moves to the pier."] : ["Prepare 93 maps."] }
+                return proposals == 3 ? Self.firstPair : Self.finalPoints
+            } audit: { input in
+                audits += 1
+                let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
+                #expect(review.source == text)
+                return review.proposals == Self.firstPair || review.proposals == Self.finalPoints
+            }
+        }
+        #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
+        #expect(proposals == 4)
+        #expect(audits == (auditRejects ? 4 : 2))
+        #expect(batches == [Self.sections.joined(separator: "\n"), Self.pair, Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
+    }
+    
+    @Test("Repeated rejection of the final pair fails without returning the earlier decisions", arguments: [false, true])
+    func rejectedFinalPair(malformed: Bool) async {
+        var calls = 0
+        var audits = 0
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if !combining { return Self.sectionPoints(text) }
+            calls += 1
+            if calls == 1 { throw VoiceMessageSummaryError.contextExceeded }
+            if calls == 2 { return Self.firstPair }
+            #expect(text == Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2])
+            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
+                malformed ? ["Invalid\npoint"] : Self.firstPair
+            } audit: { _ in
+                audits += 1
+                return false
+            }
+        }
+        await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(Self.longNote) }
+        #expect(calls == 4)
+        #expect(audits == (malformed ? 0 : 4))
+    }
+    
+    @Test("A pair rejected twice by one session can recover only after a fresh supported and approved proposal")
+    func rejectedPair() async throws {
+        var proposals = 0
+        var audits = 0
+        var batches: [String] = []
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if !combining { return Self.sectionPoints(text) }
+            batches.append(text)
+            if batches.count == 1 { throw VoiceMessageSummaryError.contextExceeded }
+            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
+                proposals += 1
+                switch proposals {
+                case 1: return ["Make 64 maps."]
+                case 2: return ["The exhibition will open at the pier."]
+                case 3: return Self.firstPair
+                default: return Self.finalPoints
+                }
+            } audit: { input in
+                audits += 1
+                let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
+                #expect(review.source == text)
+                return review.proposals == Self.firstPair || review.proposals == Self.finalPoints
+            }
+        }
+        #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
+        #expect(batches == [Self.sections.joined(separator: "\n"), Self.pair, Self.pair, Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
+        #expect(proposals == 4)
+        #expect(audits == 3)
+    }
+    
+    @Test("Persistent rejection of a substantive middle section never reaches reduction")
+    func persistentSectionFailure() async {
+        var calls = 0
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            #expect(!combining)
+            calls += 1
+            if text.contains("36") { throw VoiceMessageSummaryError.generationFailed }
+            return Self.sectionPoints(text)
+        }
+        await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(Self.longNote) }
+        #expect(calls == 3)
+    }
+    
+    @Test("A compact source retry that hits context exhaustion still processes both smaller sections")
+    func compactSourceOverflow() async throws {
+        let first = "Please check the invoice."
+        let second = "Do not authorise payment."
+        let note = first + " " + second
+        var inputs: [String] = []
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            inputs.append(text)
+            if inputs.count == 1 { throw VoiceMessageSummaryError.generationFailed }
+            if text == note { throw VoiceMessageSummaryError.contextExceeded }
+            if combining { return ["Review the invoice without approving payment."] }
+            return text == first ? ["Review invoice."] : ["No payment approval."]
+        }
+        #expect(try await summarizer.summarize(note) == ["Review the invoice without approving payment."])
+        #expect(inputs == [note, note, first, second, "Review invoice.\nNo payment approval."])
+    }
+    
+    @Test("A merge cannot reintroduce a copied source passage")
+    func copiedReduction() async {
+        let passage = "The station manager said the last service would depart before the road closures."
+        let note = passage + String(repeating: " The buses are running.", count: 100)
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if combining { return [passage] }
+            return text.contains("manager") ? ["Service ends before roads close."] : ["Bus service is available."]
+        }
+        await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(note) }
+    }
+    
+    @Test("Only filler yields a clear failure without asking for an invented task")
+    func onlyFiller() async {
+        let summarizer = VoiceMessageSummarizer { _, _ in
+            Issue.record("Filler reached generation.")
+            return ["A task."]
+        }
+        await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(String(repeating: "Um. Hi! ", count: 300)) }
+    }
+    
+    @Test("A rejected chunk is retried in full before processing the following section")
+    func rejectedChunk() async throws {
+        var chunks: [String] = []
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if combining { return Self.finalPoints }
+            chunks.append(text)
+            if chunks.count == 2 { throw VoiceMessageSummaryError.generationFailed }
+            return Self.sectionPoints(text)
+        }
+        let original = try VoiceMessageSummarizer.chunks(of: Self.longNote)
+        try #require(original.count == 3)
+        #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
+        #expect(chunks == [original[0], original[1], original[1], original[2]])
+    }
+    
+    @Test("Unavailable models and unsupported languages stop reduction immediately", arguments: [VoiceMessageSummaryError.unavailable, .unsupportedLanguage])
+    func unavailableReduction(error: VoiceMessageSummaryError) async {
+        var calls = 0
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if !combining { return Self.sectionPoints(text) }
+            calls += 1
+            throw error
+        }
+        await #expect(throws: error) { try await summarizer.summarize(Self.longNote) }
+        #expect(calls == 1)
+    }
+    
+    @Test("Cancelling a failed pair prevents the recovery request")
+    func cancelledPair() async {
+        var calls = 0
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            if !combining { return Self.sectionPoints(text) }
+            calls += 1
+            if calls == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+            throw VoiceMessageSummaryError.contextExceeded
+        }
+        let task = Task { try await summarizer.summarize(Self.longNote) }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(calls == 2)
+    }
+    
+    @Test("Losing a corrected clock across intermediate merges cannot publish an obsolete plan")
+    func lostCorrection() async {
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            combining ? Self.firstPair : Self.sectionPoints(text)
+        }
+        await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(Self.longNote) }
     }
     
     @Test("Filler-only chunks contribute no artificial points")
@@ -601,5 +803,23 @@ struct VoiceMessageSummarizerTests {
         await #expect(throws: CancellationError.self) {
             try await task.value
         }
+    }
+    
+    private static let longNote = "We chose the pier for the exhibition. Doors open at 2 pm. "
+        + String(repeating: "We discussed the display cases. ", count: 66)
+        + "Please prepare 36 maps. "
+        + String(repeating: "We discussed the display cases. ", count: 66)
+        + "Change of plan. The doors will open at 5 pm instead. Ask Lee to collect the keys."
+    private static let sections = ["The exhibition opens on the pier at 2 pm.", "Print 36 maps.", "Opening moved to 5 pm. Lee should pick up the keys."]
+    private static let pair = sections.prefix(2).joined(separator: "\n")
+    private static let firstPair = ["Pier exhibition opens at 2 pm.", "Prepare 36 maps."]
+    private static let finalPoints = ["The pier exhibition starts at 5 pm.", "Make 36 maps.", "Ask Lee to fetch the keys."]
+    
+    private static func sectionPoints(_ text: String) -> [String] {
+        if text.contains("pier") { return [sections[0]] }
+        if text.contains("36") { return [sections[1]] }
+        if text.contains("Lee") { return [sections[2]] }
+        Issue.record("Unexpected section")
+        return []
     }
 }

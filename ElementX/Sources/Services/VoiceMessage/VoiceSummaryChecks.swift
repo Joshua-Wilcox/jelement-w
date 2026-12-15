@@ -148,7 +148,7 @@ struct VoiceSummarySchedule {
         later = String(times[1].output)
         let before = source[times[0].range.upperBound..<times[1].range.lowerBound].suffix(200).lowercased()
         let after = source[times[1].range.upperBound...].prefix(24).lowercased()
-        corrected = before.contains(#/\b(?:new time|rescheduled|moved (?:it |the meeting )?to|plans? (?:have |has )?changed|scratch (?:that|the)|change of plan|rebooked)\b/#) ||
+        corrected = before.contains(#/\b(?:new time|time has changed|rescheduled|moved (?:it |the meeting )?to|plans? (?:have |has )?changed|scratch (?:that|the)|change of plan|rebooked)\b/#) ||
             after.contains(#/^\s+instead\b/#)
         // Two clock values can also represent a range or competing alternatives.
         if !corrected, !before.contains(#/\b(?:start|starts|ends|opens|closes|begin|begins|leaves|arrives|departs|finishes)\b/#) { return nil }
@@ -165,6 +165,6 @@ struct VoiceSummarySchedule {
     }
     
     private static var clock: Regex<Substring> {
-        #/\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?:\h?[aApP][mM])?\b/#
+        #/\b(?:(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?:\h?[aApP][mM])?|(?:0?[1-9]|1[0-2])\h?[aApP][mM])\b/#
     }
 }
