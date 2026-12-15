@@ -31,7 +31,8 @@ enum VoiceSummaryChecks {
             let exact = source.filter { $0.value == value }
             guard !exact.isEmpty else { return false }
             // A shorter amount can coincide with an unrelated deadline elsewhere in the note.
-            let ambiguous = source.contains { $0.value != value && $0.digits.hasPrefix(digits) }
+            let clock = value.wholeMatch(of: VoiceSummarySchedule.clock) != nil
+            let ambiguous = source.contains { $0.value != value && $0.digits.hasPrefix(digits) && (!clock || $0.value != $0.digits) }
             if !ambiguous { return true }
             return exact.contains { item in
                 (left != nil && left == item.left) || (right != nil && right == item.right)

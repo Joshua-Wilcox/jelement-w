@@ -432,10 +432,6 @@ struct VoiceMessageSummarizerTests {
         #expect(!revised.applies(to: "Meet at 08:00."))
         #expect(revised.applies(to: "Meet at 08:00.\nMeeting at 11:30."))
         
-        let afternoon = try #require(VoiceSummarySchedule(source: "Meet at 1 pm. The time has changed to 3 pm."))
-        #expect(afternoon.matches(["Meeting at 3 pm."]))
-        #expect(!afternoon.matches(["Meeting at 1 pm and 3 pm."]))
-        
         let distinct = try #require(VoiceSummarySchedule(source: "Doors open at 17:00. The show starts at 18:15."))
         #expect(!distinct.matches(["Concert at 18:15."]))
         #expect(distinct.matches(["Doors at 17:00, concert at 18:15."]))
@@ -445,6 +441,7 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a change to the same event replaces an earlier clock", arguments: [
+        ("Meet at 1 pm. The time has changed to 3 pm.", "1 pm", "3 pm", true),
         ("Doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
         ("Workshop doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
         ("The workshop starts at 3pm. Its start time has changed to 4pm.", "3pm", "4pm", true),
@@ -680,20 +677,20 @@ struct VoiceMessageSummarizerTests {
         }
     }
     
-    @Test("A paraphrase retains names, times and quantities while restoring a missing prohibition")
-    func omittedProhibition() async throws {
-        let note = "Ask Sam for 12 copies by 5pm. Please do not pay in advance."
-        let action = "Request 12 copies from Sam by 5pm."
-        let instruction = "Avoid advance payment."
+    @Test("Only a retry that restores the omitted instruction reaches review", arguments: [
+        ("Ask Sam for 12 copies by 5pm. Please do not pay in advance.", false, "Request 12 copies from Sam by 5pm.", ["Request 12 copies from Sam by 5pm.", "Avoid advance payment."]),
+        ("The venue is the library.\nPlease print 40 workbooks.\nThe workshop begins at 4 pm.", true, "The library workshop starts at 4 pm.", ["Print 40 workbooks for the 4 pm workshop at the library."])
+    ])
+    func omittedInstruction(note: String, combining: Bool, partial: String, complete: [String]) async throws {
         var reviews = 0
-        let result = try await VoiceMessageSummarizer.synthesize(source: note, combining: false) { retry in
-            retry ? [action, instruction] : [action]
+        let result = try await VoiceMessageSummarizer.synthesize(source: note, combining: combining) { retry in
+            retry ? complete : [partial]
         } audit: { _ in
             reviews += 1
             return true
         }
         #expect(reviews == 1)
-        #expect(result == [action, instruction])
+        #expect(result == complete)
     }
     
     @Test("A merge cannot reintroduce a copied source passage", arguments: [

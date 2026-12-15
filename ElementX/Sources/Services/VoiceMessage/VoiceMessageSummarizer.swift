@@ -109,7 +109,9 @@ struct VoiceMessageSummarizer {
                     let result = try await session.respond(to: prompt, generating: Brief.self, options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
                     return [result.content.summary]
                 }
-                let request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
+                let needsFocus = schedule == nil && (isCombining || text.utf8.count > maxPunctuatedPassageUTF8Bytes)
+                var request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
+                request += needsFocus ? "\nUse one short factual sentence per section. Prioritise decisions and actions over repeated details. Preserve tense and intent. Do not give instructions. Use digits." : ""
                 if rephrase {
                     let result = try await session.respond(to: request, generating: Paraphrase.self,
                                                            options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
@@ -205,8 +207,7 @@ struct VoiceMessageSummarizer {
             } else {
                 // Rewriting every sentence of a long note can displace decisions tied to a time or quantity.
                 let preserveNumericGuidance = !compact && text.utf8.count > maxPunctuatedPassageUTF8Bytes && text.contains(where: \.isNumber)
-                let report = "\nUse reported speech. Rephrase each sentence and keep every action, time, name and quantity as given."
-                request += preserveNumericGuidance || sentences(in: text).count == 1 ? "" : report
+                request += preserveNumericGuidance || sentences(in: text).count == 1 ? "" : "\nUse reported speech. Rephrase each sentence and keep every action, time, name and quantity as given."
             }
         }
         return request + (schedule.map { "\n" + $0.guidance } ?? "")
