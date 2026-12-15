@@ -109,7 +109,7 @@ struct VoiceMessageSummarizer {
                     let result = try await session.respond(to: prompt, generating: Brief.self, options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
                     return [result.content.summary]
                 }
-                let needsFocus = schedule == nil && (isCombining || text.utf8.count > maxPunctuatedPassageUTF8Bytes)
+                let needsFocus = schedule == nil && (isCombining || (text.utf8.count > maxPunctuatedPassageUTF8Bytes && !text.contains(VoiceSummarySchedule.clock)))
                 var request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
                 request += needsFocus ? "\nUse one short factual sentence per section. Prioritise decisions and actions over repeated details. Preserve tense and intent. Do not give instructions. Use digits." : ""
                 if rephrase {

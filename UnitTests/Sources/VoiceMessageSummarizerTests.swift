@@ -258,16 +258,18 @@ struct VoiceMessageSummarizerTests {
         #expect(output == ["Jamie will call Sam."])
     }
     
-    @Test("A copied passage is never returned as a summary", arguments: [
-        "The repair team came to the depot this morning and found a puncture in the front tyre of the van.",
-        "Call the depot."
+    @Test("A copied passage is rejected even inside a merged point", arguments: [
+        ("The repair team came to the depot this morning and found a puncture in the front tyre of the van.", false),
+        ("Call the depot.", false), ("Call the depot.", true), ("CALL  THE DEPOT!", true)
     ])
-    func repeatedExtract(text: String) async {
+    func repeatedExtract(text: String, combining: Bool) async {
+        let note = "Ask Sam for 12 copies by 5pm. Call the depot."
+        let source = combining ? "Sam should supply 12 copies by 5pm.\nPhone the depot." : text
         var attempts = 0
         await #expect(throws: VoiceMessageSummaryError.generationFailed) {
-            try await VoiceMessageSummarizer.synthesize(source: text, combining: false) { _ in
+            try await VoiceMessageSummarizer.synthesize(source: source, combining: combining, transcript: combining ? note : nil) { _ in
                 attempts += 1
-                return [text]
+                return [combining ? "Sam should supply 12 copies by 5pm. " + text : text]
             } audit: { _ in
                 Issue.record("The extract should be rejected before review.")
                 return true
@@ -441,6 +443,9 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a change to the same event replaces an earlier clock", arguments: [
+        ("We leave at 08:00. We have moved it to 11:30.", "08:00", "11:30", true),
+        ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
+        ("Call Pat at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", false),
         ("Meet at 1 pm. The time has changed to 3 pm.", "1 pm", "3 pm", true),
         ("Doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
         ("Workshop doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
@@ -663,21 +668,9 @@ struct VoiceMessageSummarizerTests {
         #expect(reviews == (persistent ? 0 : 1))
     }
     
-    @Test("A short copied request cannot hide inside an otherwise supported point", arguments: ["Call the depot.", "CALL  THE DEPOT!"])
-    func copiedRequest(request: String) async {
-        let note = "Ask Sam for 12 copies by 5pm. Call the depot."
-        let source = "Sam should supply 12 copies by 5pm.\nPhone the depot."
-        await #expect(throws: VoiceMessageSummaryError.generationFailed) {
-            try await VoiceMessageSummarizer.synthesize(source: source, combining: true, transcript: note) { _ in
-                ["Sam should supply 12 copies by 5pm. " + request]
-            } audit: { _ in
-                Issue.record("The copied request reached review.")
-                return true
-            }
-        }
-    }
-    
-    @Test("Only a retry that restores the omitted instruction reaches review", arguments: [
+    @Test("Only a retry that restores the current instruction reaches review", arguments: [
+        ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]),
+        ("Please print 40 copies. Actually make that 50.", false, "Print both 40 and 50 copies.", ["Print 50 copies."]),
         ("Ask Sam for 12 copies by 5pm. Please do not pay in advance.", false, "Request 12 copies from Sam by 5pm.", ["Request 12 copies from Sam by 5pm.", "Avoid advance payment."]),
         ("The venue is the library.\nPlease print 40 workbooks.\nThe workshop begins at 4 pm.", true, "The library workshop starts at 4 pm.", ["Print 40 workbooks for the 4 pm workshop at the library."])
     ])

@@ -58,7 +58,12 @@ enum VoiceSummaryChecks {
         let times = source.matches(of: VoiceSummarySchedule.clock)
         if times.count == 1, !summary.matches(of: VoiceSummarySchedule.clock).contains(where: { $0.output == times[0].output.lowercased() }) { return false }
         let counts = Set(Quantity.parse(source).filter { $0.value == $0.digits && $0.right != nil }.map(\.value))
-        return counts.count != 1 || counts.isSubset(of: Quantity.parse(summary).map(\.value))
+        guard counts.count == 1, let count = counts.first else { return true }
+        let proposed = Quantity.parse(summary).map(\.value)
+        if let correction = source.lowercased().firstMatch(of: #/\bmake that\s+(\d+)[.!?]*\s*$/#), correction.1 != count {
+            return proposed.contains(String(correction.1)) && !proposed.contains(count)
+        }
+        return proposed.contains(count)
     }
     
     static func preservesMeaning(_ claim: String, in source: String) -> Bool {
@@ -177,7 +182,7 @@ struct VoiceSummarySchedule {
         if historical, !reversed { return nil }
         earlier = String(times[reversed ? 1 : 0].output)
         later = String(times[reversed ? 0 : 1].output)
-        let generic = update.contains(#/^\s*(?:(?:the |its |our )?(?:new |start )?time (?!for)|(?:we )?(?:moved it|rescheduled)|it |instead|actually|now )/#)
+        let generic = update.contains(#/^\s*(?:(?:the |its |our )?(?:new |start )?time (?!for)|(?:we (?:have )?)?(?:moved it|rescheduled)|it |instead|actually|now )/#)
         let differentPhase = first.contains(#/\b(?:open|opens|opening|entry|admission)\b/#) && update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#)
         let related = !differentPhase && !Self.eventWords(first).isDisjoint(with: Self.eventWords(update))
         corrected = reversed || (change && (generic || related || before.contains(#/\b(?:scratch that|scratch the|rebooked)\b/#)))
@@ -196,7 +201,7 @@ struct VoiceSummarySchedule {
     }
     
     private static func eventWords(_ phrase: String) -> Set<String> {
-        let words = phrase.split { !$0.isLetter }.filter { $0.count > 3 }
+        let words = phrase.replacing(#/\bmeeting\b/#, with: "meet").split { !$0.isLetter }.filter { $0.count > 3 }
         return Set(words.map { $0.last == "s" ? String($0.dropLast()) : String($0) }).subtracting(["will", "time", "have", "from", "please", "that", "start", "begin", "open", "close"])
     }
     
