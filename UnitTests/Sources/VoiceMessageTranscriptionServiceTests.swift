@@ -33,18 +33,19 @@ struct VoiceMessageTranscriptionServiceTests {
     @Test("Every transcript word reaches summarization in order, including the final deadline")
     func longTranscriptCoverage() async throws {
         let ending = "The final deadline is Friday."
+        let deadline = "Friday is the final deadline."
         let transcript = String(repeating: "Discussion about a project. ", count: 1000) + ending
         var receivedChunks: [String] = []
         let summarizer = VoiceMessageSummarizer { text, isCombining in
             if !isCombining {
                 receivedChunks.append(text)
             }
-            return text.contains(ending) ? [ending] : ["Discussed the project."]
+            return text.contains(ending) || text.contains(deadline) ? [deadline] : ["Discussed the project."]
         }
         
         let points = try await summarizer.summarize(transcript)
         #expect(receivedChunks.joined(separator: " ").split(whereSeparator: \.isWhitespace) == transcript.split(whereSeparator: \.isWhitespace))
-        #expect(points.contains(ending))
+        #expect(points.contains(deadline))
     }
     
     @Test("An indivisible source passage reports context exhaustion without a fallback", arguments: ["Do not book flights until the venue is confirmed.", String(repeating: "🙂", count: 40) + "!"])

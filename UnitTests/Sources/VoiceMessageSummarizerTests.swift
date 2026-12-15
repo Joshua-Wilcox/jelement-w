@@ -491,13 +491,13 @@ struct VoiceMessageSummarizerTests {
             if text.contains("Reserve"), text.contains("Friday") {
                 #expect(text.hasPrefix("Reserve"))
                 #expect(text.hasSuffix("Check by Friday?"))
-                return ["Hall booking awaits approval.", "Can you check by Friday?"]
+                return ["Hall booking awaits approval.", "Please check by Friday."]
             }
             return [text.replacingOccurrences(of: "\n", with: " ")]
         }
         let points = try await summarizer.summarize(transcript)
         #expect(calls > 1)
-        #expect(points == ["Hall booking awaits approval.", "Can you check by Friday?"])
+        #expect(points == ["Hall booking awaits approval.", "Please check by Friday."])
     }
     
     @Test("A context retry uses whole sentences and synthesises both halves")
@@ -664,13 +664,80 @@ struct VoiceMessageSummarizerTests {
         #expect(inputs == [note, note, first, second, "Review invoice.\nNo payment approval."])
     }
     
-    @Test("A merge cannot reintroduce a copied source passage")
-    func copiedReduction() async {
-        let passage = "The station manager said the last service would depart before the road closures."
+    @Test("A final merge retries short extracts against the original note and audits only the paraphrase", arguments: [false, true])
+    func shortExtracts(persistent: Bool) async throws {
+        let first = "Please close the gate."
+        let last = "Call the depot."
+        let note = first + String(repeating: " The gate should stay closed.", count: 65)
+            + " " + last + String(repeating: " The depot needs a call.", count: 45)
+        let sections = ["The gate must be shut.", "The depot needs to be contacted by phone."]
+        var attempts = 0
+        var reviews = 0
+        let summarizer = VoiceMessageSummarizer { text, combining in
+            guard combining else { return [text.contains("depot") ? sections[1] : sections[0]] }
+            #expect(text == sections.joined(separator: "\n"))
+            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true, transcript: note) { retry in
+                attempts += 1
+                return retry && !persistent ? sections : [first, last]
+            } audit: { input in
+                reviews += 1
+                let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
+                #expect(review.source == text)
+                #expect(review.proposals == sections)
+                return true
+            }
+        }
+        try #require(VoiceMessageSummarizer.chunks(of: note).count == 2)
+        if persistent {
+            await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(note) }
+            #expect(attempts == 4)
+            #expect(reviews == 0)
+        } else {
+            #expect(try await summarizer.summarize(note) == sections)
+            #expect(attempts == 2)
+            #expect(reviews == 1)
+        }
+    }
+    
+    @Test("A short copied request cannot hide inside an otherwise supported point", arguments: ["Call the depot.", "CALL  THE DEPOT!"])
+    func copiedRequest(request: String) async {
+        let note = "Ask Sam for 12 copies by 5pm. Call the depot."
+        let source = "Sam should supply 12 copies by 5pm.\nPhone the depot."
+        await #expect(throws: VoiceMessageSummaryError.generationFailed) {
+            try await VoiceMessageSummarizer.synthesize(source: source, combining: true, transcript: note) { _ in
+                ["Sam should supply 12 copies by 5pm. " + request]
+            } audit: { _ in
+                Issue.record("The copied request reached review.")
+                return true
+            }
+        }
+    }
+    
+    @Test("A paraphrase retains names, times and quantities while restoring a missing prohibition")
+    func omittedProhibition() async throws {
+        let note = "Ask Sam for 12 copies by 5pm. Please do not pay in advance."
+        let action = "Request 12 copies from Sam by 5pm."
+        let instruction = "Avoid advance payment."
+        var reviews = 0
+        let result = try await VoiceMessageSummarizer.synthesize(source: note, combining: false) { retry in
+            retry ? [action, instruction] : [action]
+        } audit: { _ in
+            reviews += 1
+            return true
+        }
+        #expect(reviews == 1)
+        #expect(result == [action, instruction])
+    }
+    
+    @Test("A merge cannot reintroduce a copied source passage", arguments: [
+        ("Please close the gate.", "The gate should be shut."),
+        ("The station manager said the last service would depart before the road closures.", "Service ends before roads close.")
+    ])
+    func copiedReduction(passage: String, paraphrase: String) async {
         let note = passage + String(repeating: " The buses are running.", count: 100)
         let summarizer = VoiceMessageSummarizer { text, combining in
             if combining { return [passage] }
-            return text.contains("manager") ? ["Service ends before roads close."] : ["Bus service is available."]
+            return text.contains(passage) ? [paraphrase] : ["Bus service is available."]
         }
         await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(note) }
     }

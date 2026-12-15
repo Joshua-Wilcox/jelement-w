@@ -40,16 +40,16 @@ struct VoiceMessageSummarizer {
         try Task.checkCancellation()
         var run = self
         run.schedule = VoiceSummarySchedule(source: text)
-        let points = try await run.summarizeChunks(Self.chunks(of: text))
+        let points = try await run.summarizeChunks(Self.chunks(of: text), transcript: text)
         try Task.checkCancellation()
         guard !points.isEmpty, run.schedule?.matches(points) != false,
-              !points.contains(where: { $0.count > 48 && text.localizedCaseInsensitiveContains($0) }) else {
+              !Self.containsExtract(points, from: text) else {
             throw VoiceMessageSummaryError.generationFailed
         }
         return points
     }
     
-    private func summarizeChunks(_ chunks: [String]) async throws -> [String] {
+    private func summarizeChunks(_ chunks: [String], transcript: String) async throws -> [String] {
         var summaries: [[String]] = []
         for chunk in chunks {
             let points = try await summarizeChunk(chunk)
@@ -62,7 +62,7 @@ struct VoiceMessageSummarizer {
             var combined: [[String]] = []
             for start in stride(from: 0, to: summaries.count, by: 3) {
                 let end = min(start + 3, summaries.count)
-                try await combined.append(combine(Array(summaries[start..<end])))
+                try await combined.append(combine(Array(summaries[start..<end]), transcript: summaries.count <= 3 ? transcript : nil))
             }
             summaries = combined
         }
@@ -87,7 +87,7 @@ struct VoiceMessageSummarizer {
         return prompt
     }
     
-    private static func generate(_ text: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool) async throws -> [String] {
+    private static func generate(_ text: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool, transcript: String?) async throws -> [String] {
         try Task.checkCancellation()
         guard #available(iOS 26.0, *) else { throw VoiceMessageSummaryError.unavailable }
         let model = SystemLanguageModel.default
@@ -95,14 +95,20 @@ struct VoiceMessageSummarizer {
         
         do {
             let language = NLLanguageRecognizer.dominantLanguage(for: text).flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0.rawValue) } ?? "the original language"
-            return try await synthesize(source: text, combining: isCombining, schedule: schedule) { retry in
+            return try await synthesize(source: text, combining: isCombining, schedule: schedule, transcript: transcript) { retry in
                 var instruction = instructions(isCombining: isCombining)
-                if retry, !isCombining || schedule != nil {
+                let rephrase = retry && !isCombining && sentences(in: text).count == 1
+                if retry, !rephrase, !isCombining || schedule != nil {
                     instruction += " Prefer one shorter, faithful main point. Check names, exact evidence and final corrections before answering."
                 }
                 instruction = "Write in \(language). " + instruction + " Use \(language) for every field."
                 let session = LanguageModelSession(model: model, instructions: instruction)
                 let request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
+                if rephrase {
+                    let result = try await session.respond(to: request, generating: Paraphrase.self,
+                                                           options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
+                    return [result.content.summary]
+                }
                 let response = try await session.respond(to: request,
                                                          options: .init(samplingMode: .greedy, maximumResponseTokens: compact ? 160 : 210))
                 return response.content.split(whereSeparator: \.isNewline).map { cleanPassage($0) }.filter { !$0.isEmpty }
@@ -181,8 +187,18 @@ struct VoiceMessageSummarizer {
             """
         }
         var request = input + "\n\n" + task
-        if retry, isCombining {
-            request += "\nUse one short paragraph. Keep all current decisions, including the final update."
+        if retry {
+            if isCombining {
+                request += "\nUse one short paragraph. Keep all current decisions, including the final update."
+            } else if VoiceSummaryChecks.hasProhibition(text) {
+                request += "\nGive the gist in \(language) in your own words. Change the sentence structure. Include every request and prohibition, all exact times and any conditions."
+            } else {
+                // Rewriting every sentence of a long note can displace decisions tied to a time or quantity.
+                let preserveNumericGuidance = !compact && text.utf8.count > maxPunctuatedPassageUTF8Bytes && text.contains(where: \.isNumber)
+                if !preserveNumericGuidance, sentences(in: text).count > 1 {
+                    request += "\nUse reported speech. Rephrase each sentence and keep every action, time, name and quantity as given."
+                }
+            }
         }
         if let schedule {
             request += "\n" + schedule.guidance
@@ -203,7 +219,7 @@ struct VoiceMessageSummarizer {
     Reject a list of copied passages. Brief names, numbers and essential phrases may remain verbatim.
     """
     
-    static func synthesize(source: String, combining: Bool, schedule: VoiceSummarySchedule? = nil,
+    static func synthesize(source: String, combining: Bool, schedule: VoiceSummarySchedule? = nil, transcript: String? = nil,
                            propose: (_ retry: Bool) async throws -> [String],
                            audit: (_ input: String) async throws -> Bool) async throws -> [String] {
         for retry in [false, true] {
@@ -213,6 +229,8 @@ struct VoiceMessageSummarizer {
             if points.isEmpty, !combining, isFiller(source) { return [] }
             guard !points.isEmpty, points.count <= maxPoints,
                   schedule?.matches(points) != false,
+                  !containsExtract(points, from: combining ? transcript : source),
+                  VoiceSummaryChecks.preservesProhibition(points, in: source),
                   points.allSatisfy({ hasSupport($0, source: source, combining: combining) }) else { continue }
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
@@ -223,6 +241,20 @@ struct VoiceMessageSummarizer {
             if approved { return points }
         }
         throw VoiceMessageSummaryError.generationFailed
+    }
+    
+    private static func containsExtract(_ points: [String], from transcript: String?) -> Bool {
+        guard let transcript else { return false }
+        let claims = points.map { cleanPassage($0) }
+        if claims.contains(where: transcript.localizedCaseInsensitiveContains) { return true }
+        let proposed = Set(claims.flatMap(sentences).map(sentenceKey))
+        return transcript.split(whereSeparator: \.isNewline).contains { line in
+            sentences(in: String(line)).contains { proposed.contains(sentenceKey($0)) }
+        }
+    }
+    
+    private static func sentenceKey(_ sentence: String) -> String {
+        cleanPassage(sentence).trimmingCharacters(in: .punctuationCharacters).lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
     
     static func hasSupport(_ summary: String, source: String, combining: Bool = false) -> Bool {
@@ -264,7 +296,7 @@ struct VoiceMessageSummarizer {
             guard limit < chunk.utf8.count else { throw VoiceMessageSummaryError.contextExceeded }
             let smaller = try Self.chunks(of: chunk, limit: limit)
             guard smaller.count > 1 else { throw VoiceMessageSummaryError.contextExceeded }
-            return try await summarizeChunks(smaller)
+            return try await summarizeChunks(smaller, transcript: chunk)
         }
     }
     
@@ -276,24 +308,24 @@ struct VoiceMessageSummarizer {
         }
     }
     
-    private func combine(_ lists: [[String]]) async throws -> [String] {
+    private func combine(_ lists: [[String]], transcript: String?) async throws -> [String] {
         try Task.checkCancellation()
         guard lists.count > 1 else { return lists.first ?? [] }
         let text = lists.map { $0.joined(separator: " ") }.joined(separator: "\n")
         do {
             guard text.utf8.count <= Self.chunkUTF8Limit else { throw VoiceMessageSummaryError.contextExceeded }
-            return try await generatePoints(text, isCombining: true)
+            return try await generatePoints(text, isCombining: true, transcript: transcript)
         } catch VoiceMessageSummaryError.contextExceeded, VoiceMessageSummaryError.generationFailed {
             // A pair cannot be split further. Keep both notes and use a shorter request in a fresh session.
             if lists.count == 2 {
-                return try await generatePoints(text, isCombining: true, compact: true)
+                return try await generatePoints(text, isCombining: true, compact: true, transcript: transcript)
             }
-            let first = try await combine(Array(lists.prefix(2)))
-            return try await combine([first, lists[2]])
+            let first = try await combine(Array(lists.prefix(2)), transcript: nil)
+            return try await combine([first, lists[2]], transcript: transcript)
         }
     }
     
-    private func generatePoints(_ text: String, isCombining: Bool, compact: Bool = false) async throws -> [String] {
+    private func generatePoints(_ text: String, isCombining: Bool, compact: Bool = false, transcript: String? = nil) async throws -> [String] {
         try Task.checkCancellation()
         let points: [String]
         do {
@@ -301,7 +333,7 @@ struct VoiceMessageSummarizer {
                 points = try await generate(text, isCombining)
             } else {
                 let applicable = schedule.flatMap { $0.applies(to: text) ? $0 : nil }
-                points = try await Self.generate(text, isCombining: isCombining, schedule: applicable, compact: compact)
+                points = try await Self.generate(text, isCombining: isCombining, schedule: applicable, compact: compact, transcript: transcript)
             }
         } catch {
             try Task.checkCancellation()
@@ -553,6 +585,13 @@ struct VoiceMessageSummarizer {
         var bestClause: (index: String.Index, distance: Int)?
         var bestSpace: (index: String.Index, distance: Int)?
         var lastSpace: String.Index?
+    }
+    
+    @available(iOS 26.0, *)
+    @Generable
+    fileprivate struct Paraphrase {
+        @Guide(description: "A single sentence in different words with every action, name, number and exact time preserved. Use reported speech.")
+        var summary: String
     }
     
     @available(iOS 26.0, *)

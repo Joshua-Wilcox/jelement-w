@@ -46,6 +46,14 @@ enum VoiceSummaryChecks {
         return quantities.allSatisfy { $0.matches(in: original) }
     }
     
+    static func hasProhibition(_ source: String) -> Bool {
+        source.lowercased().contains(#/\bplease (?:do not|don['’]t)\b/#)
+    }
+    
+    static func preservesProhibition(_ points: [String], in source: String) -> Bool {
+        !hasProhibition(source) || points.contains { $0.lowercased().contains(#/\b(?:no|not|never|avoid|without|hold off|refrain|\w+n['’]t)\b/#) }
+    }
+    
     static func preservesMeaning(_ claim: String, in source: String) -> Bool {
         if claim.count >= 22, source.count >= 22,
            let original = confidentLanguage(of: source), let proposed = confidentLanguage(of: claim),
