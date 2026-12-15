@@ -444,6 +444,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("Only a change to the same event replaces an earlier clock", arguments: [
         ("We leave at 08:00. We have moved it to 11:30.", "08:00", "11:30", true),
+        ("Meet at 09:00. Make that 10:00 instead.", "09:00", "10:00", true),
         ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
         ("Call Pat at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", false),
         ("Meet at 1 pm. The time has changed to 3 pm.", "1 pm", "3 pm", true),
@@ -460,9 +461,9 @@ struct VoiceMessageSummarizerTests {
         #expect(!schedule.matches([earlier]))
     }
     
-    @Test("A stale plan is retried before review when sections lose the correction wording")
-    func retryCorrection() async throws {
-        let schedule = try #require(VoiceSummarySchedule(source: "We leave at 08:00. We moved it to 11:30."))
+    @Test("Retry an obsolete time before review", arguments: ["We leave at 08:00. We moved it to 11:30.", "We leave at 08:00. Make that 11:30 instead."])
+    func retryCorrection(note: String) async throws {
+        let schedule = try #require(VoiceSummarySchedule(source: note))
         let response = try await VoiceMessageSummarizer.synthesize(source: "Departure at 08:00.\nDeparture at 11:30.", combining: true, schedule: schedule) { retry in
             retry ? ["Departure at 11:30."] : ["Departure at 08:00."]
         } audit: { _ in true }
@@ -563,8 +564,7 @@ struct VoiceMessageSummarizerTests {
         (Recovery.pairOverflow, 2, 2, 2), (.unsupported, 0, 4, 2), (.audit, 0, 4, 4), (.pairRejection, 1, 4, 3), (.incomplete, 0, 4, 2)
     ])
     func reductionRecovery(failure: Recovery, overflows: Int, expectedProposals: Int, expectedAudits: Int) async throws {
-        var proposals = 0
-        var audits = 0
+        var (proposals, audits) = (0, 0)
         var batches: [String] = []
         let summarizer = VoiceMessageSummarizer { text, combining in
             if !combining { return Self.sectionPoints(text) }
@@ -598,8 +598,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("Repeated rejection of the final pair fails without returning the earlier decisions", arguments: [false, true])
     func rejectedFinalPair(malformed: Bool) async {
-        var calls = 0
-        var audits = 0
+        var (calls, audits) = (0, 0)
         let summarizer = VoiceMessageSummarizer { text, combining in
             if !combining { return Self.sectionPoints(text) }
             calls += 1
@@ -641,8 +640,7 @@ struct VoiceMessageSummarizerTests {
         let note = first + String(repeating: " The gate should stay closed.", count: 65)
             + " " + last + String(repeating: " The depot needs a call.", count: 45)
         let sections = ["The gate must be shut.", "The depot needs to be contacted by phone."]
-        var attempts = 0
-        var reviews = 0
+        var (attempts, reviews) = (0, 0)
         let summarizer = VoiceMessageSummarizer { text, combining in
             guard combining else { return [text.contains("depot") ? sections[1] : sections[0]] }
             #expect(text == sections.joined(separator: "\n"))
@@ -669,6 +667,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
         ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]),
+        ("Please print 40 copies. Actually make it 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Correction, we need 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Actually make that 50.", false, "Print both 40 and 50 copies.", ["Print 50 copies."]),
         ("Ask Sam for 12 copies by 5pm. Please do not pay in advance.", false, "Request 12 copies from Sam by 5pm.", ["Request 12 copies from Sam by 5pm.", "Avoid advance payment."]),

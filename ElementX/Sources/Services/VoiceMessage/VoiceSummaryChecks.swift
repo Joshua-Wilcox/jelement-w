@@ -57,13 +57,11 @@ enum VoiceSummaryChecks {
         // Keep isolated times and quantities through intermediate reductions, before corrections can be reconciled.
         let times = source.matches(of: VoiceSummarySchedule.clock)
         if times.count == 1, !summary.matches(of: VoiceSummarySchedule.clock).contains(where: { $0.output == times[0].output.lowercased() }) { return false }
-        let counts = Set(Quantity.parse(source).filter { $0.value == $0.digits && $0.right != nil }.map(\.value))
-        guard counts.count == 1, let count = counts.first else { return true }
-        let proposed = Quantity.parse(summary).map(\.value)
-        if let correction = source.lowercased().firstMatch(of: #/\b(?:make that|correction[:,]?\s*(?:we need|make it)?)\s+(\d+)[.!?]*\s*$/#), correction.1 != count {
-            return proposed.contains(String(correction.1)) && !proposed.contains(count)
-        }
-        return proposed.contains(count)
+        let counts = Set(Quantity.parse(source).filter { $0.value == $0.digits }.map(\.value))
+        let proposed = Set(Quantity.parse(summary).map(\.value))
+        let replacement = #/\b(?:make (?:it|that)|correction[:,]?(?:\s+we need)?)\s+(\d+)(?:\s+instead)?[.!?]*\s*$/#
+        guard counts.count == 2, let correction = source.lowercased().firstMatch(of: replacement) else { return counts.count != 1 || counts.isSubset(of: proposed) }
+        return counts.intersection(proposed) == [String(correction.1)]
     }
     
     static func preservesMeaning(_ claim: String, in source: String) -> Bool {
@@ -185,7 +183,7 @@ struct VoiceSummarySchedule {
         let generic = update.contains(#/^\s*(?:(?:the |its |our )?(?:new |start )?time (?!for)|(?:we (?:have )?)?(?:moved it|rescheduled)|it |instead|actually|now )/#)
         let differentPhase = first.contains(#/\b(?:open|opens|opening|entry|admission)\b/#) && update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#)
         let related = !differentPhase && !Self.eventWords(first).isDisjoint(with: Self.eventWords(update))
-        corrected = reversed || (change && (generic || related || before.contains(#/\b(?:scratch that|scratch the|rebooked)\b/#)))
+        corrected = reversed || update.contains(#/\bmake (?:it|that)\s*$/#) || (change && (generic || related || before.contains(#/\b(?:scratch that|scratch the|rebooked)\b/#)))
         // Two clock values can also represent a range or competing alternatives.
         if !corrected, !change, !before.contains(#/\b(?:start|starts|ends|opens|closes|begin|begins|leaves|arrives|departs|finishes)\b/#) { return nil }
     }
