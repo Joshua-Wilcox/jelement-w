@@ -60,7 +60,7 @@ enum VoiceSummaryChecks {
         let counts = Set(Quantity.parse(source).filter { $0.value == $0.digits && $0.right != nil }.map(\.value))
         guard counts.count == 1, let count = counts.first else { return true }
         let proposed = Quantity.parse(summary).map(\.value)
-        if let correction = source.lowercased().firstMatch(of: #/\bmake that\s+(\d+)[.!?]*\s*$/#), correction.1 != count {
+        if let correction = source.lowercased().firstMatch(of: #/\b(?:make that|correction[:,]?\s*(?:we need|make it)?)\s+(\d+)[.!?]*\s*$/#), correction.1 != count {
             return proposed.contains(String(correction.1)) && !proposed.contains(count)
         }
         return proposed.contains(count)

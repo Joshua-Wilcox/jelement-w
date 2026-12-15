@@ -620,8 +620,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("A compact source retry that hits context exhaustion still processes both smaller sections")
     func compactSourceOverflow() async throws {
-        let first = "Please check the invoice."
-        let second = "Do not authorise payment."
+        let (first, second) = ("Please check the invoice.", "Do not authorise payment.")
         let note = first + " " + second
         var inputs: [String] = []
         let summarizer = VoiceMessageSummarizer { text, combining in
@@ -670,6 +669,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
         ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]),
+        ("Please print 40 copies. Correction, we need 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Actually make that 50.", false, "Print both 40 and 50 copies.", ["Print 50 copies."]),
         ("Ask Sam for 12 copies by 5pm. Please do not pay in advance.", false, "Request 12 copies from Sam by 5pm.", ["Request 12 copies from Sam by 5pm.", "Avoid advance payment."]),
         ("The venue is the library.\nPlease print 40 workbooks.\nThe workshop begins at 4 pm.", true, "The library workshop starts at 4 pm.", ["Print 40 workbooks for the 4 pm workshop at the library."])
