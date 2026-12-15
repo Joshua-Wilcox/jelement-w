@@ -97,12 +97,18 @@ struct VoiceMessageSummarizer {
             let language = NLLanguageRecognizer.dominantLanguage(for: text).flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0.rawValue) } ?? "the original language"
             return try await synthesize(source: text, combining: isCombining, schedule: schedule, transcript: transcript) { retry in
                 var instruction = instructions(isCombining: isCombining)
-                let rephrase = retry && !isCombining && sentences(in: text).count == 1
-                if retry, !rephrase, !isCombining || schedule != nil {
+                let brief = !isCombining && sentences(in: text).count == 1
+                let rephrase = retry && (isCombining ? schedule?.corrected == false : brief || (compact && text.contains(VoiceSummarySchedule.clock)))
+                if retry, !rephrase, !isCombining || (compact && schedule?.corrected == true) {
                     instruction += " Prefer one shorter, faithful main point. Check names, exact evidence and final corrections before answering."
                 }
                 instruction = "Write in \(language). " + instruction + " Use \(language) for every field."
                 let session = LanguageModelSession(model: model, instructions: instruction)
+                if brief, compact, !retry {
+                    let prompt = try "In \(language), report what the speaker says using indirect speech. Change the order of details without adding information.\n\n" + prompt(for: text)
+                    let result = try await session.respond(to: prompt, generating: Brief.self, options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
+                    return [result.content.summary]
+                }
                 let request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
                 if rephrase {
                     let result = try await session.respond(to: request, generating: Paraphrase.self,
@@ -151,11 +157,21 @@ struct VoiceMessageSummarizer {
     private static func request(for text: String, language: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool, retry: Bool) throws -> String {
         let input = try prompt(for: text)
         let task: String
+        if compact, retry, isCombining, let schedule, schedule.corrected, let update = text.split(whereSeparator: \.isNewline).last {
+            return try "\(input)\n\nIn \(language), give the current plan and requested actions in one short sentence.\nThe final update was \(prompt(for: String(update))). Omit outdated details. \(schedule.guidance)"
+        }
+        if compact, retry, !isCombining, text.contains(where: \.isNumber), !text.contains(VoiceSummarySchedule.clock) {
+            return input + "\n\nParaphrase the message in \(language) as a single sentence. Put the requested action and its quantity first. Use digits."
+        }
         if compact {
             task = """
             Summarise in \(language) in two short sentences. Keep the current decision and requested action from each section.
             Paraphrase without numbering. Retain exact names, places and quantities. Omit superseded details.
             """
+        } else if schedule?.corrected == false, !isCombining {
+            task = "Write a concise summary in \(language). Start with the last action. Paraphrase by changing sentence structure, keeping all requested actions and exact times."
+        } else if schedule?.corrected == false, retry {
+            task = "In \(language), condense these notes into two short sentences. State every event and its exact time, and every requested action with its quantity. No numbering or bullet points."
         } else if !isCombining {
             let numbers = text.matches(of: #/\p{Nd}+(?:[.,:/-]\p{Nd}+)*/#)
             let timing = numbers.last.map { " Keep all current times, prices and quantities exactly as written. The latest numeric detail in the note is \($0.output)." } ?? ""
@@ -164,14 +180,7 @@ struct VoiceMessageSummarizer {
             Use your own words. Use one or two short sentences in total. Include only the current plan and omit abandoned arrangements.
             Keep suggestions tentative. Distinguish requests from decisions.
             """
-        } else if retry, let schedule, let lastNote = text.split(whereSeparator: \.isNewline).last {
-            return try """
-            \(input)
-            
-            In \(language), give the current plan and requested actions in one short sentence.
-            The final update was \(prompt(for: String(lastNote))). Omit outdated details. \(schedule.guidance)
-            """
-        } else if schedule != nil || text.matches(of: #/\p{Sc}\h?\p{Nd}/#).count > 1 {
+        } else if !retry, schedule?.corrected == true || text.matches(of: #/\p{Sc}\h?\p{Nd}/#).count > 1 {
             task = """
             These are consecutive notes from a single voice message in chronological order. Write a short summary in \(language).
             Start with the final update and any action still needed. Add earlier details only if they are still relevant.
@@ -187,23 +196,20 @@ struct VoiceMessageSummarizer {
             """
         }
         var request = input + "\n\n" + task
-        if retry {
+        if retry, schedule?.corrected != false {
             if isCombining {
-                request += "\nUse one short paragraph. Keep all current decisions, including the final update."
+                request += schedule == nil ? "\nUse one short paragraph. Keep all current decisions, including the final update." :
+                    "\nInclude the action associated with each quantity. Do not drop earlier requests when updating a time."
             } else if VoiceSummaryChecks.hasProhibition(text) {
                 request += "\nGive the gist in \(language) in your own words. Change the sentence structure. Include every request and prohibition, all exact times and any conditions."
             } else {
                 // Rewriting every sentence of a long note can displace decisions tied to a time or quantity.
                 let preserveNumericGuidance = !compact && text.utf8.count > maxPunctuatedPassageUTF8Bytes && text.contains(where: \.isNumber)
-                if !preserveNumericGuidance, sentences(in: text).count > 1 {
-                    request += "\nUse reported speech. Rephrase each sentence and keep every action, time, name and quantity as given."
-                }
+                let report = "\nUse reported speech. Rephrase each sentence and keep every action, time, name and quantity as given."
+                request += preserveNumericGuidance || sentences(in: text).count == 1 ? "" : report
             }
         }
-        if let schedule {
-            request += "\n" + schedule.guidance
-        }
-        return request
+        return request + (schedule.map { "\n" + $0.guidance } ?? "")
     }
     
     struct ReviewInput: Codable {
@@ -230,7 +236,7 @@ struct VoiceMessageSummarizer {
             guard !points.isEmpty, points.count <= maxPoints,
                   schedule?.matches(points) != false,
                   !containsExtract(points, from: combining ? transcript : source),
-                  VoiceSummaryChecks.preservesProhibition(points, in: source),
+                  VoiceSummaryChecks.coversDetails(points, in: source),
                   points.allSatisfy({ hasSupport($0, source: source, combining: combining) }) else { continue }
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
@@ -589,8 +595,15 @@ struct VoiceMessageSummarizer {
     
     @available(iOS 26.0, *)
     @Generable
+    fileprivate struct Brief {
+        @Guide(description: "Paraphrase in one short sentence. State the last requested action first, followed by the occasion and exact timing. Keep action verbs and numbers.")
+        var summary: String
+    }
+    
+    @available(iOS 26.0, *)
+    @Generable
     fileprivate struct Paraphrase {
-        @Guide(description: "A single sentence in different words with every action, name, number and exact time preserved. Use reported speech.")
+        @Guide(description: "One concise paraphrase preserving every action, name, quantity and exact time. Keep direct instructions direct. Do not add speculation.")
         var summary: String
     }
     

@@ -277,6 +277,8 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("A reviewer cannot approve unrelated details, cropped numbers or negation loss", arguments: [
+        ("Jo might receive the slides by noon.", "Send the slides to Jo by noon."),
+        ("The time is uncertain but meet at 5pm.", "Meet at 5pm and bring the slides."),
         ("Pay 5.", "Pay 50 within 5 days."),
         ("Book the hall.", "Do not book the hall."),
         ("Book the hall.", "Hi. Do not book the hall."),
@@ -396,6 +398,9 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("A brief paraphrase works without introductory filler", arguments: [
+        ("Please bring the report to the 7pm meeting.", "Meet at 7pm and bring the report."),
+        ("Could you check the dates?", "Please check the dates."),
+        ("The booking depends on approval.", "Book if approved."),
         ("Meet at 4.", "Meet at 4 not 3"),
         ("Delivery delayed.", "Delivery postponed."),
         ("明日の会議は中止です。", "明日は会議を中止します。"),
@@ -434,8 +439,23 @@ struct VoiceMessageSummarizerTests {
         let distinct = try #require(VoiceSummarySchedule(source: "Doors open at 17:00. The show starts at 18:15."))
         #expect(!distinct.matches(["Concert at 18:15."]))
         #expect(distinct.matches(["Doors at 17:00, concert at 18:15."]))
+        #expect(VoiceSummarySchedule(source: "It was set for 3pm. It was previously rescheduled to 2pm.") == nil)
         #expect(VoiceSummarySchedule(source: "Is it 12:00 or 13:00?") == nil)
         #expect(VoiceSummarySchedule(source: "We are there from 12:00 until 13:00.") == nil)
+    }
+    
+    @Test("Only a change to the same event replaces an earlier clock", arguments: [
+        ("Doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
+        ("Workshop doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
+        ("The workshop starts at 3pm. Its start time has changed to 4pm.", "3pm", "4pm", true),
+        ("Call Pat at 15:00. The new time for the concert is 16:00.", "15:00", "16:00", false),
+        ("The meeting is now at 5 pm. It was previously rescheduled to 2 pm.", "2 pm", "5 pm", true)
+    ])
+    func scheduleChange(note: String, earlier: String, current: String, replaced: Bool) throws {
+        let schedule = try #require(VoiceSummarySchedule(source: note))
+        #expect(schedule.matches([current]) == replaced)
+        #expect(schedule.matches([earlier, current]) != replaced)
+        #expect(!schedule.matches([earlier]))
     }
     
     @Test("A stale plan is retried before review when sections lose the correction wording")
@@ -537,49 +557,41 @@ struct VoiceMessageSummarizerTests {
         }
     }
     
-    @Test("A transient pair overflow retries both notes and retains three decisions and the corrected deadline")
-    func transientPairOverflow() async throws {
-        var batches: [String] = []
-        let summarizer = VoiceMessageSummarizer { text, combining in
-            if !combining { return Self.sectionPoints(text) }
-            batches.append(text)
-            if batches.count <= 2 { throw VoiceMessageSummaryError.contextExceeded }
-            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
-                batches.count == 3 ? Self.firstPair : Self.finalPoints
-            } audit: { input in
-                let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
-                return review.source == text && review.proposals == (batches.count == 3 ? Self.firstPair : Self.finalPoints)
-            }
-        }
-        #expect(try VoiceMessageSummarizer.chunks(of: Self.longNote).count == 3)
-        let points = try await summarizer.summarize(Self.longNote)
-        #expect(points == Self.finalPoints)
-        #expect(batches == [Self.sections.joined(separator: "\n"), Self.pair, Self.pair, Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
-    }
-    
-    @Test("A rejection before or during review retries in order with a fresh audit of every new proposal", arguments: [false, true])
-    func rejectedReduction(auditRejects: Bool) async throws {
+    @Test("Transient overflow or rejection retries ordered batches and audits every supported proposal", arguments: [
+        (Recovery.pairOverflow, 2, 2, 2), (.unsupported, 0, 4, 2), (.audit, 0, 4, 4), (.pairRejection, 1, 4, 3), (.incomplete, 0, 4, 2)
+    ])
+    func reductionRecovery(failure: Recovery, overflows: Int, expectedProposals: Int, expectedAudits: Int) async throws {
         var proposals = 0
         var audits = 0
         var batches: [String] = []
         let summarizer = VoiceMessageSummarizer { text, combining in
             if !combining { return Self.sectionPoints(text) }
             batches.append(text)
-            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
+            if batches.count <= overflows { throw VoiceMessageSummaryError.contextExceeded }
+            let expected = text.contains("Lee") ? Self.finalPoints : Self.firstPair
+            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { retry in
                 proposals += 1
-                if proposals <= 2 { return auditRejects ? ["The exhibition moves to the pier."] : ["Prepare 93 maps."] }
-                return proposals == 3 ? Self.firstPair : Self.finalPoints
+                guard batches.count == overflows + 1 else { return expected }
+                switch failure {
+                case .pairOverflow: return expected
+                case .unsupported: return ["Prepare 93 maps."]
+                case .audit: return ["Prepare 36 maps for the exhibition."]
+                case .pairRejection: return retry ? ["Prepare 36 maps at 2 pm."] : ["Make 64 maps."]
+                case .incomplete: return ["The pier exhibition starts at 5 pm. Ask Lee to fetch the keys."]
+                }
             } audit: { input in
                 audits += 1
                 let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
                 #expect(review.source == text)
-                return review.proposals == Self.firstPair || review.proposals == Self.finalPoints
+                return review.proposals == expected
             }
         }
+        #expect(try VoiceMessageSummarizer.chunks(of: Self.longNote).count == 3)
         #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
-        #expect(proposals == 4)
-        #expect(audits == (auditRejects ? 4 : 2))
-        #expect(batches == [Self.sections.joined(separator: "\n"), Self.pair, Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
+        #expect(proposals == expectedProposals)
+        #expect(audits == expectedAudits)
+        let pairs = overflows > 0 ? [Self.pair, Self.pair] : [Self.pair]
+        #expect(batches == [Self.sections.joined(separator: "\n")] + pairs + [Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
     }
     
     @Test("Repeated rejection of the final pair fails without returning the earlier decisions", arguments: [false, true])
@@ -602,49 +614,6 @@ struct VoiceMessageSummarizerTests {
         await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(Self.longNote) }
         #expect(calls == 4)
         #expect(audits == (malformed ? 0 : 4))
-    }
-    
-    @Test("A pair rejected twice by one session can recover only after a fresh supported and approved proposal")
-    func rejectedPair() async throws {
-        var proposals = 0
-        var audits = 0
-        var batches: [String] = []
-        let summarizer = VoiceMessageSummarizer { text, combining in
-            if !combining { return Self.sectionPoints(text) }
-            batches.append(text)
-            if batches.count == 1 { throw VoiceMessageSummaryError.contextExceeded }
-            return try await VoiceMessageSummarizer.synthesize(source: text, combining: true) { _ in
-                proposals += 1
-                switch proposals {
-                case 1: return ["Make 64 maps."]
-                case 2: return ["The exhibition will open at the pier."]
-                case 3: return Self.firstPair
-                default: return Self.finalPoints
-                }
-            } audit: { input in
-                audits += 1
-                let review = try JSONDecoder().decode(VoiceMessageSummarizer.ReviewInput.self, from: Data(input.utf8))
-                #expect(review.source == text)
-                return review.proposals == Self.firstPair || review.proposals == Self.finalPoints
-            }
-        }
-        #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
-        #expect(batches == [Self.sections.joined(separator: "\n"), Self.pair, Self.pair, Self.firstPair.joined(separator: " ") + "\n" + Self.sections[2]])
-        #expect(proposals == 4)
-        #expect(audits == 3)
-    }
-    
-    @Test("Persistent rejection of a substantive middle section never reaches reduction")
-    func persistentSectionFailure() async {
-        var calls = 0
-        let summarizer = VoiceMessageSummarizer { text, combining in
-            #expect(!combining)
-            calls += 1
-            if text.contains("36") { throw VoiceMessageSummaryError.generationFailed }
-            return Self.sectionPoints(text)
-        }
-        await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(Self.longNote) }
-        #expect(calls == 3)
     }
     
     @Test("A compact source retry that hits context exhaustion still processes both smaller sections")
@@ -690,13 +659,11 @@ struct VoiceMessageSummarizerTests {
         try #require(VoiceMessageSummarizer.chunks(of: note).count == 2)
         if persistent {
             await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(note) }
-            #expect(attempts == 4)
-            #expect(reviews == 0)
         } else {
             #expect(try await summarizer.summarize(note) == sections)
-            #expect(attempts == 2)
-            #expect(reviews == 1)
         }
+        #expect(attempts == (persistent ? 4 : 2))
+        #expect(reviews == (persistent ? 0 : 1))
     }
     
     @Test("A short copied request cannot hide inside an otherwise supported point", arguments: ["Call the depot.", "CALL  THE DEPOT!"])
@@ -751,19 +718,25 @@ struct VoiceMessageSummarizerTests {
         await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(String(repeating: "Um. Hi! ", count: 300)) }
     }
     
-    @Test("A rejected chunk is retried in full before processing the following section")
-    func rejectedChunk() async throws {
+    @Test("Only a successful full retry of a rejected middle chunk permits reduction", arguments: [false, true])
+    func rejectedChunk(persistent: Bool) async throws {
         var chunks: [String] = []
         let summarizer = VoiceMessageSummarizer { text, combining in
+            if persistent { #expect(!combining) }
             if combining { return Self.finalPoints }
             chunks.append(text)
-            if chunks.count == 2 { throw VoiceMessageSummaryError.generationFailed }
+            if text.contains("36"), persistent || chunks.count == 2 { throw VoiceMessageSummaryError.generationFailed }
             return Self.sectionPoints(text)
         }
         let original = try VoiceMessageSummarizer.chunks(of: Self.longNote)
         try #require(original.count == 3)
-        #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
-        #expect(chunks == [original[0], original[1], original[1], original[2]])
+        if persistent {
+            await #expect(throws: VoiceMessageSummaryError.generationFailed) { try await summarizer.summarize(Self.longNote) }
+            #expect(chunks == [original[0], original[1], original[1]])
+        } else {
+            #expect(try await summarizer.summarize(Self.longNote) == Self.finalPoints)
+            #expect(chunks == [original[0], original[1], original[1], original[2]])
+        }
     }
     
     @Test("Unavailable models and unsupported languages stop reduction immediately", arguments: [VoiceMessageSummaryError.unavailable, .unsupportedLanguage])
@@ -871,6 +844,8 @@ struct VoiceMessageSummarizerTests {
             try await task.value
         }
     }
+    
+    enum Recovery { case pairOverflow, unsupported, audit, pairRejection, incomplete }
     
     private static let longNote = "We chose the pier for the exhibition. Doors open at 2 pm. "
         + String(repeating: "We discussed the display cases. ", count: 66)
