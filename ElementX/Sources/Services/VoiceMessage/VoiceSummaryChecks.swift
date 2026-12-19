@@ -55,15 +55,14 @@ enum VoiceSummaryChecks {
         let summary = points.joined(separator: " ").lowercased()
         if hasProhibition(source), !summary.contains(#/\b(?:no|not|never|avoid|without|hold off|refrain|\w+n['’]t)\b/#) { return false }
         // A later cancellation or a replacement in words can retire the only numeric detail.
-        let original = source.lowercased()
-        let proposed = Set(Quantity.parse(summary).map(\.value))
+        let (original, proposed) = (source.lowercased(), Set(Quantity.parse(summary).map(\.value)))
         let times = original.matches(of: VoiceSummarySchedule.clock)
         let counts = Set(Quantity.parse(original).filter { $0.value == $0.digits }.map(\.value))
         let isolated = [times.count == 1 ? String(times[0].output) : nil, counts.count == 1 ? counts.first : nil]
         for value in isolated.compactMap({ $0 }) where !proposed.contains(value) {
             guard let range = original.range(of: value, options: .backwards) else { return false }
             let following = original[range.upperBound...].prefix { !$0.isNumber }.prefix(160)
-            if !following.contains(#/\b(?:correction|actually|instead|cancel\w*|scratch that|change of plan|changed|make (?:it|that)|no longer|(?:do not|don['’]t) \w+ any)\b/#) { return false }
+            if !following.contains(#/\b(?:correction|actually|instead|(?:moved|rescheduled|rebooked) (?:it )?(?:to|for) \p{L}+|cancel\w*|scratch that|change of plan|changed|make (?:it|that)|no longer|(?:do not|don['’]t) \w+ any)\b/#) { return false }
         }
         let replacement = #/\b(?:make (?:it|that)|correction[:,]?(?:\s+we need)?)\s+(\d+)(?:\s+instead)?[.!?]*\s*$/#
         guard counts.count == 2, let correction = original.firstMatch(of: replacement) else { return true }
@@ -188,8 +187,8 @@ struct VoiceSummarySchedule {
         let reversed = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
         if reversed, !first.contains(#/\b(?:now|current|currently|new time)\b/#) { return nil }
         (earlier, later) = (String(times[reversed ? 1 : 0].output), String(times[reversed ? 0 : 1].output))
-        let change = before.contains(#/\b(?:correction|new time|rescheduled|moved|plans? (?:have |has )?changed|scratch that|change of plan|rebooked|time has changed|make (?:it|that))\b/#) ||
-            after.contains(#/^\s+instead\b/#)
+        if before.contains(#/\b(?:scratch|cancel|ignore|disregard) (?:that|the (?:previous|first) \w+)\b/#) { corrected = true; return }
+        let change = before.contains(#/\b(?:correction|new time|rescheduled|moved|plans? (?:have |has )?changed|change of plan|rebooked|time has changed|make (?:it|that))\b/#) || after.contains(#/^\s+instead\b/#)
         if first.contains(#/\b(?:opens?|opening|entry|admission)\b/#), update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#) {
             corrected = false
         } else {
@@ -217,8 +216,7 @@ struct VoiceSummarySchedule {
         let event = #/^(?:(\w+) )?(meet(?:ing)?|call|concert)(?: (?:with )?(\w+))?$/#
         guard let a = lhs.wholeMatch(of: event), let b = rhs.wholeMatch(of: event) else { return nil }
         if a.2 != b.2, !(a.2.hasPrefix("meet") && b.2.hasPrefix("meet")) { return false }
-        let left = [a.1, a.3].compactMap { $0 }
-        let right = [b.1, b.3].compactMap { $0 }
+        let (left, right) = ([a.1, a.3].compactMap { $0 }, [b.1, b.3].compactMap { $0 })
         return left.count == right.count ? left == right : nil
     }
     

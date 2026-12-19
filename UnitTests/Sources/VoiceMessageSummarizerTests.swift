@@ -451,7 +451,7 @@ struct VoiceMessageSummarizerTests {
     @Test("Only a change to the same event replaces an earlier clock", arguments: [
         ("The workshop starts at 14:00. Change of plan. It starts at 16:00.", "14:00", "16:00", true), ("The workshop starts at 2 pm. Correction, the workshop starts at 4 pm.", "2 pm", "4 pm", true),
         ("Call Alice at 2 pm. We rescheduled the call with Bob to 4 pm.", "2 pm", "4 pm", false), ("The finance meeting starts at 3 pm. The team meeting was moved to 4 pm.", "3 pm", "4 pm", false),
-        ("The planning meeting is at 2 pm. We rescheduled the budget meeting to 4 pm.", "2 pm", "4 pm", false),
+        ("The planning meeting is at 2 pm. We rescheduled the budget meeting to 4 pm.", "2 pm", "4 pm", false), ("Call Pat at 2 pm. Scratch that. Call Sam at 4 pm instead.", "2 pm", "4 pm", true),
         ("We leave at 08:00. We have moved it to 11:30.", "08:00", "11:30", true), ("Meet at 09:00. Make that 10:00 instead.", "09:00", "10:00", true),
         ("Meet at 09:00. Let's do 10:00 instead.", "09:00", "10:00", true), ("Meet at 08:00. Change of plan. Let’s do 11:30 instead.", "08:00", "11:30", true),
         ("Meet at 2 pm. Sorry, 4 pm instead.", "2 pm", "4 pm", true), ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
@@ -633,8 +633,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("A final merge retries short extracts against the original note and audits only the paraphrase", arguments: [false, true])
     func shortExtracts(persistent: Bool) async throws {
-        let first = "Please close the gate."
-        let last = "Call the depot."
+        let (first, last) = ("Please close the gate.", "Call the depot.")
         let note = first + String(repeating: " The gate should stay closed.", count: 65)
             + " " + last + String(repeating: " The depot needs a call.", count: 45)
         let sections = ["The gate must be shut.", "The depot needs to be contacted by phone."]
@@ -664,6 +663,7 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
+        ("We leave at 08:00. We have moved it to noon.", false, "Departure is at 09:00.", ["Departure is at noon."]),
         ("The workshop starts at 2 pm. Correction, it starts at noon.", false, "The workshop begins at 3 pm.", ["The workshop begins at noon."]),
         ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
         ("Meet at 2 pm. We haven't moved it to 4 pm.", false, "Meet at 5 pm.", ["The meeting remains at 2 pm."]),
