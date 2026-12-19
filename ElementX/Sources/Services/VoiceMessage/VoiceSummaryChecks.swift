@@ -162,7 +162,7 @@ struct VoiceSummarySchedule {
         if corrected {
             return "The speaker changed the time. Report just the latest arrangement at \(later). Omit the cancelled time."
         }
-        return "These are two distinct events. Name the first event at \(earlier), then the second event at \(later). Both times remain valid. No numbering."
+        return "These are different activities. Keep each action and person with its own time, \(earlier) or \(later). Never carry a person or action from one event into the other."
     }
     
     init?(source: String) {
@@ -170,22 +170,23 @@ struct VoiceSummarySchedule {
         guard times.count == 2, times[0].output != times[1].output else { return nil }
         let before = source[times[0].range.upperBound..<times[1].range.lowerBound].suffix(200).lowercased()
         let after = source[times[1].range.upperBound...].prefix(24).lowercased()
-        let change = before.contains(#/\b(?:new time|time has changed|rescheduled|moved (?:it |the meeting )?to|plans? (?:have |has )?changed|scratch (?:that|the)|change of plan|rebooked)\b/#) ||
-            after.contains(#/^\s+instead\b/#)
-        let prefix = source[..<times[0].range.lowerBound].suffix(120).lowercased()
-        let first = String(prefix.split { ".!?;\n".contains($0) }.last ?? "")
-        let update = String(before.split { ".!?;\n".contains($0) }.last ?? "")
-        let historical = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
-        let reversed = historical && first.contains(#/\b(?:now|current|currently|new time)\b/#)
-        if historical, !reversed { return nil }
-        earlier = String(times[reversed ? 1 : 0].output)
-        later = String(times[reversed ? 0 : 1].output)
-        let generic = update.contains(#/^\s*(?:(?:the |its |our )?(?:new |start )?time (?!for)|(?:we (?:have )?)?(?:moved it|rescheduled)|it |instead|actually|now )/#)
+        let first = source[..<times[0].range.lowerBound].suffix(120).lowercased().split { ".!?;\n".contains($0) }.last ?? ""
+        let update = before.split { ".!?;\n".contains($0) }.last ?? ""
+        if update.contains(#/\b(?:maybe|might|perhaps|could|if|or|unless)\b/#) || after.contains(#/^\s*(?:instead\s*)?\?/#) { return nil }
+        let reversed = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
+        if reversed, !first.contains(#/\b(?:now|current|currently|new time)\b/#) { return nil }
+        (earlier, later) = (String(times[reversed ? 1 : 0].output), String(times[reversed ? 0 : 1].output))
+        let target = update.firstMatch(of: #/\b(?:moved|rescheduled|rebooked|time for)\s+(?!(?:it|this|that)\s)(.+?)\s+(?:to|for|is|at)\s*$/#)?.1
+            ?? update.firstMatch(of: #/^(?!\s*it\b)(.+?)\s+(?:was|is|has been) (?:moved|rescheduled|rebooked)\b/#)?.1
         let differentPhase = first.contains(#/\b(?:open|opens|opening|entry|admission)\b/#) && update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#)
-        let related = !differentPhase && !Self.eventWords(first).isDisjoint(with: Self.eventWords(update))
-        corrected = reversed || update.contains(#/\bmake (?:it|that)\s*$/#) || (change && (generic || related || before.contains(#/\b(?:scratch that|scratch the|rebooked)\b/#)))
-        // Two clock values can also represent a range or competing alternatives.
-        if !corrected, !change, !before.contains(#/\b(?:start|starts|ends|opens|closes|begin|begins|leaves|arrives|departs|finishes)\b/#) { return nil }
+        let replacement = before.contains(#/\b(?:new time|(?:moved|rescheduled|rebooked)(?: it)? (?:to|for)|make (?:it|that)(?=\s*$)|scratch (?:that|the))\b/#) ||
+            after.contains(#/^\s+instead\b/#)
+        let (original, subject) = (Self.eventWords(first), Self.eventWords(target ?? update))
+        if target != nil, original.isEmpty || subject.isEmpty { return nil }
+        let related = !original.isDisjoint(with: subject)
+        let revised = update.contains(#/^\s*(?:(?:the|its|our) )?(?:start )?time has changed\b/#) || (related && before.contains(#/\b(?:plans? (?:have |has )?changed|change of plan|time has changed)\b/#))
+        corrected = !differentPhase && (target == nil ? reversed || replacement || revised : related)
+        if !corrected, target == nil, !before.contains(#/\b(?:start|starts|ends|opens|closes|begin|begins|leaves|arrives|departs|finishes)\b/#) { return nil }
     }
     
     func applies(to input: String) -> Bool {
@@ -198,7 +199,7 @@ struct VoiceSummarySchedule {
         return times.contains(later) && times.contains(earlier) != corrected
     }
     
-    private static func eventWords(_ phrase: String) -> Set<String> {
+    private static func eventWords(_ phrase: Substring) -> Set<String> {
         let words = phrase.replacing(#/\bmeeting\b/#, with: "meet").split { !$0.isLetter }.filter { $0.count > 3 }
         return Set(words.map { $0.last == "s" ? String($0.dropLast()) : String($0) }).subtracting(["will", "time", "have", "from", "please", "that", "start", "begin", "open", "close"])
     }

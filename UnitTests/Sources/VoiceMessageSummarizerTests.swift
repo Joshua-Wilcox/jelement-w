@@ -439,20 +439,20 @@ struct VoiceMessageSummarizerTests {
         #expect(distinct.matches(["Doors at 17:00, concert at 18:15."]))
         #expect(VoiceSummarySchedule(source: "It was set for 3pm. It was previously rescheduled to 2pm.") == nil)
         #expect(VoiceSummarySchedule(source: "Is it 12:00 or 13:00?") == nil)
+        #expect(VoiceSummarySchedule(source: "Meet at 2 pm. Change of plan. Maybe 4 pm?") == nil)
+        #expect(VoiceSummarySchedule(source: "It was at 2 pm. We rescheduled the meeting to 4 pm.") == nil)
         #expect(VoiceSummarySchedule(source: "We are there from 12:00 until 13:00.") == nil)
     }
     
     @Test("Only a change to the same event replaces an earlier clock", arguments: [
-        ("We leave at 08:00. We have moved it to 11:30.", "08:00", "11:30", true),
-        ("Meet at 09:00. Make that 10:00 instead.", "09:00", "10:00", true),
-        ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
-        ("Call Pat at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", false),
-        ("Meet at 1 pm. The time has changed to 3 pm.", "1 pm", "3 pm", true),
-        ("Doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
-        ("Workshop doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
-        ("The workshop starts at 3pm. Its start time has changed to 4pm.", "3pm", "4pm", true),
-        ("Call Pat at 15:00. The new time for the concert is 16:00.", "15:00", "16:00", false),
-        ("The meeting is now at 5 pm. It was previously rescheduled to 2 pm.", "2 pm", "5 pm", true)
+        ("We leave at 08:00. We have moved it to 11:30.", "08:00", "11:30", true), ("Meet at 09:00. Make that 10:00 instead.", "09:00", "10:00", true),
+        ("Meet at 09:00. Let's do 10:00 instead.", "09:00", "10:00", true), ("Meet at 08:00. Change of plan. Let’s do 11:30 instead.", "08:00", "11:30", true),
+        ("Meet at 2 pm. Sorry, 4 pm instead.", "2 pm", "4 pm", true), ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
+        ("Meet at 2 pm. We rescheduled the meeting to 4 pm.", "2 pm", "4 pm", true), ("Call Pat at 2 pm. We rescheduled the meeting to 4 pm.", "2 pm", "4 pm", false),
+        ("Call Pat at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", false), ("Call Pat at 2 pm. The meeting was rescheduled to 4 pm.", "2 pm", "4 pm", false),
+        ("Meet at 1 pm. The time has changed to 3 pm.", "1 pm", "3 pm", true), ("Doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
+        ("Workshop doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false), ("The workshop starts at 3pm. Its start time has changed to 4pm.", "3pm", "4pm", true),
+        ("Call Pat at 15:00. The new time for the concert is 16:00.", "15:00", "16:00", false), ("The meeting is now at 5 pm. It was previously rescheduled to 2 pm.", "2 pm", "5 pm", true)
     ])
     func scheduleChange(note: String, earlier: String, current: String, replaced: Bool) throws {
         let schedule = try #require(VoiceSummarySchedule(source: note))

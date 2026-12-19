@@ -170,10 +170,8 @@ struct VoiceMessageSummarizer {
             Summarise in \(language) in two short sentences. Keep the current decision and requested action from each section.
             Paraphrase without numbering. Retain exact names, places and quantities. Omit superseded details.
             """
-        } else if schedule?.corrected == false, !isCombining {
-            task = "Write a concise summary in \(language). Start with the last action. Paraphrase by changing sentence structure, keeping all requested actions and exact times."
-        } else if schedule?.corrected == false, retry {
-            task = "In \(language), condense these notes into two short sentences. State every event and its exact time, and every requested action with its quantity. No numbering or bullet points."
+        } else if schedule?.corrected == false, !isCombining || retry {
+            task = "In \(language), use reported speech to summarise what the speaker requests and what has already been arranged. Keep these distinct in one sentence. Preserve names and quantities."
         } else if !isCombining {
             let numbers = text.matches(of: #/\p{Nd}+(?:[.,:/-]\p{Nd}+)*/#)
             let timing = numbers.last.map { " Keep all current times, prices and quantities exactly as written. The latest numeric detail in the note is \($0.output)." } ?? ""
