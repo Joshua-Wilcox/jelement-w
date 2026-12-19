@@ -48,6 +48,7 @@ struct GalleryItemTileView: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(accessibilityLabel)
+                    .accessibilityValue(overflowCount == 0 && item.isVideo ? item.duration.map(VideoDurationBadge.formatted) ?? "" : "")
             } scanningContent: {
                 ScanningMediaEventsTimelineView()
                     .accessibilityElement(children: .ignore)
@@ -72,7 +73,9 @@ struct GalleryItemTileView: View {
     
     @ViewBuilder
     private var content: some View {
-        if let source = item.thumbnailSource ?? item.mediaSource {
+        if case .video(_, let content) = item {
+            VideoPosterView(content: content, mediaProvider: mediaProvider)
+        } else if let source = item.thumbnailSource ?? item.mediaSource {
             LoadableImage(mediaSource: source,
                           mediaType: .timelineItem(uniqueID: item.id.timelineItemID.uniqueID),
                           blurhash: item.blurhash,
@@ -101,25 +104,7 @@ struct GalleryItemTileView: View {
     }
     
     private var videoOverlay: some View {
-        HStack(spacing: 0) {
-            CompoundIcon(\.videoCallSolid,
-                         size: .xSmall,
-                         relativeTo: .compound.bodyXSSemibold)
-            Spacer(minLength: 0)
-            if let duration = item.duration {
-                Text(formatted(duration: duration))
-                    .lineLimit(1)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity)
-        .font(.compound.bodyXSSemibold)
-        .foregroundStyle(.compound.textPrimary)
-        .background {
-            LinearGradient(colors: [.clear, .compound.bgCanvasDefault],
-                           startPoint: .top,
-                           endPoint: .bottom)
-        }
+        VideoDurationBadge(duration: item.duration, showsPlayIcon: true)
     }
     
     private var overflowOverlay: some View {
@@ -131,11 +116,5 @@ struct GalleryItemTileView: View {
         }
         .allowsHitTesting(false) // Let the tap fall through to the tile below.
         .accessibilityHidden(true) // The count is already announced by the tile's label.
-    }
-    
-    private func formatted(duration: TimeInterval) -> String {
-        let duration = Duration.seconds(duration)
-        let pattern: Duration.TimeFormatStyle.Pattern = duration >= .seconds(3600) ? .hourMinuteSecond : .minuteSecond
-        return duration.formatted(.time(pattern: pattern))
     }
 }

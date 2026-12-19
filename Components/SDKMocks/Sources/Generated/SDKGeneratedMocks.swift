@@ -1,4 +1,4 @@
-// Generated using Sourcery 2.4.1 — https://github.com/krzysztofzablocki/Sourcery
+// Generated using Sourcery 2.3.0 — https://github.com/krzysztofzablocki/Sourcery
 // DO NOT EDIT
 
 // swiftlint:disable all
@@ -1816,6 +1816,53 @@ open class ClientSDKMock: MatrixRustSDK.Client, @unchecked Sendable {
             return try await getUrlPreviewUrlTsClosure(url, ts)
         } else {
             return getUrlPreviewUrlTsReturnValue
+        }
+    }
+
+    //MARK: - getVideoPosterThumbnail
+
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightThrowableError: Error?
+    private let getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCallsCountLock = NSLock()
+    private var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingCallsCount = 0
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCallsCount: Int {
+        get { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCallsCountLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingCallsCount } }
+        set { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCallsCountLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingCallsCount = newValue } }
+    }
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCalled: Bool {
+        return getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCallsCount > 0
+    }
+    private let getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedArgumentsLock = NSLock()
+    private var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedArguments: (videoSource: MediaSource, thumbnailSource: MediaSource?, width: UInt64, height: UInt64)?
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedArguments: (videoSource: MediaSource, thumbnailSource: MediaSource?, width: UInt64, height: UInt64)? {
+        get { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedArgumentsLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedArguments } }
+        set { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedArgumentsLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedArguments = newValue } }
+    }
+    private let getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedInvocationsLock = NSLock()
+    private var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedInvocations: [(videoSource: MediaSource, thumbnailSource: MediaSource?, width: UInt64, height: UInt64)] = []
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedInvocations: [(videoSource: MediaSource, thumbnailSource: MediaSource?, width: UInt64, height: UInt64)] {
+        get { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedInvocationsLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedInvocations } }
+        set { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedInvocationsLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedInvocations = newValue } }
+    }
+
+    private let getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReturnValueLock = NSLock()
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReturnValue: Data!
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReturnValue: Data! {
+        get { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReturnValueLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReturnValue } }
+        set { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReturnValueLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReturnValue = newValue } }
+    }
+    open var getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightClosure: ((MediaSource, MediaSource?, UInt64, UInt64) async throws -> Data)?
+
+    open override func getVideoPosterThumbnail(videoSource: MediaSource, thumbnailSource: MediaSource?, width: UInt64, height: UInt64) async throws -> Data {
+        if let error = getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightThrowableError {
+            throw error
+        }
+        getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightCallsCountLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingCallsCount += 1 }
+        getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedArguments = (videoSource: videoSource, thumbnailSource: thumbnailSource, width: width, height: height)
+        getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReceivedInvocationsLock.withLock { getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightUnderlyingReceivedInvocations.append((videoSource: videoSource, thumbnailSource: thumbnailSource, width: width, height: height)) }
+        if let getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightClosure = getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightClosure {
+            return try await getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightClosure(videoSource, thumbnailSource, width, height)
+        } else {
+            return getVideoPosterThumbnailVideoSourceThumbnailSourceWidthHeightReturnValue
         }
     }
 
@@ -5307,6 +5354,53 @@ open class ClientSDKMock: MatrixRustSDK.Client, @unchecked Sendable {
             return try await getRecentEmojisClosure()
         } else {
             return getRecentEmojisReturnValue
+        }
+    }
+
+    //MARK: - roomSearchService
+
+    open var roomSearchServiceRoomIdThrowableError: Error?
+    private let roomSearchServiceRoomIdCallsCountLock = NSLock()
+    private var roomSearchServiceRoomIdUnderlyingCallsCount = 0
+    open var roomSearchServiceRoomIdCallsCount: Int {
+        get { roomSearchServiceRoomIdCallsCountLock.withLock { roomSearchServiceRoomIdUnderlyingCallsCount } }
+        set { roomSearchServiceRoomIdCallsCountLock.withLock { roomSearchServiceRoomIdUnderlyingCallsCount = newValue } }
+    }
+    open var roomSearchServiceRoomIdCalled: Bool {
+        return roomSearchServiceRoomIdCallsCount > 0
+    }
+    private let roomSearchServiceRoomIdReceivedRoomIdLock = NSLock()
+    private var roomSearchServiceRoomIdUnderlyingReceivedRoomId: String?
+    open var roomSearchServiceRoomIdReceivedRoomId: String? {
+        get { roomSearchServiceRoomIdReceivedRoomIdLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedRoomId } }
+        set { roomSearchServiceRoomIdReceivedRoomIdLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedRoomId = newValue } }
+    }
+    private let roomSearchServiceRoomIdReceivedInvocationsLock = NSLock()
+    private var roomSearchServiceRoomIdUnderlyingReceivedInvocations: [String] = []
+    open var roomSearchServiceRoomIdReceivedInvocations: [String] {
+        get { roomSearchServiceRoomIdReceivedInvocationsLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedInvocations } }
+        set { roomSearchServiceRoomIdReceivedInvocationsLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedInvocations = newValue } }
+    }
+
+    private let roomSearchServiceRoomIdReturnValueLock = NSLock()
+    open var roomSearchServiceRoomIdUnderlyingReturnValue: SearchService!
+    open var roomSearchServiceRoomIdReturnValue: SearchService! {
+        get { roomSearchServiceRoomIdReturnValueLock.withLock { roomSearchServiceRoomIdUnderlyingReturnValue } }
+        set { roomSearchServiceRoomIdReturnValueLock.withLock { roomSearchServiceRoomIdUnderlyingReturnValue = newValue } }
+    }
+    open var roomSearchServiceRoomIdClosure: ((String) throws -> SearchService)?
+
+    open override func roomSearchService(roomId: String) throws -> SearchService {
+        if let error = roomSearchServiceRoomIdThrowableError {
+            throw error
+        }
+        roomSearchServiceRoomIdCallsCountLock.withLock { roomSearchServiceRoomIdUnderlyingCallsCount += 1 }
+        roomSearchServiceRoomIdReceivedRoomId = roomId
+        roomSearchServiceRoomIdReceivedInvocationsLock.withLock { roomSearchServiceRoomIdUnderlyingReceivedInvocations.append(roomId) }
+        if let roomSearchServiceRoomIdClosure = roomSearchServiceRoomIdClosure {
+            return try roomSearchServiceRoomIdClosure(roomId)
+        } else {
+            return roomSearchServiceRoomIdReturnValue
         }
     }
 
@@ -16850,6 +16944,24 @@ open class SearchServiceSDKMock: MatrixRustSDK.SearchService, @unchecked Sendabl
         set(value) { underlyingHandle = value }
     }
     fileprivate var underlyingHandle: UInt64!
+
+    //MARK: - cancelRoomSearch
+
+    private let cancelRoomSearchCallsCountLock = NSLock()
+    private var cancelRoomSearchUnderlyingCallsCount = 0
+    open var cancelRoomSearchCallsCount: Int {
+        get { cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount } }
+        set { cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount = newValue } }
+    }
+    open var cancelRoomSearchCalled: Bool {
+        return cancelRoomSearchCallsCount > 0
+    }
+    open var cancelRoomSearchClosure: (() -> Void)?
+
+    open override func cancelRoomSearch() {
+        cancelRoomSearchCallsCountLock.withLock { cancelRoomSearchUnderlyingCallsCount += 1 }
+        cancelRoomSearchClosure?()
+    }
 
     //MARK: - paginate
 

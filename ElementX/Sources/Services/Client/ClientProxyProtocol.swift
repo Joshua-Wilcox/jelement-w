@@ -119,6 +119,12 @@ protocol ClientProxyProtocol: AnyObject {
     
     var homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never> { get }
     
+    // sourcery: mainActorStorage
+    var beeperInbox: BeeperInboxServiceProtocol? { get }
+    // sourcery: mainActorStorage
+    var inboxTyping: InboxTypingServiceProtocol? { get }
+    // sourcery: mainActorStorage
+    var bridgeContactPhotos: BridgeContactPhotos? { get }
     var localContactStore: LocalContactStore? { get }
     var userID: String { get }
     
@@ -172,6 +178,9 @@ protocol ClientProxyProtocol: AnyObject {
     var spaceService: SpaceServiceProxyProtocol { get }
     
     var searchService: SearchServiceProxyProtocol { get }
+    
+    /// Creates an independent local search restricted to the joined chat.
+    func roomSearchService(roomID: String) -> SearchServiceProxyProtocol?
     
     var capabilities: HomeserverCapabilitiesProxyProtocol { get }
     
@@ -318,4 +327,8 @@ protocol ClientProxyProtocol: AnyObject {
     /// Configures the client-owned presence used by future sync requests and shared with clones and notification children.
     /// When `sendImmediately` is `true` this also asks the SDK to send a direct presence update.
     func configurePresence(_ presence: ClientProxyPresence, sendImmediately: Bool) async -> Result<Void, ClientProxyError>
+}
+
+extension ClientProxyProtocol {
+    var inboxTyping: InboxTypingServiceProtocol? { nil }
 }

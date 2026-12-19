@@ -10,6 +10,8 @@ import Compound
 import SwiftUI
 
 struct FormattedBodyText: View {
+    @Environment(\.timelineUsesLightBubbleText) private var usesLightBubbleText
+    
     private let attributedString: AttributedString
     private let trailingReservedSize: CGSize
     private let boostFontSize: Bool
@@ -27,6 +29,9 @@ struct FormattedBodyText: View {
         
         // Required to allow the underlying TextView to use  body font when no font is specified in the AttributedString.
         adjustedAttributedString.mergeAttributes(defaultAttributesContainer, mergePolicy: .keepCurrent)
+        if usesLightBubbleText {
+            adjustedAttributedString.foregroundColor = JelementStyle.Conversation.onOutgoing
+        }
         
         let string = String(attributedString.characters)
         

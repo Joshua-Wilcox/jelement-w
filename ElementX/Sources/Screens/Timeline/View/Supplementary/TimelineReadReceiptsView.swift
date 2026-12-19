@@ -34,6 +34,8 @@ struct TimelineReadReceiptsView: View {
                     .foregroundColor(.compound.textPrimary)
             }
         }
+        .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize, alignment: .trailing)
+        .contentShape(Rectangle())
         .onTapGesture {
             context.send(viewAction: .displayReadReceipts(itemID: timelineItem.id))
         }

@@ -10,11 +10,12 @@ import Compound
 import SwiftUI
 
 extension View {
+    /// Wraps timeline content in a bubble that follows its position in the sender's group.
     /// - Parameters:
-    ///   - isOutgoing: rounds the corners according to the side it shows on, defaults to true
-    ///   - insets: defaults to what we use for file timeline items, text uses custom values
-    ///   - color: self explanatory, defaults to subtle secondary
-    ///   - borderColor: an optional colour for a border around the bubble
+    ///   - isOutgoing: Whether the bubble aligns to the trailing edge.
+    ///   - insets: Padding inside the bubble.
+    ///   - color: The fill colour, if any.
+    ///   - borderColor: An optional colour for a border around the bubble.
     func bubbleBackground(isOutgoing: Bool = true,
                           insets: EdgeInsets = .init(top: 8, leading: 12, bottom: 8, trailing: 12),
                           color: @autoclosure @MainActor () -> Color? = .compound.bgSubtleSecondary,
@@ -34,37 +35,29 @@ private struct TimelineItemBubbleBackgroundModifier: ViewModifier {
     var color: Color?
     var borderColor: Color?
     
+    private var shape: UnevenRoundedRectangle {
+        let radius = JelementStyle.Conversation.bubbleRadius
+        let joined = JelementStyle.Conversation.joinedBubbleRadius
+        let top = timelineGroupStyle == .middle || timelineGroupStyle == .last ? joined : radius
+        let bottom = timelineGroupStyle == .first || timelineGroupStyle == .middle ? joined : radius
+        
+        return UnevenRoundedRectangle(topLeadingRadius: isOutgoing ? radius : top,
+                                      bottomLeadingRadius: isOutgoing ? radius : bottom,
+                                      bottomTrailingRadius: isOutgoing ? bottom : radius,
+                                      topTrailingRadius: isOutgoing ? top : radius)
+    }
+    
     func body(content: Content) -> some View {
+        let shape = shape
         content
             .padding(insets)
             .background(color)
-            .cornerRadius(12, corners: roundedCorners)
+            .clipShape(shape)
             .overlay {
                 if let borderColor {
-                    RoundedCornerShape(radius: 12, corners: roundedCorners)
-                        .stroke(borderColor)
+                    shape.strokeBorder(borderColor)
+                        .allowsHitTesting(false)
                 }
             }
-    }
-    
-    private var roundedCorners: UIRectCorner {
-        switch timelineGroupStyle {
-        case .single:
-            return .allCorners
-        case .first:
-            if isOutgoing {
-                return [.topLeft, .topRight, .bottomLeft]
-            } else {
-                return [.topLeft, .topRight, .bottomRight]
-            }
-        case .middle:
-            return isOutgoing ? [.topLeft, .bottomLeft] : [.topRight, .bottomRight]
-        case .last:
-            if isOutgoing {
-                return [.topLeft, .bottomLeft, .bottomRight]
-            } else {
-                return [.topRight, .bottomLeft, .bottomRight]
-            }
-        }
     }
 }

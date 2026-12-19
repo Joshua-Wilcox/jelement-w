@@ -88,7 +88,7 @@ class UserSessionScreenTests: XCTestCase {
     }
     
     func testRoomDetails() {
-        let app = Application.launch(.userSessionScreen)
+        let app = Application.launchForSmokeTest(.userSessionScreen, disableTimelineAccessibility: true)
         
         app.buttons[A11yIdentifiers.homeScreen.roomName(firstRoomName)].tap()
         XCTAssert(app.buttons[firstRoomName].waitForExistence(timeout: 5.0))
@@ -125,7 +125,7 @@ class UserSessionScreenTests: XCTestCase {
         tapOnBackButton("People", app)
         
         // Go back to the room details
-        tapOnBackButton("Room info", app)
+        tapOnBackButton("Chat Info", app)
         
         // Go back to the room
         tapOnBackButton("Chat", app)
@@ -183,6 +183,7 @@ class UserSessionScreenTests: XCTestCase {
         
         // app.tabBars doesn't work on iPadOS 18 😐
         app.buttons[A11yIdentifiers.homeTabs.spaces].firstMatch.tap(.center)
+        app.buttons["Spaces"].firstMatch.tap()
         
         try await app.assertScreenshot(step: Step.spacesScreen)
         
@@ -271,8 +272,8 @@ class UserSessionScreenTests: XCTestCase {
         
         if UIDevice.current.userInterfaceIdiom == .phone {
             // Go back to the room list on iPhone.
-            app.navigationBars.buttons["Chats"].firstMatch.tap(.center)
-            XCTAssert(app.staticTexts["Chats"].waitForExistence(timeout: 5.0))
+            app.navigationBars.buttons["Inbox"].firstMatch.tap(.center)
+            XCTAssert(app.staticTexts["Inbox"].waitForExistence(timeout: 5.0))
         } else {
             // Select a different room on iPad (otherwise nothing changes when the join button is tapped below).
             app.buttons[A11yIdentifiers.homeScreen.roomName(firstRoomName)].tap()

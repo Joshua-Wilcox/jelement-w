@@ -154,6 +154,7 @@ final class UserSessionManager: UserSessionManagerProtocol {
         // Hangs up the account's call before its session's data goes.
         userSession.elementCallService.endCalls()
         await userSession.clientProxy.pauseServices()
+        userSession.composerDraftPreviews.invalidate()
         clearedUserIDs.insert(userID) // Marked before clearing, so it is ready to restore after clearing is done.
         await userSession.clientProxy.clearCaches()
         await restoreSessions()
@@ -274,6 +275,7 @@ final class UserSessionManager: UserSessionManagerProtocol {
             return
         }
         
+        session(for: userID)?.composerDraftPreviews.invalidate()
         userSessionStore.logout(userID: userID)
         clearedUserIDs.remove(userID)
         sessionChangeCancellables[userID] = nil
@@ -287,6 +289,7 @@ final class UserSessionManager: UserSessionManagerProtocol {
     func reset() {
         let removedUserIDs = userIDs
         for userID in removedUserIDs {
+            session(for: userID)?.composerDraftPreviews.invalidate()
             notificationManager.remove(userID: userID)
             liveLocationManager.remove(userID: userID)
             sessionVerificationManager.remove(userID: userID)

@@ -21,6 +21,7 @@ struct MediaEventsTimelineScreen: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar { toolbar }
             .environmentObject(context.viewState.activeTimelineContext)
+            .environment(\.shouldAutomaticallyLoadImages, !context.viewState.hideTimelineMedia)
             .environment(\.timelineContext, context.viewState.activeTimelineContext)
             .timelineMediaPreview(viewModel: $context.mediaPreviewViewModel)
             .sheet(item: $context.mediaPreviewSheetViewModel) { sheet in
@@ -105,20 +106,12 @@ struct MediaEventsTimelineScreen: View {
                             Divider()
                                 .accessibilityHidden(true)
                             
-                            Button {
-                                tappedItem(item)
-                            } label: {
-                                viewForTimelineItem(item, screenMode: .files)
-                                    .scaleEffect(CGSize(width: 1, height: -1))
-                            }
-                            .accessibilityRepresentation {
-                                viewForTimelineItem(item, screenMode: .files)
-                            }
-                            .accessibleLongPress(named: L10n.actionOpenContextMenu) {
-                                context.send(viewAction: .longPressedItem(item: item))
-                            }
+                            fileItemView(for: item)
+                                .accessibleLongPress(named: L10n.actionOpenContextMenu) {
+                                    context.send(viewAction: .longPressedItem(item: item))
+                                }
                         }
-                        .accessibilityElement(children: .combine)
+                        .accessibilityElement(children: fileAccessibilityBehavior(for: item))
                         .padding(.horizontal, 16)
                     }
                 } footer: {
@@ -147,6 +140,33 @@ struct MediaEventsTimelineScreen: View {
                 .onDisappear {
                     context.send(viewAction: .oldestItemDidDisappear)
                 }
+        }
+    }
+    
+    @ViewBuilder
+    private func fileItemView(for item: RoomTimelineItemViewState) -> some View {
+        if case .voice = item.type {
+            viewForTimelineItem(item, screenMode: .files)
+                .scaleEffect(CGSize(width: 1, height: -1))
+        } else {
+            Button {
+                tappedItem(item)
+            } label: {
+                viewForTimelineItem(item, screenMode: .files)
+                    .scaleEffect(CGSize(width: 1, height: -1))
+            }
+            .accessibilityRepresentation {
+                viewForTimelineItem(item, screenMode: .files)
+            }
+        }
+    }
+    
+    private func fileAccessibilityBehavior(for item: RoomTimelineItemViewState) -> AccessibilityChildBehavior {
+        switch item.type {
+        case .voice:
+            .contain
+        default:
+            .combine
         }
     }
     

@@ -7,8 +7,7 @@
 //
 
 import Combine
-import Foundation
-import UIKit
+import SwiftUI
 
 enum HomeScreenViewModelAction {
     case presentRoom(roomIdentifier: String)
@@ -24,10 +23,17 @@ enum HomeScreenViewModelAction {
     case presentSettingsScreen
     case presentFeedbackScreen
     case presentStartChatScreen
+    case label(InboxLabelRequest)
     case addAccount
 }
 
 enum HomeScreenViewAction {
+    case selection(InboxSelection.Action)
+    case showInbox(InboxDestination)
+    case setNetwork(ChatNetwork?)
+    case reloadLabels
+    case toggleLabel(roomID: String, labelID: UUID)
+    case archive(roomID: String, restore: Bool)
     case selectRoom(roomIdentifier: String)
     case detachRoom(roomIdentifier: String)
     case showRoomDetails(roomIdentifier: String)
@@ -42,13 +48,19 @@ enum HomeScreenViewAction {
     case skipRecoveryKeyConfirmation
     case dismissNewSoundBanner
     case screenAppeared
+    case screenDisappeared
+    case sceneActive(Bool)
     case multiAccountAnnouncementAppeared
     case dismissMultiAccountAnnouncement
+    case label(InboxLabelRequest)
     case addAccount
-    case updateVisibleItemRange(Range<Int>)
+    case roomVisibilityChanged(id: String, pinned: Bool, visible: Bool)
+    case movePin(String, to: String)
     case spaceFilters
     case markRoomAsUnread(roomIdentifier: String)
     case markRoomAsRead(roomIdentifier: String)
+    case setMuted(roomID: String, muted: Bool)
+    case setLowPriority(roomID: String, isLowPriority: Bool)
     case markRoomAsFavourite(roomIdentifier: String, isFavourite: Bool)
     
     case acceptInvite(roomIdentifier: String)
@@ -97,16 +109,62 @@ enum HomeScreenSecurityBannerMode: Equatable {
 }
 
 struct HomeScreenViewState: BindableState {
+    let typing = InboxTypingViewport()
     var userProfile: UserProfile
     
     var securityBannerMode = HomeScreenSecurityBannerMode.none
     var shouldShowNewSoundBanner = false
     
+    var networks: [ChatNetwork] = []
+    var selectedNetwork: ChatNetwork?
+    var preferences = InboxPreferences()
+    var folder: InboxFolder = .inbox
+    var labels: [InboxLabel] = []
+    var labelReadError = false
+    var indexReady = false
+    
+    enum FolderNotice { case loading, incomplete, labelsUnavailable, empty }
+    
+    var folderNotice: FolderNotice {
+        if case .label = folder, labelReadError { return .labelsUnavailable }
+        if inFolder, !indexReady { return .loading }
+        if folder == .archive {
+            if archive.isCatchingUp { return .loading }
+            if !archive.incompleteRoomIDs.isEmpty || !archive.archivedRoomIDs.isEmpty { return .incomplete }
+        }
+        return .empty
+    }
+    
+    var supportsArchive = false
+    var archive = BeeperInboxSnapshot()
+    var inFolder: Bool { (folder != .inbox || selectedNetwork != nil) && !bindings.isSearchFieldFocused }
+    var folderTitle: String { folder.title(in: labels) }
+    
+    var showsFolderEmptyState: Bool {
+        guard !bindings.isSearchFieldFocused, selectedSpaceFilter == nil, visibleRooms.isEmpty,
+              !usesPinGrid || sections.pinned.isEmpty else { return false }
+        if inFolder, folderNotice == .labelsUnavailable { return true }
+        return !bindings.filtersState.isFiltering && selectedNetwork == nil && (inFolder || roomListMode == .rooms)
+    }
+    
     var rooms: [HomeScreenRoom] = []
+    var sections = InboxRoomSections<HomeScreenRoom>([]) { _ in false }
+    var showsPinnedChats = true
+    
+    var usesPinGrid: Bool {
+        folder == .inbox && selectedNetwork == nil && showsPinnedChats && !bindings.isSearchFieldFocused && bindings.searchQuery.isEmpty &&
+            !bindings.filtersState.isFiltering && selectedSpaceFilter == nil
+    }
+    
     var roomListMode: HomeScreenRoomListMode = .awaitingCachedRooms
+    
+    var pendingRoomActions: Set<String> = []
+    var pendingTagRoomIDs: Set<String> = []
+    var lowPriorityEnabled = false
     
     var hasPendingInvitations = false
     
+    var selection: InboxSelection?
     var selectedRoomID: String?
     
     var hideInviteAvatars = false
@@ -114,7 +172,9 @@ struct HomeScreenViewState: BindableState {
     var reportRoomEnabled = false
     
     var shouldShowSpaceFilters = false
-    var selectedSpaceFilter: SpaceServiceFilter?
+    var selectedSpaceFilter: SpaceServiceFilter? {
+        didSet { bindings.filtersState.isSpaceSelected = selectedSpaceFilter != nil }
+    }
     
     /// Inline room list search is disabled when the dedicated global search tab is shown instead (see `UserSessionFlowCoordinator`).
     var isRoomListSearchEnabled = true
@@ -142,7 +202,7 @@ struct HomeScreenViewState: BindableState {
     
     var shouldShowEmptyFilterState: Bool {
         !bindings.isSearchFieldFocused &&
-            (bindings.filtersState.isFiltering || selectedSpaceFilter != nil) &&
+            (bindings.filtersState.isFiltering || selectedSpaceFilter != nil || selectedNetwork != nil) &&
             visibleRooms.isEmpty
     }
     
@@ -212,6 +272,10 @@ struct HomeScreenRoom: Identifiable, Equatable {
     let isHighlighted: Bool
     
     let isFavourite: Bool
+    var isSelectable = false
+    var isLowPriority = false
+    var network: ChatNetwork?
+    var draft: ComposerDraftPreview?
     
     let timestamp: String?
     
@@ -230,11 +294,15 @@ struct HomeScreenRoom: Identifiable, Equatable {
     
     var displayedLastMessage: AttributedString? {
         if isTombstoned {
-            AttributedString(L10n.screenRoomlistTombstonedRoomDescription)
+            return AttributedString(L10n.screenRoomlistTombstonedRoomDescription)
         } else if lastMessageState == .failed {
-            AttributedString(L10n.commonMessageFailedToSend)
+            return AttributedString(L10n.commonMessageFailedToSend)
+        } else if let draft, lastMessageState == nil {
+            var prefix = AttributedString(UntranslatedL10n.screenRoomlistDraftPrefixIos)
+            prefix.foregroundColor = JelementStyle.accent
+            return prefix + AttributedString(" " + (draft.plainText.isEmpty ? L10n.actionReply : draft.plainText))
         } else {
-            lastMessage
+            return lastMessage
         }
     }
     
@@ -265,11 +333,7 @@ extension HomeScreenRoom {
         
         let isUnseenInvite = summary.joinRequestType?.isInvite == true && !seenInvites.contains(roomID)
         
-        let isDotShown = if showAllActivity {
-            summary.hasUnreadMessages || summary.hasUnreadMentions || summary.hasUnreadNotifications || summary.isMarkedUnread || isUnseenInvite
-        } else {
-            (!summary.isMuted && (summary.hasUnreadNotifications || summary.hasUnreadMentions)) || summary.isMarkedUnread || isUnseenInvite
-        }
+        let isDotShown = summary.showsUnreadIndicator(showAllActivity: showAllActivity) || isUnseenInvite
         
         let isMentionShown = summary.hasUnreadMentions && !summary.isMuted
         let isMuteShown = summary.isMuted
@@ -299,6 +363,9 @@ extension HomeScreenRoom {
                   isDirect: summary.isDirect,
                   isHighlighted: isHighlighted,
                   isFavourite: summary.isFavourite,
+                  isSelectable: summary.isJoined && !summary.isSpace && summary.joinRequestType == nil && !summary.isTombstoned,
+                  isLowPriority: summary.isLowPriority,
+                  network: summary.network,
                   timestamp: summary.lastMessageDate?.formattedMinimal(),
                   lastMessage: summary.lastMessage,
                   lastMessageState: summary.homeScreenLastMessageState,
@@ -320,5 +387,32 @@ private extension RoomSummary {
             case .none: .none
             }
         }
+    }
+}
+
+enum InboxPinProjection {
+    static func publisher(index: CurrentValuePublisher<[RoomSummary], Never>,
+                          enabled: Bool,
+                          hidesLowPriority: Bool,
+                          showAllActivity: Bool) -> AnyPublisher<[HomeScreenRoom], Never> {
+        guard enabled else {
+            return Just([]).receive(on: DispatchQueue.main).eraseToAnyPublisher()
+        }
+        return candidates(index: index, hidesLowPriority: hidesLowPriority)
+            .receive(on: DispatchQueue.main)
+            .map { rooms in rooms.map { HomeScreenRoom(summary: $0, showAllActivity: showAllActivity) } }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+    
+    private nonisolated static func candidates(index: CurrentValuePublisher<[RoomSummary], Never>,
+                                               hidesLowPriority: Bool) -> AnyPublisher<[RoomSummary], Never> {
+        index.receive(on: DispatchQueue(label: "HomeScreen.pinProjection", qos: .userInitiated))
+            .map { rooms in
+                rooms.filter {
+                    $0.isFavourite && $0.isJoined && !$0.isSpace && $0.joinRequestType == nil && (!hidesLowPriority || !$0.isLowPriority)
+                }
+            }
+            .eraseToAnyPublisher()
     }
 }

@@ -16,12 +16,14 @@ import OrderedCollections
 // swiftlint:disable:next type_body_length
 class ClientProxy: ClientProxyProtocol {
     let localContactStore: LocalContactStore?
+    let bridgeContactPhotos: BridgeContactPhotos?
     private let client: ClientProtocol
     private let networkMonitor: NetworkMonitorProtocol
     private let userSettings: UserSettings
     private let analyticsService: AnalyticsServiceProtocol
     
     let mediaLoader: MediaLoaderProtocol
+    private let initialSync = CurrentValueSubject<Bool, Never>(false)
     let contentScanner: ContentScannerProxyProtocol?
     
     private var roomListService: RoomListService
@@ -33,6 +35,10 @@ class ClientProxy: ClientProxyProtocol {
     private var syncService: SyncService
     private let usesClassicSync: Bool
     private var classicSyncTask: Task<Void, Never>?
+    private let typingService: InboxTypingService
+    var inboxTyping: InboxTypingServiceProtocol? { typingService }
+    private let inboxService: BeeperInboxService?
+    var beeperInbox: BeeperInboxServiceProtocol? { inboxService }
     private var beeperMetadataTask: Task<Void, Never>?
     // periphery: ignore - only for retain
     private var syncServiceStateUpdateTaskHandle: TaskHandle?
@@ -98,6 +104,7 @@ class ClientProxy: ClientProxyProtocol {
         spaceServiceProxy
     }
     
+    private let searchTimelineItemFactory: RoomTimelineItemFactoryProtocol
     let searchService: SearchServiceProxyProtocol
     
     let capabilities: HomeserverCapabilitiesProxyProtocol
@@ -129,7 +136,9 @@ class ClientProxy: ClientProxyProtocol {
         // Stop the sync and cancel the delegate (in that order) before the client is released. No need to pause
         // the client as it's being deallocated, so the SDK tears it down anyway. Capture the sync service strongly
         // as `self` is being deallocated.
-        Task { [syncService, delegateHandle] in
+        Task { [syncService, delegateHandle, inboxService, typingService] in
+            await typingService.stop()
+            await inboxService?.stop()
             await syncService.stop()
             
             // The delegate handle needs to be cancelled always after the sync stops
@@ -180,16 +189,17 @@ class ClientProxy: ClientProxyProtocol {
          networkMonitor: NetworkMonitorProtocol,
          userSettings: UserSettings,
          analyticsService: AnalyticsServiceProtocol,
-         localContactStore: LocalContactStore? = nil) async throws {
+         localContactStore: LocalContactStore? = nil, inboxCacheURL: URL? = nil) async throws {
         self.localContactStore = localContactStore
         self.client = client
+        typingService = InboxTypingService(client: client)
         self.networkMonitor = networkMonitor
         self.userSettings = userSettings
         self.analyticsService = analyticsService
         
         userProfileSubject = .init(UserProfile(userID: (try? client.userId()) ?? ""))
         
-        mediaLoader = MediaLoader(client: client)
+        mediaLoader = MediaLoader(client: client, initialSync: initialSync.asCurrentValuePublisher())
         
         // Route media downloads through a content scanner when one has been configured for the server,
         // and expose a proxy for the active scanning of content in the timeline.
@@ -206,17 +216,20 @@ class ClientProxy: ClientProxyProtocol {
         spaceServiceProxy = await SpaceServiceProxy(spaceService: client.spaceService())
         
         let searchUserID = try client.userId()
-        searchService = SearchServiceProxy(searchService: client.searchService(),
-                                           timelineItemFactory: RoomTimelineItemFactory(userID: searchUserID,
-                                                                                        attributedStringBuilder: AttributedStringBuilder(cacheKey: "search",
-                                                                                                                                         mentionBuilder: PlainMentionBuilder(), rendersEmoticonsAsImages: false),
-                                                                                        stateEventStringBuilder: RoomStateEventStringBuilder(userID: searchUserID)))
+        let factory = RoomTimelineItemFactory(userID: searchUserID,
+                                              attributedStringBuilder: AttributedStringBuilder(cacheKey: "search",
+                                                                                               mentionBuilder: PlainMentionBuilder(), rendersEmoticonsAsImages: false),
+                                              stateEventStringBuilder: RoomStateEventStringBuilder(userID: searchUserID))
+        searchTimelineItemFactory = factory
+        searchService = SearchServiceProxy(searchService: client.searchService(), timelineItemFactory: factory)
         
         capabilities = HomeserverCapabilitiesProxy(underlyingCapabilities: client.homeserverCapabilities())
         
         // Beeper excludes bridged rooms from Sliding Sync, including explicit room subscriptions.
         let usesClassicSync = URL(string: client.homeserver())?.host() == "matrix.beeper.com"
         self.usesClassicSync = usesClassicSync
+        bridgeContactPhotos = usesClassicSync ? BridgeContactPhotos() : nil
+        inboxService = usesClassicSync ? try BeeperInboxService(client: client, cacheURL: inboxCacheURL) : nil
         let configuredAppService = try await ClientProxyServices(client: client,
                                                                  notificationSettings: notificationSettings,
                                                                  userSettings: userSettings,
@@ -239,6 +252,7 @@ class ClientProxy: ClientProxyProtocol {
         delegateHandle = try client.setDelegate(delegate: ClientDelegateWrapper { [weak self] in
             // Called by the SDK from arbitrary threads, hop to the main actor where the proxy lives.
             Task { @MainActor in
+                self?.typingService.stop()
                 self?.hasEncounteredAuthError = true
                 self?.actionsSubject.send(.receivedAuthError)
             }
@@ -254,14 +268,7 @@ class ClientProxy: ClientProxyProtocol {
             }
         })
         
-        if let localContactStore {
-            let ownUserID = userID
-            let fullList = allRoomSummaryProvider
-            fullList.configureLocalContacts(store: localContactStore, ownUserID: ownUserID)
-            mainRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
-            secondaryRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
-            searchRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
-        }
+        configureContactProviders()
         
         try await client.setUtdDelegate(utdDelegate: ClientDecryptionErrorDelegate(actionsSubject: actionsSubject))
         
@@ -606,6 +613,11 @@ class ClientProxy: ClientProxyProtocol {
         }
     }
     
+    func roomSearchService(roomID: String) -> SearchServiceProxyProtocol? {
+        guard let scoped = try? client.roomSearchService(roomId: roomID) else { return nil }
+        return SearchServiceProxy(searchService: scoped, timelineItemFactory: searchTimelineItemFactory)
+    }
+    
     func roomForIdentifier(_ identifier: String) async -> RoomProxyType? {
         let shouldAwait = roomsToAwait.remove(identifier) != nil
         
@@ -771,6 +783,11 @@ class ClientProxy: ClientProxyProtocol {
     }
     
     func logout() async {
+        typingService.stop()
+        if usesClassicSync {
+            hasEncounteredAuthError = true
+            await transitionServices(to: .suspended).value
+        }
         do {
             try await client.logout()
         } catch {
@@ -1164,6 +1181,7 @@ class ClientProxy: ClientProxyProtocol {
                 beeperMetadataTask = nil
                 metadataTask?.cancel()
                 task?.cancel()
+                await inboxService?.stop()
                 await task?.value
                 await metadataTask?.value
             } else {
@@ -1185,15 +1203,19 @@ class ClientProxy: ClientProxyProtocol {
     
     private func startClassicSync() {
         guard classicSyncTask == nil else { return }
-        startBeeperMetadataSync()
+        let (anchors, observer) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        startBeeperMetadataSync(anchors: anchors)
         if !roomSummaryProvider.statePublisher.value.isLoaded {
             loadingStateSubject.send(.loading)
         }
         
         classicSyncTask = Task { [weak self, client] in
+            defer { observer.finish() }
             while !Task.isCancelled {
-                let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] _ in
-                    self?.didReceiveClassicSync()
+                let listener = SDKListener<SyncResponseV2>.onMainActor { [weak self] response in
+                    defer { self?.didReceiveClassicSync() }
+                    if case .terminated = observer.yield(response.nextBatch) { return }
+                    self?.inboxService?.receivedSDKAnchor(response.nextBatch, updatedRooms: response.rooms.joined + response.rooms.left)
                 }
                 let sync = client.syncV2(settings: .init(), listener: listener)
                 await withTaskCancellationHandler {
@@ -1220,55 +1242,42 @@ class ClientProxy: ClientProxyProtocol {
         }
     }
     
-    private func startBeeperMetadataSync() {
-        beeperMetadataTask = Task { [weak self, client] in
-            var metadata = BeeperRoomMetadata()
-            var since: String?
-            let network = URLSession(configuration: .ephemeral)
-            defer { network.invalidateAndCancel() }
-            
-            while !Task.isCancelled {
-                do {
-                    let session = try client.session()
-                    var components = URLComponents()
-                    components.scheme = "https"
-                    components.host = "matrix.beeper.com"
-                    components.path = "/_matrix/client/v3/sync"
-                    components.queryItems = [
-                        .init(name: "filter", value: BeeperRoomMetadata.syncFilter),
-                        .init(name: "timeout", value: since == nil ? "0" : "30000"),
-                        .init(name: "set_presence", value: "offline")
-                    ]
-                    if let since {
-                        components.queryItems?.append(.init(name: "since", value: since))
-                    }
-                    guard let url = components.url else { return }
-                    var request = URLRequest(url: url)
-                    request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-                    let (data, response) = try await network.data(for: request)
-                    try Task.checkCancellation()
-                    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                        throw URLError(.badServerResponse)
-                    }
-                    let update = try JSONDecoder().decode(BeeperRoomMetadata.Response.self, from: data)
-                    since = update.nextBatch
-                    let presentations = metadata.apply(update, ownUserID: session.userId)
-                    guard let self else { return }
-                    mainRoomSummaryProvider.setBeeperPresentations(presentations)
-                    secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
-                    allRoomSummaryProvider.setBeeperPresentations(presentations)
-                    searchRoomSummaryProvider.setBeeperPresentations(presentations)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    MXLog.verbose("Beeper room metadata sync failed")
-                    try? await Task.sleep(for: .seconds(10))
-                }
+    private func configureContactProviders() {
+        if let bridgeContactPhotos {
+            for provider in [allRoomSummaryProvider, mainRoomSummaryProvider, secondaryRoomSummaryProvider, searchRoomSummaryProvider] {
+                provider.observeBridgePhotos(bridgeContactPhotos)
+            }
+        }
+        
+        if let localContactStore {
+            let ownUserID = userID
+            let fullList = allRoomSummaryProvider
+            fullList.configureLocalContacts(store: localContactStore, ownUserID: ownUserID)
+            mainRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
+            secondaryRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
+            searchRoomSummaryProvider.configureLocalContacts(store: localContactStore, ownUserID: ownUserID, searchIndex: fullList)
+        }
+    }
+    
+    private func startBeeperMetadataSync(anchors: AsyncStream<String>) {
+        guard let inboxService else { return }
+        inboxService.start()
+        beeperMetadataTask = Task { [weak self] in
+            await inboxService.sync(anchors: anchors) { [weak self] presentations in
+                guard let self else { return }
+                bridgeContactPhotos?.retainCurrent(presentations)
+                mainRoomSummaryProvider.setBeeperPresentations(presentations)
+                secondaryRoomSummaryProvider.setBeeperPresentations(presentations)
+                allRoomSummaryProvider.setBeeperPresentations(presentations)
+                searchRoomSummaryProvider.setBeeperPresentations(presentations)
             }
         }
     }
     
     private func didReceiveClassicSync() {
         guard classicSyncTask != nil else { return }
+        typingService.didReceiveSync()
+        if !initialSync.value { initialSync.send(true) }
         let count = UInt(client.rooms().count { room in
             switch room.membership() {
             case .joined, .invited, .knocked:
@@ -1423,7 +1432,9 @@ class ClientProxy: ClientProxyProtocol {
             case .initial, .settingUp, .recovering:
                 break // Don't do anything until we're actually running.
             case .running:
+                typingService.didReceiveSync()
                 // Hide the sync spinner as soon as we get any update back
+                if !initialSync.value { initialSync.send(true) }
                 actionsSubject.send(.receivedSyncUpdate)
                 
                 if ignoredUsersSubject.value == nil {
@@ -1641,6 +1652,7 @@ private struct ClientProxyServices {
         roomSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                   eventStringBuilder: eventStringBuilder,
                                                   name: "AllRooms",
+                                                  scope: .inbox,
                                                   shouldUpdateVisibleRange: !usesClassicSync,
                                                   roomListPageSize: usesClassicSync ? .max : 100,
                                                   notificationSettings: notificationSettings,
@@ -1651,7 +1663,7 @@ private struct ClientProxyServices {
         alternateRoomSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                            eventStringBuilder: eventStringBuilder,
                                                            name: "AlternateAllRooms",
-                                                           includesOnlyJoinedRooms: true,
+                                                           scope: .joinedRooms,
                                                            roomListPageSize: usesClassicSync ? .max : 100,
                                                            notificationSettings: notificationSettings,
                                                            userSettings: userSettings,
@@ -1661,7 +1673,7 @@ private struct ClientProxyServices {
         globalSearchSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                           eventStringBuilder: eventStringBuilder,
                                                           name: "GlobalSearchAllRooms",
-                                                          includesOnlyJoinedRooms: true,
+                                                          scope: .joinedRooms,
                                                           roomListPageSize: usesClassicSync ? .max : 100,
                                                           notificationSettings: notificationSettings,
                                                           userSettings: userSettings,
@@ -1670,6 +1682,7 @@ private struct ClientProxyServices {
         staticRoomSummaryProvider = RoomSummaryProvider(roomListService: roomListService,
                                                         eventStringBuilder: eventStringBuilder,
                                                         name: "StaticAllRooms",
+                                                        scope: .fullIndex,
                                                         roomListPageSize: .max,
                                                         notificationSettings: notificationSettings,
                                                         userSettings: userSettings,
@@ -1683,16 +1696,9 @@ private struct ClientProxyServices {
             // Setting a provider's room list will create summaries for every room so
             // wait until the app is fully running for the alternate, search and static providers.
             Task { [roomSummaryProvider, alternateRoomSummaryProvider, globalSearchSummaryProvider, staticRoomSummaryProvider] in
-                // Wait for actual content (or a loaded-but-empty account) as the loading state
-                // doesn't take into account the app having build and published any summaries.
-                for await rooms in roomSummaryProvider.roomListPublisher.values {
-                    if !rooms.isEmpty {
-                        break
-                    }
-                    
-                    if case .loaded(0) = roomSummaryProvider.statePublisher.value {
-                        break
-                    }
+                // The inbox can be empty even when every chat is available in Low Priority.
+                for await state in roomSummaryProvider.statePublisher.values where state.isLoaded {
+                    break
                 }
                 
                 do {

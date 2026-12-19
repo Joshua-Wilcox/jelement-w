@@ -15,6 +15,7 @@ enum ChatsTabFlowCoordinatorAction {
     case switchToChatsTab
     case showSettings
     case verifyUser(userID: String)
+    case label(InboxLabelRequest)
     case addAccount
 }
 
@@ -78,6 +79,11 @@ class ChatsTabFlowCoordinator: FlowCoordinatorProtocol {
         Task {
             await asyncHandleAppRoute(appRoute, animated: animated)
         }
+    }
+    
+    func showInbox(_ destination: InboxDestination) {
+        clearRoute(animated: false)
+        (sidebarNavigationStackCoordinator.rootCoordinator as? HomeScreenCoordinator)?.showInbox(destination)
     }
     
     func clearRoute(animated: Bool) {
@@ -364,6 +370,7 @@ class ChatsTabFlowCoordinator: FlowCoordinatorProtocol {
     
     private func presentHomeScreen() {
         let parameters = HomeScreenCoordinatorParameters(userSession: userSession,
+                                                         mainContentVisiblePublisher: flowParameters.windowManager.mainContentVisiblePublisher,
                                                          availableSessionsPublisher: flowParameters.availableSessionsPublisher,
                                                          bugReportService: flowParameters.bugReportService,
                                                          selectedRoomPublisher: selectedRoomSubject.asCurrentValuePublisher(),
@@ -401,6 +408,8 @@ class ChatsTabFlowCoordinator: FlowCoordinatorProtocol {
                     stateMachine.processEvent(.startEncryptionResetFlow)
                 case .presentStartChatScreen:
                     stateMachine.processEvent(.startStartChatFlow)
+                case .label(let request):
+                    actionsSubject.send(.label(request))
                 case .addAccount:
                     actionsSubject.send(.addAccount)
                 case .presentDeclineAndBlock(let userID, let roomID):

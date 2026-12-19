@@ -52,12 +52,12 @@ extension RoomSummaryProviderMock {
                 
                 roomListSubject.send(rooms)
             case let .rooms(_, filters), let .all(filters):
-                var rooms = initialRooms
+                var rooms = initialRooms.filter { $0.isLowPriority == filters.contains(.lowPriority) }
                 
                 if filters.count > 1 {
                     // for testing purpose chaining more than one filter will always return an empty state
                     rooms = []
-                } else if let filter = filters.first {
+                } else if let filter = filters.first, filter != .lowPriority {
                     rooms = rooms.filter { filter == .people ? $0.isDirect : !$0.isDirect }
                 }
                 
@@ -74,6 +74,11 @@ extension RoomSummary {
                      name: String,
                      isSpace: Bool = false,
                      isJoined: Bool = true,
+                     activeMembersCount: UInt = 0,
+                     isLowPriority: Bool = false,
+                     isFavourite: Bool = false,
+                     unreadMessagesCount: UInt = 0,
+                     lastMessageState: RoomSummary.LastMessageState? = nil,
                      canonicalAlias: String? = nil) -> RoomSummary {
         RoomSummary(room: RoomSDKMock(.init()),
                     id: id,
@@ -84,11 +89,11 @@ extension RoomSummary {
                     isSpace: isSpace,
                     avatarURL: nil,
                     heroes: [],
-                    activeMembersCount: 0,
+                    activeMembersCount: activeMembersCount,
                     lastMessage: AttributedString("I do not wish to take the trouble to understand mysticism"),
                     lastMessageDate: .mock,
-                    lastMessageState: nil,
-                    unreadMessagesCount: 0,
+                    lastMessageState: lastMessageState,
+                    unreadMessagesCount: unreadMessagesCount,
                     unreadMentionsCount: 0,
                     unreadNotificationsCount: 0,
                     notificationMode: .allMessages,
@@ -97,7 +102,8 @@ extension RoomSummary {
                     hasOngoingCall: false,
                     activeCallIntent: nil,
                     isMarkedUnread: false,
-                    isFavourite: false,
+                    isFavourite: isFavourite,
+                    isLowPriority: isLowPriority,
                     isTombstoned: false)
     }
 }

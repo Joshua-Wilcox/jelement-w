@@ -6,7 +6,32 @@
 // Please see LICENSE files in the repository root for full details.
 //
 
+import Compound
 import SwiftUI
+
+final class InboxDetailPlaceholderCoordinator: CoordinatorProtocol {
+    func toPresentable() -> AnyView {
+        AnyView(InboxDetailPlaceholder())
+    }
+}
+
+struct InboxDetailPlaceholder: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 44, weight: .regular, design: .rounded))
+                .foregroundStyle(JelementStyle.accent)
+                .accessibilityHidden(true)
+            Text(UntranslatedL10n.screenInboxChooseChatIos)
+                .font(.compound.bodyLGSemibold)
+                .foregroundStyle(.compound.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.compound.bgCanvasDefault)
+    }
+}
 
 class PlaceholderScreenCoordinator: CoordinatorProtocol {
     private let hideBrandChrome: Bool
@@ -44,6 +69,15 @@ struct PlaceholderScreen: View {
 
 struct PlaceholderScreen_Previews: PreviewProvider, TestablePreview {
     static var previews: some View {
+        InboxDetailPlaceholder()
+            .previewDisplayName("Inbox detail")
+        InboxDetailPlaceholder()
+            .preferredColorScheme(.dark)
+            .previewDisplayName("Dark inbox detail")
+        InboxDetailPlaceholder()
+            .environment(\.dynamicTypeSize, .accessibility3)
+            .previewDisplayName("Large inbox detail")
+        
         PlaceholderScreen(hideBrandChrome: false, hideGradientBackground: false)
             .previewDisplayName("With chrome and background")
         

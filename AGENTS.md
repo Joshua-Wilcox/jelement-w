@@ -10,6 +10,18 @@
 PRs must follow rules. Prefer Xcode MCP tools over terminal commands.
 Before any task: walk `.gitmodules` recursive, read each submodule `CONTRIBUTING.md` if present. Cover all work — code, branches, commits, PRs. Clash this file? Submodule win.
 
+### Workspace storage
+
+- Before each agent wave or build, run `python3 Tools/Scripts/check_disk_space.py --growth-gib N`. Estimate peak extra space.
+- Keep **40 GB free**. Guard reserves 40 GiB. Low space? Pause expansion. Clean up. Check again.
+- Share one build slot, DerivedData and package caches. Preserve active builds, signing, FLOE sources, bindings and both binary slices.
+- Check completed, failed and cancelled T3 checkouts. Inspect ignored files, untracked files and nested SDK worktrees separately.
+- Confirm useful work committed, pushed and recoverable. Remove clean, idle worktrees with Git, nested checkout first. Keep branches.
+- Keep every uncommitted change. Never delete unrelated files. Never publish abandoned work just to reclaim space.
+- After verification, keep evidence. Clear obsolete results, temporary exports, superseded builds and unused compilation intermediates.
+- Shut down only this run’s simulators when done. Repeat cleanup at each major checkpoint. Record free space before and after.
+- See [storage checklist](docs/beeper-parity.md#workspace-storage).
+
 ### Code Style
 
 - **SwiftLint** (.swiftlint.yml) + **SwiftFormat** (.swiftformat) enforce style on build. Warnings show in Xcode. Build before **XcodeRefreshCodeIssuesInFile**.

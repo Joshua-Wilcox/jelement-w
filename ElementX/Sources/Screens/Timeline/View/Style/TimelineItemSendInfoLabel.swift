@@ -14,10 +14,12 @@ extension View {
     func timelineItemSendInfo(timelineItem: EventBasedTimelineItemProtocol,
                               adjustedDeliveryStatus: TimelineItemDeliveryStatus?,
                               hasContentScanningFailure: Bool = false,
+                              usesLightBubbleText: Bool = false,
                               context: TimelineViewModel.Context) -> some View {
         modifier(TimelineItemSendInfoModifier(sendInfo: .init(timelineItem: timelineItem,
                                                               adjustedDeliveryStatus: adjustedDeliveryStatus,
-                                                              hasContentScanningFailure: hasContentScanningFailure),
+                                                              hasContentScanningFailure: hasContentScanningFailure,
+                                                              usesLightBubbleText: usesLightBubbleText),
                                               // A gallery announces this when entering it instead.
                                               isAccessibilityHidden: timelineItem is GalleryRoomTimelineItem,
                                               context: context))
@@ -140,6 +142,7 @@ private struct TimelineItemSendInfo {
     let localizedString: String
     var status: Status?
     let layoutType: LayoutType
+    var usesLightBubbleText = false
     
     var foregroundStyle: Color {
         switch status {
@@ -150,7 +153,7 @@ private struct TimelineItemSendInfo {
         case .encryptionForwarder:
             .compound.textSecondary
         case .none:
-            .compound.textSecondary
+            usesLightBubbleText ? JelementStyle.Conversation.onOutgoingDetail : .compound.textSecondary
         }
     }
 }
@@ -158,9 +161,11 @@ private struct TimelineItemSendInfo {
 private extension TimelineItemSendInfo {
     init(timelineItem: EventBasedTimelineItemProtocol,
          adjustedDeliveryStatus: TimelineItemDeliveryStatus?,
-         hasContentScanningFailure: Bool = false) {
+         hasContentScanningFailure: Bool = false,
+         usesLightBubbleText: Bool = false) {
         itemID = timelineItem.id
         localizedString = timelineItem.localizedSendInfo
+        self.usesLightBubbleText = usesLightBubbleText
         
         status = if case .sendingFailed = adjustedDeliveryStatus {
             .sendingFailed

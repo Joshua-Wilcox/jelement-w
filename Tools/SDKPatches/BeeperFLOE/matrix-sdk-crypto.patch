@@ -1,0 +1,1922 @@
+diff --git a/crates/matrix-sdk-crypto/Cargo.toml b/crates/matrix-sdk-crypto/Cargo.toml
+index 52bd2b236..0adee93ed 100644
+--- a/crates/matrix-sdk-crypto/Cargo.toml
++++ b/crates/matrix-sdk-crypto/Cargo.toml
+@@ -60,7 +60,7 @@ unstable-msc3814 = ["experimental-push-secrets", "ruma/unstable-msc3814"]
+ experimental-x509-identity-verification = ["dep:cms", "dep:pkcs1", "dep:sha2_0_10"]
+ 
+ # Enable a pure-rust implementation of the X.509 signer and verifier, via `rustls`.
+-rust-x509-verifier-impl = ["experimental-x509-identity-verification", "dep:rustls", "dep:rustls-pki-types", "dep:rustls-webpki", "dep:ring"]
++rust-x509-verifier-impl = ["experimental-x509-identity-verification", "dep:rustls", "dep:rustls-pki-types", "dep:rustls-webpki"]
+ 
+ [dependencies]
+ aes = { version = "0.9.4", default-features = false }
+@@ -83,7 +83,7 @@ matrix-sdk-test = { workspace = true, optional = true }  # feature = testing onl
+ pbkdf2.workspace = true
+ pkcs1 = { version = "0.7.5", default-features = false, optional = true }
+ rand.workspace = true
+-ring = { version = "0.17.14", optional = true, features = ["wasm32_unknown_unknown_js"] }
++ring = { version = "0.17.14", features = ["wasm32_unknown_unknown_js"] }
+ rmp-serde.workspace = true
+ ruma = { workspace = true, features = ["rand"] }
+ rustls = { workspace = true, optional = true, default-features = false, features = ["std", "ring"] }
+@@ -131,7 +131,6 @@ stream_assert.workspace = true
+ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+ 
+ # The x509 tests use rust-x509-verifier-impl, so we need its dependencies
+-ring = { version = "0.17.14", features = ["wasm32_unknown_unknown_js"] }
+ rustls = { workspace = true, default-features = false, features = ["std", "ring"] }
+ rustls-webpki = { version = "0.103.17", default-features = false }
+ rustls-pki-types = { version = "1.16.0", default-features = false, features = ["alloc", "web"] }
+diff --git a/crates/matrix-sdk-crypto/src/file_encryption/mod.rs b/crates/matrix-sdk-crypto/src/file_encryption/mod.rs
+index dfdf9206e..8c76cb5e4 100644
+--- a/crates/matrix-sdk-crypto/src/file_encryption/mod.rs
++++ b/crates/matrix-sdk-crypto/src/file_encryption/mod.rs
+@@ -1,4 +1,5 @@
+ mod attachments;
++mod floe;
+ mod key_export;
+ 
+ pub use attachments::{
+diff --git a/crates/matrix-sdk-crypto/src/file_encryption/attachments.rs b/crates/matrix-sdk-crypto/src/file_encryption/attachments.rs
+--- a/crates/matrix-sdk-crypto/src/file_encryption/attachments.rs
++++ b/crates/matrix-sdk-crypto/src/file_encryption/attachments.rs
+@@ -26,9 +26,11 @@
+     },
+     serde::Base64,
+ };
+-use serde::{Deserialize, Serialize};
++use serde::{Deserialize, Deserializer, Serialize, de};
+ use sha2::{Digest, Sha256};
+ use thiserror::Error;
++
++use super::floe::{self, FloeAttachmentDecryptor};
+ 
+ const IV_SIZE: usize = 16;
+ const KEY_SIZE: usize = 32;
+@@ -36,26 +38,14 @@
+ 
+ type Aes256Ctr = ctr::Ctr128BE<Aes256>;
+ 
+-/// A wrapper that transparently encrypts anything that implements `Read` as an
+-/// Matrix attachment.
+-pub struct AttachmentDecryptor<'a, R: Read> {
++struct V2AttachmentDecryptor<'a, R: Read> {
+     inner: &'a mut R,
+     expected_hash: [u8; HASH_SIZE],
+     sha: Sha256,
+     aes: Aes256Ctr,
+ }
+ 
+-#[cfg(not(tarpaulin_include))]
+-impl<'a, R: 'a + Read + std::fmt::Debug> std::fmt::Debug for AttachmentDecryptor<'a, R> {
+-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        f.debug_struct("AttachmentDecryptor")
+-            .field("inner", &self.inner)
+-            .field("expected_hash", &self.expected_hash)
+-            .finish()
+-    }
+-}
+-
+-impl<R: Read> Read for AttachmentDecryptor<'_, R> {
++impl<R: Read> Read for V2AttachmentDecryptor<'_, R> {
+     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+         let read_bytes = self.inner.read(buf)?;
+ 
+@@ -72,6 +62,42 @@
+             self.aes.apply_keystream(&mut buf[0..read_bytes]);
+ 
+             Ok(read_bytes)
++        }
++    }
++}
++
++enum AttachmentDecryptorInner<'a, R: Read> {
++    V2(Box<V2AttachmentDecryptor<'a, R>>),
++    Floe(Box<FloeAttachmentDecryptor<'a, R>>),
++}
++
++/// A wrapper that transparently decrypts anything that implements `Read` as a
++/// Matrix attachment.
++pub struct AttachmentDecryptor<'a, R: Read> {
++    inner: AttachmentDecryptorInner<'a, R>,
++}
++
++#[cfg(not(tarpaulin_include))]
++impl<'a, R: 'a + Read + std::fmt::Debug> std::fmt::Debug for AttachmentDecryptor<'a, R> {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match &self.inner {
++            AttachmentDecryptorInner::V2(v2) => f
++                .debug_struct("AttachmentDecryptor")
++                .field("inner", &v2.inner)
++                .field("expected_hash", &v2.expected_hash)
++                .finish(),
++            AttachmentDecryptorInner::Floe(floe) => {
++                f.debug_struct("AttachmentDecryptor").field("floe", floe).finish_non_exhaustive()
++            }
++        }
++    }
++}
++
++impl<R: Read> Read for AttachmentDecryptor<'_, R> {
++    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++        match &mut self.inner {
++            AttachmentDecryptorInner::V2(v2) => v2.read(buf),
++            AttachmentDecryptorInner::Floe(floe) => floe.read(buf),
+         }
+     }
+ }
+@@ -90,6 +116,9 @@
+     /// attachment encryption spec.
+     #[error("Unknown version for the encrypted attachment.")]
+     UnknownVersion,
++    /// The supplied FLOE encryption metadata or header is invalid.
++    #[error("Invalid FLOE encryption info: {0}")]
++    InvalidFloe(&'static str),
+ }
+ 
+ impl<'a, R: Read + 'a> AttachmentDecryptor<'a, R> {
+@@ -126,24 +155,39 @@
+         input: &'a mut R,
+         info: MediaEncryptionInfo,
+     ) -> Result<AttachmentDecryptor<'a, R>, DecryptorError> {
+-        let EncryptedFileInfo::V2(encryption_info) = info.encryption_info else {
+-            return Err(DecryptorError::UnknownVersion);
+-        };
+-
+-        let Some(EncryptedFileHash::Sha256(hash)) =
+-            info.hashes.get(&EncryptedFileHashAlgorithm::Sha256)
+-        else {
+-            return Err(DecryptorError::MissingHash);
+-        };
+-        let hash = hash.clone().into_inner();
+-        let key = encryption_info.k.as_inner();
+-        let iv = encryption_info.iv.as_inner();
+-
+-        let sha = Sha256::default();
+-
+-        let aes = Aes256Ctr::new(key.into(), iv.into());
+-
+-        Ok(AttachmentDecryptor { inner: input, expected_hash: hash, sha, aes })
++        match info.encryption_info {
++            EncryptedFileInfo::V2(encryption_info) => {
++                let Some(EncryptedFileHash::Sha256(hash)) =
++                    info.hashes.get(&EncryptedFileHashAlgorithm::Sha256)
++                else {
++                    return Err(DecryptorError::MissingHash);
++                };
++                let hash = hash.clone().into_inner();
++                let key = encryption_info.k.as_inner();
++                let iv = encryption_info.iv.as_inner();
++
++                let sha = Sha256::default();
++
++                let aes = Aes256Ctr::new(key.into(), iv.into());
++
++                Ok(AttachmentDecryptor {
++                    inner: AttachmentDecryptorInner::V2(Box::new(V2AttachmentDecryptor {
++                        inner: input,
++                        expected_hash: hash,
++                        sha,
++                        aes,
++                    })),
++                })
++            }
++            ref custom if custom.version() == floe::VERSION => {
++                let decryptor =
++                    FloeAttachmentDecryptor::from_media_info(input, custom, &info.hashes)?;
++                Ok(AttachmentDecryptor {
++                    inner: AttachmentDecryptorInner::Floe(Box::new(decryptor)),
++                })
++            }
++            _ => Err(DecryptorError::UnknownVersion),
++        }
+     }
+ }
+ 
+@@ -253,15 +297,79 @@
+ 
+ /// Struct holding all the information that is needed to decrypt an encrypted
+ /// file.
+-#[derive(Debug, Serialize, Deserialize)]
+ pub struct MediaEncryptionInfo {
+     /// The information about the file's encryption.
+-    #[serde(flatten)]
+     pub encryption_info: EncryptedFileInfo,
+     /// The hashes that can be used to check the validity of the file.
+     pub hashes: EncryptedFileHashes,
+ }
+ 
++#[cfg(not(tarpaulin_include))]
++impl std::fmt::Debug for MediaEncryptionInfo {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("MediaEncryptionInfo")
++            .field("version", &self.encryption_info.version())
++            .field("hashes", &self.hashes)
++            .finish_non_exhaustive()
++    }
++}
++
++impl Serialize for MediaEncryptionInfo {
++    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++    where
++        S: serde::Serializer,
++    {
++        #[derive(Serialize)]
++        struct MediaEncryptionInfoHelper<'a> {
++            #[serde(flatten)]
++            encryption_info: &'a EncryptedFileInfo,
++            #[serde(skip_serializing_if = "Option::is_none")]
++            hashes: Option<&'a EncryptedFileHashes>,
++        }
++
++        let hashes = if self.encryption_info.version() == floe::VERSION && self.hashes.is_empty() {
++            None
++        } else {
++            Some(&self.hashes)
++        };
++        MediaEncryptionInfoHelper { encryption_info: &self.encryption_info, hashes }
++            .serialize(serializer)
++    }
++}
++
++impl<'de> Deserialize<'de> for MediaEncryptionInfo {
++    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++    where
++        D: Deserializer<'de>,
++    {
++        #[derive(Deserialize)]
++        struct MediaEncryptionInfoHelper {
++            #[serde(flatten)]
++            encryption_info: EncryptedFileInfo,
++            #[serde(default, deserialize_with = "deserialize_present_hashes")]
++            hashes: Option<EncryptedFileHashes>,
++        }
++
++        let helper = MediaEncryptionInfoHelper::deserialize(deserializer)?;
++        let hashes = match helper.hashes {
++            Some(hashes) => hashes,
++            None if helper.encryption_info.version() == floe::VERSION => EncryptedFileHashes::new(),
++            None => return Err(de::Error::missing_field("hashes")),
++        };
++
++        Ok(Self { encryption_info: helper.encryption_info, hashes })
++    }
++}
++
++fn deserialize_present_hashes<'de, D>(
++    deserializer: D,
++) -> Result<Option<EncryptedFileHashes>, D::Error>
++where
++    D: Deserializer<'de>,
++{
++    EncryptedFileHashes::deserialize(deserializer).map(Some)
++}
++
+ impl From<EncryptedFile> for MediaEncryptionInfo {
+     fn from(file: EncryptedFile) -> Self {
+         Self { encryption_info: file.info, hashes: file.hashes }
+@@ -272,9 +380,10 @@
+ mod tests {
+     use std::io::{Cursor, Read};
+ 
++    use ruma::events::room::{EncryptedFileHashes, V2EncryptedFileInfo};
+     use serde_json::json;
+ 
+-    use super::{AttachmentDecryptor, AttachmentEncryptor, MediaEncryptionInfo};
++    use super::{AttachmentDecryptor, AttachmentEncryptor, DecryptorError, MediaEncryptionInfo};
+ 
+     const EXAMPLE_DATA: &[u8] = &[
+         179, 154, 118, 127, 186, 127, 110, 33, 203, 33, 33, 134, 67, 100, 173, 46, 235, 27, 215,
+@@ -313,6 +422,53 @@
+     }
+ 
+     #[test]
++    fn v2_requires_hashes() {
++        let mut without_hashes = example_key_json();
++        without_hashes.as_object_mut().unwrap().remove("hashes");
++        assert!(serde_json::from_value::<MediaEncryptionInfo>(without_hashes).is_err());
++
++        let mut null_hashes = example_key_json();
++        null_hashes["hashes"] = serde_json::Value::Null;
++        assert!(serde_json::from_value::<MediaEncryptionInfo>(null_hashes).is_err());
++
++        let info_empty_hashes = MediaEncryptionInfo {
++            encryption_info: V2EncryptedFileInfo::encode([0; 32], [0; 16]).into(),
++            hashes: EncryptedFileHashes::new(),
++        };
++        let mut cursor = Cursor::new(Vec::<u8>::new());
++        assert!(matches!(
++            AttachmentDecryptor::new(&mut cursor, info_empty_hashes),
++            Err(DecryptorError::MissingHash)
++        ));
++    }
++
++    #[test]
++    fn floe_media_encryption_info_serde_roundtrip() {
++        let without_hashes = json!({
++            "v": "com.beeper.floe.v1",
++            "floe_key": "ERERERERERERERERERERERERERERERERERERERERERE",
++            "floe_header": "AAAAABAAAAAAICIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiX7X3yp7o/eiCrIKa50Z7UcOBkgQIDlZdzV5pOKy0iQQ"
++        });
++        let info = serde_json::from_value::<MediaEncryptionInfo>(without_hashes.clone()).unwrap();
++        assert!(info.hashes.is_empty());
++        assert_eq!(serde_json::to_value(&info).unwrap(), without_hashes);
++
++        let mut empty_hashes = without_hashes.clone();
++        empty_hashes["hashes"] = json!({});
++        let info = serde_json::from_value::<MediaEncryptionInfo>(empty_hashes).unwrap();
++        assert_eq!(serde_json::to_value(&info).unwrap(), without_hashes);
++
++        let mut with_hashes = without_hashes.clone();
++        with_hashes["hashes"] = example_key_json()["hashes"].clone();
++        let info = serde_json::from_value::<MediaEncryptionInfo>(with_hashes.clone()).unwrap();
++        assert_eq!(serde_json::to_value(&info).unwrap(), with_hashes);
++
++        let mut null_hashes = without_hashes;
++        null_hashes["hashes"] = serde_json::Value::Null;
++        assert!(serde_json::from_value::<MediaEncryptionInfo>(null_hashes).is_err());
++    }
++
++    #[test]
+     fn encrypt_decrypt_cycle() {
+         let data = "Hello world".to_owned();
+         let mut cursor = Cursor::new(data.clone());
+diff --git a/crates/matrix-sdk-crypto/src/file_encryption/floe.rs b/crates/matrix-sdk-crypto/src/file_encryption/floe.rs
+new file mode 100644
+index 000000000..a616b71ed
+--- /dev/null
++++ b/crates/matrix-sdk-crypto/src/file_encryption/floe.rs
+@@ -0,0 +1,1572 @@
++// Copyright 2026 The Matrix.org Foundation C.I.C.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//! Authenticated streaming decryption for MSC4571 FLOE attachments
++//! (`com.beeper.floe.v1`).
++//!
++//! Implements the Fast Lightweight Online Encryption (FLOE) specification
++//! (Snowflake Inc., Apache-2.0) with MSC4571's fixed parameter set:
++//! - AEAD: `AES-GCM-256` (32-byte key, 12-byte nonce, 16-byte tag, rotation
++//!   mask 20)
++//! - KDF: `HKDF-EXPAND-SHA-384` (48-byte message key; Expand only, no Extract)
++//! - Header IV: 32 bytes (`FLOE_HEADER` length = 10 + 32 + 32 = 74 bytes)
++//! - Encrypted segment length: 4096 bytes (`4`-byte framing marker + `12`-byte
++//!   nonce + ciphertext + `16`-byte tag)
++//! - External AAD: empty (`&[]`)
++
++use std::{
++    fmt,
++    io::{Error as IoError, ErrorKind, Read},
++    ops::Range,
++};
++
++use ring::{
++    aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
++    hkdf,
++};
++use ruma::events::room::{
++    EncryptedFileHash, EncryptedFileHashAlgorithm, EncryptedFileHashes, EncryptedFileInfo,
++};
++use sha2::{Digest, Sha256};
++use subtle::ConstantTimeEq;
++use zeroize::{Zeroize, Zeroizing};
++
++use super::attachments::DecryptorError;
++
++/// Unstable MSC4571 attachment encryption version (`v`).
++pub(crate) const VERSION: &str = "com.beeper.floe.v1";
++
++const AEAD_ID_AES_GCM_256: u8 = 0;
++const KDF_ID_HKDF_SHA384: u8 = 0;
++
++const KEY_LEN: usize = 32;
++const IV_LEN: usize = 32;
++const HEADER_TAG_LEN: usize = 32;
++const PARAM_ENCODE_LEN: usize = 10;
++const HEADER_LEN: usize = PARAM_ENCODE_LEN + IV_LEN + HEADER_TAG_LEN;
++const MESSAGE_KEY_LEN: usize = 48;
++
++const MARKER_LEN: usize = 4;
++const NONCE_LEN: usize = 12;
++const TAG_LEN: usize = 16;
++const SEG_OVERHEAD: usize = MARKER_LEN + NONCE_LEN + TAG_LEN;
++
++const MAX_SEGMENTS: u64 = 1u64 << 40;
++const MSC4571_ENC_SEG_LEN: u32 = 4096;
++const MSC4571_ROTATION_MASK: u32 = 20;
++
++const HEADER_TAG_PURPOSE: &[u8] = b"HEADER_TAG:";
++const MESSAGE_KEY_PURPOSE: &[u8] = b"MESSAGE_KEY:";
++const DEK_PURPOSE: &[u8] = b"DEK:";
++
++/// Maximum accepted encoded length for base64 fields before decoding, bounding
++/// temporary allocation on malformed inputs while preserving exact base64 vs
++/// length validation errors on realistic inputs.
++const MAX_BASE64_INPUT_LEN: usize = 1024;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) struct FloeParams {
++    enc_seg_len: u32,
++    rotation_mask: u32,
++}
++
++impl FloeParams {
++    /// Fixed MSC4571 parameter set (`GCM256_IV256_4K`).
++    pub(crate) const MSC4571: Self =
++        Self { enc_seg_len: MSC4571_ENC_SEG_LEN, rotation_mask: MSC4571_ROTATION_MASK };
++
++    /// Encode `PARAM_ENCODE(params)` (10 bytes):
++    /// `AEAD_ID (1) || KDF_ID (1) || ENC_SEG_LEN (4 BE) || FLOE_IV_LEN (4 BE)`.
++    fn encoded(self) -> [u8; PARAM_ENCODE_LEN] {
++        let mut out = [0u8; PARAM_ENCODE_LEN];
++        out[0] = AEAD_ID_AES_GCM_256;
++        out[1] = KDF_ID_HKDF_SHA384;
++        out[2..6].copy_from_slice(&self.enc_seg_len.to_be_bytes());
++        out[6..10].copy_from_slice(&(IV_LEN as u32).to_be_bytes());
++        out
++    }
++
++    fn enc_seg_len(self) -> usize {
++        self.enc_seg_len as usize
++    }
++
++    fn mask_segment_number(self, segment_number: u64) -> u64 {
++        debug_assert!(self.rotation_mask < 64);
++        let low_bits = (1u64 << self.rotation_mask) - 1;
++        segment_number & !low_bits
++    }
++
++    /// `FLOE_KDF(prk, iv, aad, purpose, out)` using `HKDF-EXPAND-SHA-384`
++    /// directly on `prk` (no Extract step, accepting both 32-byte keys and
++    /// 48-byte message keys).
++    fn kdf(
++        self,
++        prk_bytes: &[u8],
++        iv: &[u8; IV_LEN],
++        aad: &[u8],
++        purpose_parts: &[&[u8]],
++        out: &mut [u8],
++    ) -> Result<(), &'static str> {
++        struct OkmLen(usize);
++
++        impl hkdf::KeyType for OkmLen {
++            fn len(&self) -> usize {
++                self.0
++            }
++        }
++
++        let encoded = self.encoded();
++        let prk = hkdf::Prk::new_less_safe(hkdf::HKDF_SHA384, prk_bytes);
++
++        let mut info_slices: [&[u8]; 5] = [&[], &[], &[], &[], &[]];
++        let mut count = 0;
++        info_slices[count] = &encoded;
++        count += 1;
++        info_slices[count] = iv;
++        count += 1;
++        for part in purpose_parts {
++            if count >= 4 {
++                return Err("FLOE KDF info overflow");
++            }
++            info_slices[count] = part;
++            count += 1;
++        }
++        info_slices[count] = aad;
++        count += 1;
++
++        let okm = prk
++            .expand(&info_slices[..count], OkmLen(out.len()))
++            .map_err(|_| "FLOE key derivation failed")?;
++        okm.fill(out).map_err(|_| "FLOE key derivation failed")
++    }
++}
++
++/// Core sequential FLOE segment decryptor.
++pub(crate) struct FloeDecryptor {
++    params: FloeParams,
++    message_key: Zeroizing<[u8; MESSAGE_KEY_LEN]>,
++    floe_iv: [u8; IV_LEN],
++    aad: Vec<u8>,
++    counter: u64,
++    done: bool,
++    cached_dek: Option<(u64, LessSafeKey)>,
++}
++
++impl fmt::Debug for FloeDecryptor {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("FloeDecryptor")
++            .field("enc_seg_len", &self.params.enc_seg_len)
++            .field("counter", &self.counter)
++            .field("done", &self.done)
++            .finish_non_exhaustive()
++    }
++}
++
++impl Drop for FloeDecryptor {
++    fn drop(&mut self) {
++        self.floe_iv.zeroize();
++        self.aad.zeroize();
++    }
++}
++
++impl FloeDecryptor {
++    pub(crate) fn new_with_params(
++        params: FloeParams,
++        key: &[u8],
++        aad: &[u8],
++        header: &[u8],
++    ) -> Result<Self, DecryptorError> {
++        if params.enc_seg_len() <= SEG_OVERHEAD || params.rotation_mask >= 64 {
++            return Err(DecryptorError::InvalidFloe("unsupported FLOE parameters"));
++        }
++
++        if key.len() != KEY_LEN {
++            return Err(DecryptorError::InvalidFloe("invalid floe_key length"));
++        }
++
++        if header.len() != HEADER_LEN {
++            return Err(DecryptorError::InvalidFloe("invalid floe_header length"));
++        }
++
++        let encoded_params = params.encoded();
++        let (header_params, rest) = header.split_at(PARAM_ENCODE_LEN);
++        let (iv_slice, header_tag) = rest.split_at(IV_LEN);
++
++        if !bool::from(header_params.ct_eq(&encoded_params)) {
++            return Err(DecryptorError::InvalidFloe("unsupported FLOE header parameters"));
++        }
++
++        let floe_iv: [u8; IV_LEN] = iv_slice
++            .try_into()
++            .map_err(|_| DecryptorError::InvalidFloe("invalid floe_header IV length"))?;
++
++        let mut expected_tag = Zeroizing::new([0u8; HEADER_TAG_LEN]);
++        params
++            .kdf(key, &floe_iv, aad, &[HEADER_TAG_PURPOSE], expected_tag.as_mut())
++            .map_err(DecryptorError::InvalidFloe)?;
++
++        if !bool::from(expected_tag.ct_eq(header_tag)) {
++            return Err(DecryptorError::InvalidFloe("FLOE header tag verification failed"));
++        }
++
++        let mut message_key = Zeroizing::new([0u8; MESSAGE_KEY_LEN]);
++        params
++            .kdf(key, &floe_iv, aad, &[MESSAGE_KEY_PURPOSE], message_key.as_mut())
++            .map_err(DecryptorError::InvalidFloe)?;
++
++        Ok(Self {
++            params,
++            message_key,
++            floe_iv,
++            aad: aad.to_vec(),
++            counter: 0,
++            done: false,
++            cached_dek: None,
++        })
++    }
++
++    fn segment_key(&mut self) -> Result<&LessSafeKey, &'static str> {
++        let masked = self.params.mask_segment_number(self.counter);
++        let needs_derive = match &self.cached_dek {
++            Some((cached_masked, _)) => *cached_masked != masked,
++            None => true,
++        };
++
++        if needs_derive {
++            let mut raw_dek = Zeroizing::new([0u8; KEY_LEN]);
++            let masked_be = masked.to_be_bytes();
++            self.params.kdf(
++                self.message_key.as_ref(),
++                &self.floe_iv,
++                &self.aad,
++                &[DEK_PURPOSE, &masked_be],
++                raw_dek.as_mut(),
++            )?;
++            let unbound =
++                UnboundKey::new(&AES_256_GCM, raw_dek.as_ref()).map_err(|_| "invalid FLOE DEK")?;
++            self.cached_dek = Some((masked, LessSafeKey::new(unbound)));
++        }
++
++        Ok(&self.cached_dek.as_ref().expect("DEK derived above").1)
++    }
++
++    /// Authenticate and decrypt a single FLOE segment in place.
++    ///
++    /// On success, returns the subslice range inside `segment` containing the
++    /// authenticated plaintext. On failure, zeroes `segment` and returns a
++    /// static error reason containing no key or content bytes.
++    pub(crate) fn decrypt_segment_in_place(
++        &mut self,
++        segment: &mut [u8],
++        is_last: bool,
++    ) -> Result<Range<usize>, &'static str> {
++        if self.done {
++            segment.zeroize();
++            return Err("FLOE decryptor already finished");
++        }
++
++        let len = segment.len();
++        if len < SEG_OVERHEAD {
++            segment.zeroize();
++            return Err("FLOE segment too short");
++        }
++
++        let marker = u32::from_be_bytes([segment[0], segment[1], segment[2], segment[3]]);
++
++        if is_last {
++            if len > self.params.enc_seg_len() {
++                segment.zeroize();
++                return Err("final FLOE segment exceeds configured segment length");
++            }
++            if u32::try_from(len).ok() != Some(marker) {
++                segment.zeroize();
++                return Err("invalid final FLOE segment length marker");
++            }
++            if self.counter >= MAX_SEGMENTS {
++                segment.zeroize();
++                return Err("FLOE segment counter overflow");
++            }
++        } else {
++            if len != self.params.enc_seg_len() {
++                segment.zeroize();
++                return Err("invalid non-final FLOE segment length");
++            }
++            if marker != u32::MAX {
++                segment.zeroize();
++                return Err("invalid non-final FLOE segment marker");
++            }
++            if self.counter >= MAX_SEGMENTS - 1 {
++                segment.zeroize();
++                return Err("FLOE segment counter overflow");
++            }
++        }
++
++        let mut aead_aad = [0u8; 9];
++        aead_aad[..8].copy_from_slice(&self.counter.to_be_bytes());
++        aead_aad[8] = u8::from(is_last);
++
++        let Ok(nonce) =
++            Nonce::try_assume_unique_for_key(&segment[MARKER_LEN..MARKER_LEN + NONCE_LEN])
++        else {
++            segment.zeroize();
++            return Err("invalid FLOE segment nonce length");
++        };
++
++        let key = match self.segment_key() {
++            Ok(key) => key,
++            Err(err) => {
++                segment.zeroize();
++                return Err(err);
++            }
++        };
++
++        let plain_start = MARKER_LEN + NONCE_LEN;
++        let plain_len =
++            match key.open_in_place(nonce, Aad::from(aead_aad), &mut segment[plain_start..]) {
++                Ok(plaintext) => plaintext.len(),
++                Err(_) => {
++                    segment.zeroize();
++                    return Err("FLOE segment authentication failed");
++                }
++            };
++
++        // Clear authentication tag bytes trailing the in-place plaintext.
++        segment[plain_start + plain_len..].zeroize();
++
++        self.counter += 1;
++        self.done = is_last;
++
++        Ok(plain_start..plain_start + plain_len)
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum StreamState {
++    Reading,
++    FinalDraining,
++    Finished,
++    Poisoned,
++}
++
++/// Bounded-memory streaming FLOE attachment decryptor implementing [`Read`].
++///
++/// Buffers at most one encrypted segment plus one lookahead byte
++/// (`ENC_SEG_LEN + 1` = 4097 bytes for MSC4571). Every segment is authenticated
++/// with AES-256-GCM before any byte of its plaintext is exposed, and the final
++/// segment plus optional SHA-256 body digest are verified before returning
++/// EOF.
++pub(crate) struct FloeAttachmentDecryptor<'a, R: Read> {
++    inner: &'a mut R,
++    core: FloeDecryptor,
++    sha: Option<(Sha256, [u8; 32])>,
++    seg_buf: Vec<u8>,
++    lookahead: Option<u8>,
++    plain_range: Range<usize>,
++    state: StreamState,
++}
++
++#[cfg(not(tarpaulin_include))]
++impl<R: Read> fmt::Debug for FloeAttachmentDecryptor<'_, R> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("FloeAttachmentDecryptor")
++            .field("core", &self.core)
++            .field("has_expected_hash", &self.sha.is_some())
++            .field("state", &self.state)
++            .finish_non_exhaustive()
++    }
++}
++
++impl<R: Read> Drop for FloeAttachmentDecryptor<'_, R> {
++    fn drop(&mut self) {
++        self.seg_buf.zeroize();
++        if let Some(byte) = &mut self.lookahead {
++            byte.zeroize();
++        }
++    }
++}
++
++impl<'a, R: Read + 'a> FloeAttachmentDecryptor<'a, R> {
++    pub(crate) fn from_media_info(
++        input: &'a mut R,
++        encryption_info: &EncryptedFileInfo,
++        hashes: &EncryptedFileHashes,
++    ) -> Result<Self, DecryptorError> {
++        let data = encryption_info.data();
++
++        let encoded_key = extract_required_string(
++            data.as_ref(),
++            "floe_key",
++            "missing floe_key",
++            "floe_key must be a string",
++        )?;
++        let encoded_header = extract_required_string(
++            data.as_ref(),
++            "floe_header",
++            "missing floe_header",
++            "floe_header must be a string",
++        )?;
++
++        let key = decode_strict_base64_array::<KEY_LEN>(
++            encoded_key,
++            "invalid floe_key base64 encoding",
++            "invalid floe_key length",
++        )?;
++        let header = decode_strict_base64_array::<HEADER_LEN>(
++            encoded_header,
++            "invalid floe_header base64 encoding",
++            "invalid floe_header length",
++        )?;
++
++        let expected_hash = match hashes.get(&EncryptedFileHashAlgorithm::Sha256) {
++            Some(EncryptedFileHash::Sha256(hash)) => Some(*hash.as_inner()),
++            Some(_) => return Err(DecryptorError::InvalidFloe("invalid SHA-256 hash entry")),
++            None => None,
++        };
++
++        Self::new_with_params(
++            input,
++            FloeParams::MSC4571,
++            key.as_ref(),
++            &[],
++            header.as_ref(),
++            expected_hash,
++        )
++    }
++
++    pub(crate) fn new_with_params(
++        input: &'a mut R,
++        params: FloeParams,
++        key: &[u8],
++        aad: &[u8],
++        header: &[u8],
++        expected_hash: Option<[u8; 32]>,
++    ) -> Result<Self, DecryptorError> {
++        let core = FloeDecryptor::new_with_params(params, key, aad, header)?;
++        let sha = expected_hash.map(|expected| (Sha256::default(), expected));
++        let seg_buf = vec![0u8; params.enc_seg_len() + 1];
++
++        Ok(Self {
++            inner: input,
++            core,
++            sha,
++            seg_buf,
++            lookahead: None,
++            plain_range: 0..0,
++            state: StreamState::Reading,
++        })
++    }
++
++    fn poison(&mut self) {
++        self.seg_buf.zeroize();
++        if let Some(byte) = &mut self.lookahead {
++            byte.zeroize();
++        }
++        self.lookahead = None;
++        self.plain_range = 0..0;
++        self.sha = None;
++        self.state = StreamState::Poisoned;
++    }
++
++    fn read_next_segment(&mut self) -> std::io::Result<()> {
++        let seg_len = self.core.params.enc_seg_len();
++        let start = if let Some(byte) = self.lookahead.take() {
++            self.seg_buf[0] = byte;
++            1
++        } else {
++            0
++        };
++
++        let (read_n, reached_eof) = read_up_to(self.inner, &mut self.seg_buf[start..seg_len + 1])?;
++        let total = start + read_n;
++
++        if total == 0 {
++            return Err(IoError::new(ErrorKind::UnexpectedEof, "empty FLOE ciphertext body"));
++        }
++
++        let (chunk_len, is_last) = if reached_eof {
++            debug_assert!(total <= seg_len);
++            (total, true)
++        } else {
++            debug_assert_eq!(total, seg_len + 1);
++            self.lookahead = Some(self.seg_buf[seg_len]);
++            (seg_len, false)
++        };
++
++        // Feed raw ciphertext into SHA-256 before in-place decryption overwrites it.
++        if let Some((sha, _)) = &mut self.sha {
++            sha.update(&self.seg_buf[..chunk_len]);
++        }
++
++        let plain_range = self
++            .core
++            .decrypt_segment_in_place(&mut self.seg_buf[..chunk_len], is_last)
++            .map_err(|msg| IoError::new(ErrorKind::InvalidData, msg))?;
++
++        if is_last {
++            if let Some((sha, expected)) = self.sha.take() {
++                let digest = sha.finalize();
++                if !bool::from(digest.as_slice().ct_eq(expected.as_slice())) {
++                    return Err(IoError::new(
++                        ErrorKind::InvalidData,
++                        "Hash mismatch while decrypting",
++                    ));
++                }
++            }
++
++            if plain_range.is_empty() {
++                self.seg_buf.zeroize();
++                self.plain_range = 0..0;
++                self.state = StreamState::Finished;
++            } else {
++                self.plain_range = plain_range;
++                self.state = StreamState::FinalDraining;
++            }
++        } else {
++            self.plain_range = plain_range;
++        }
++
++        Ok(())
++    }
++}
++
++impl<R: Read> Read for FloeAttachmentDecryptor<'_, R> {
++    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++        if self.state == StreamState::Poisoned {
++            return Err(IoError::other("FLOE attachment decryptor is in a failed state"));
++        }
++
++        if buf.is_empty() {
++            return Ok(0);
++        }
++
++        loop {
++            if self.plain_range.start < self.plain_range.end {
++                let available = self.plain_range.end - self.plain_range.start;
++                let to_copy = available.min(buf.len());
++                let src_end = self.plain_range.start + to_copy;
++                buf[..to_copy].copy_from_slice(&self.seg_buf[self.plain_range.start..src_end]);
++                self.plain_range.start = src_end;
++
++                if self.plain_range.is_empty() && self.state == StreamState::FinalDraining {
++                    self.seg_buf.zeroize();
++                    self.state = StreamState::Finished;
++                }
++
++                return Ok(to_copy);
++            }
++
++            match self.state {
++                StreamState::Finished => return Ok(0),
++                StreamState::FinalDraining => {
++                    self.seg_buf.zeroize();
++                    self.state = StreamState::Finished;
++                    return Ok(0);
++                }
++                StreamState::Poisoned => {
++                    return Err(IoError::other("FLOE attachment decryptor is in a failed state"));
++                }
++                StreamState::Reading => {
++                    if let Err(err) = self.read_next_segment() {
++                        self.poison();
++                        return Err(err);
++                    }
++                }
++            }
++        }
++    }
++}
++
++fn extract_required_string<'a>(
++    data: &'a serde_json::Map<String, serde_json::Value>,
++    field: &str,
++    missing_msg: &'static str,
++    type_msg: &'static str,
++) -> Result<&'a str, DecryptorError> {
++    match data.get(field) {
++        Some(serde_json::Value::String(value)) => Ok(value.as_str()),
++        Some(_) => Err(DecryptorError::InvalidFloe(type_msg)),
++        None => Err(DecryptorError::InvalidFloe(missing_msg)),
++    }
++}
++
++fn decode_strict_base64_array<const N: usize>(
++    encoded: &str,
++    invalid_b64_msg: &'static str,
++    invalid_len_msg: &'static str,
++) -> Result<Zeroizing<[u8; N]>, DecryptorError> {
++    if encoded.len() > MAX_BASE64_INPUT_LEN {
++        return Err(DecryptorError::InvalidFloe(invalid_len_msg));
++    }
++    // `vodozemac::base64_decode` uses standard base64 with trailing-bit
++    // rejection (`NO_PAD`), but accepts `=` padding; reject `=` explicitly so
++    // only strict unpadded standard base64 is accepted per MSC4571.
++    if encoded.as_bytes().contains(&b'=') {
++        return Err(DecryptorError::InvalidFloe(invalid_b64_msg));
++    }
++    let decoded = Zeroizing::new(
++        vodozemac::base64_decode(encoded)
++            .map_err(|_| DecryptorError::InvalidFloe(invalid_b64_msg))?,
++    );
++    let array: [u8; N] =
++        decoded.as_slice().try_into().map_err(|_| DecryptorError::InvalidFloe(invalid_len_msg))?;
++    Ok(Zeroizing::new(array))
++}
++
++fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<(usize, bool)> {
++    let mut total = 0;
++    while total < buf.len() {
++        match reader.read(&mut buf[total..]) {
++            Ok(0) => return Ok((total, true)),
++            Ok(n) => total += n,
++            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
++            Err(err) => return Err(err),
++        }
++    }
++    Ok((total, false))
++}
++
++#[cfg(test)]
++mod tests {
++    use std::io::{Cursor, Error as IoError, ErrorKind, Read};
++
++    use hmac::{Hmac, Mac as _};
++    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
++    use serde_json::json;
++    use sha2::{Digest, Sha256, Sha384};
++    use vodozemac::{base64_decode, base64_encode};
++
++    use super::*;
++    use crate::{AttachmentDecryptor, MediaEncryptionInfo};
++
++    // Public FLOE known-answer test vectors from
++    // https://github.com/Snowflake-Labs/floe-specification (Apache-2.0,
++    // Copyright Snowflake Inc.), generated by independent Go, C++, and Java
++    // reference implementations with key = [0; 32], aad = b"This is AAD".
++    const KAT_GO_64_CT: &str = "00000000004000000020b57c157a4855bdb2500cf55af49648e0fea0bfbac93407bc6b4fca9c471b018f869339a3eccec33fe43c2e124caadbf083e53390f9b2f1cd5d612cd50f2592affffffffff10bc888c8e6f0c6308feb9143a161347a94ac632e2381acb5f2fca4b554bc0a2eb47bfea26edda9ec26298b797ebda8571cb28e1d9ccb59687c2e78ffffffff829f847d58257efdd08766aebb6ada17795c39605acbc683928f2e7e822916147be7af0aa19f1d7e32b3d9038ee437dc566cf8980df2b85e9037a19d000000236ddde6266ddd8519ccb76228f4929eca37ca5c2df92a1b2004d615f191ad7d";
++    const KAT_GO_64_PT: &str = "b7f54726b914b689881ab315b032a633b452c1c59a43f430c1cc00a39d1a5eb4773dbc6b5f26255e0d3714694c9c9ffbfa8adb998aecbb0601a4cade83764b8b13ccaa";
++
++    const KAT_GO_ROTATION_CT: &str = "00000000002800000020610a063caa02c2dc556e770a48209279c8e50c9ed036c75318c4d49ac3f56c42fca17e47d1c4ff0a3ffdb011c09edf1a23d939f8bd9fe75f3855136049c63cacfffffffffcef546df28fc7832bb0a54d1cd3d7441134dc55d2626273a66b6049d5f9b7513f5ee67dfffffffff63eecd7ca42bc1fbddc08ded336741aba7eb620787e940b510d3bedb88026de49a15e2affffffff480fe016d8a3d3ce5001cbae97a24a39afba66575728fce3d1bc764aae2e6725adfa7c8dffffffffa595b5f465389875ad0e2819f9d77302de4a9f21d5479f3d618b5f94c83d61ca173a56faffffffffc8a81a1686ee058082ce79da0b749fb598fcb94eff598f45935f3c7401ddc89d4d10a686ffffffffe8c16f5df03c2de4fbbf6148865af82f8fd0a997211d332671ba5bd5fe52192deb913210ffffffff8772fe21691f21c16316d39f1434c568aa5e7f907723079d18abc7e9badc7704031aa4acffffffff53617a2d9306fe824c7eebd6f4bd4f14ce53821b9cfd5bd18c26d72e528219a1f4f21df1ffffffff08aea31e3dbf99daf7641702522e66892d8e6ad4feb966285cdfe2cdbcb9408f27ccf0fdffffffff8233aa972c0ea26937e93d66be01ccd001ce5a418ab97feeac6660cbef42c9cb51e9247300000023c10574a601b813286915cb7cbe536c736be345830006e66e79ba4cde058e58";
++    const KAT_GO_ROTATION_PT: &str = "baec5a3d05e96837d3672de18881ddf7454528cf2c8e604dc09e5e08c3233bba59f8c0359db60547ef988903e36bcc80dce0f693c04c757a664e030246b15bccf6309663d5264d22654b0f86616d6c4c6611fa";
++
++    const KAT_CPP_ROTATION_CT: &str = "00000000002800000020E8EA6A4346648779D21A18109D5671AFBAC8CD123D7B9B5AAFAAC1C05D399C8278038BE78C77A6ADAD7361D73983254EA4E2F32FC37AB97E25D10AC4AE53A704FFFFFFFFB43DA3E3D1543D9676220E71BABA14622FF32ACEC1C06ABEB05E0AA1B7BDF78BFB6C2B1FFFFFFFFFB99D1F34291AA2D18B92B22A0A989FA976DE41180961C4E73DCD108F02BA8C257966D972FFFFFFFFBD16EE95BF046568723647C65A9A40E61FA3EE71556DF75000A83E73F224AA6A6D78EFAEFFFFFFFF8C9D9A60C44D735AB76C1AA1E00B58668D42C916E5BB230AC0EBFBE957CF94881173DD88FFFFFFFF25E0927E8A44CDCD4E82B14CE7A3C844A750FEA545F8D30ECF8C61F063A7E43658C0F507FFFFFFFF198EF8CBB7B30F32BAC492A88ABF1D569F84B683EC403A68CA932C436C275BB904F514BAFFFFFFFFA7C7DBE1FAE9A2A317E1370C00553D9E5A44BA6C3770E055065E50ACE6D1386005CBFD33FFFFFFFF7C9E12E5B4CA3E60C7F25F363AD39F40D2595875DB378A97CA846E359E85503AF4FF8DA8FFFFFFFF6FCE493DAE4E39F011D0880FCA124BD5B0939C31CF434AF9736E646A227E05BE55D4AC11FFFFFFFFDFFAB8054C39EB056A87DF19C4D5CAEE8F7E2914C93E097EA5BE753BE5FBEBF27CBF0FF10000002393F12B4662FD40164B135DF9317BFDD177ACC439F10A0C5E4DE0365D029FF9";
++    const KAT_CPP_ROTATION_PT: &str = "71444E9093E66A14AF70396E5446CE0E987F5477759627A0F45F36A9D811C6BCB1C07243E3ED2294657FDF9270775FCFE7D3DC6B529D99AA12969556FED5226A35CB54C8EBFF2FEF7721C81AB732E65FFDBA4E";
++
++    const KAT_JAVA_LAST_SEG_ALIGNED_CT: &str = "00000000002800000020ea1abfaa4f4aeb96c152ae87eace05f91ad5e1a7f4bec7dc92b79e6ea9d925cd29315fb4c1c3034c71162de9eede6095147a37171b78d0316f25d0124a04d8deffffffffa3b026ca128af0b79bafb550f9d298864fc5a413355c17d822e0acf6a78b6ae25b5df56600000028a34316dedf6ccc1a96d6de3e1d612b36b43a025b429dc539b96ca79bca0eb4ab0d3b0412";
++    const KAT_JAVA_LAST_SEG_ALIGNED_PT: &str = "935e679e8deaeecc300777f90606d92c";
++
++    const KAT_JAVA_LAST_SEG_EMPTY_CT: &str = "00000000002800000020e4fd1738289ec2a831a32ff254bc176033f565de7f15928355b3a8bb4694a67b3e5dbb9e3bb6608743b2451f6fd129a31d83b455a67eaf11be3b882dd8d3b10fffffffff1fdfeebb9f3d2c4af5f556e481d8c73c8ad1286a4a2cf73580f5eef7cd20922b5c430ddbffffffff777bc2da2eb1d497f77657cc4eb211fa9c5280b1f0cab8d6c9c34a81c37140079c3d5cb1000000201832f5ffdd0e8529483ee8032c2fcd25779ddf459dcdd57fb3ba8d80";
++    const KAT_JAVA_LAST_SEG_EMPTY_PT: &str = "b83fb512012054a0195ff30074ebd4a8";
++
++    fn decode_hex(s: &str) -> Vec<u8> {
++        let s = s.trim();
++        assert_eq!(s.len() % 2, 0);
++        (0..s.len())
++            .step_by(2)
++            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("valid hex"))
++            .collect()
++    }
++
++    fn encrypt_synthetic(
++        key: &[u8; KEY_LEN],
++        iv: &[u8; IV_LEN],
++        plaintext: &[u8],
++        append_empty_final_if_aligned: bool,
++    ) -> (Vec<u8>, Vec<u8>) {
++        let params = FloeParams::MSC4571;
++        let mut header = Vec::with_capacity(HEADER_LEN);
++        header.extend_from_slice(&params.encoded());
++        header.extend_from_slice(iv);
++
++        let mut header_tag = [0u8; HEADER_TAG_LEN];
++        params.kdf(key, iv, &[], &[HEADER_TAG_PURPOSE], &mut header_tag).unwrap();
++        header.extend_from_slice(&header_tag);
++
++        let mut message_key = [0u8; MESSAGE_KEY_LEN];
++        params.kdf(key, iv, &[], &[MESSAGE_KEY_PURPOSE], &mut message_key).unwrap();
++
++        let pt_seg_len = params.enc_seg_len() - SEG_OVERHEAD;
++        let mut chunks: Vec<&[u8]> = plaintext.chunks(pt_seg_len).collect();
++        if chunks.is_empty()
++            || (append_empty_final_if_aligned && plaintext.len().is_multiple_of(pt_seg_len))
++        {
++            chunks.push(&[]);
++        }
++
++        let mut body = Vec::new();
++        for (idx, chunk) in chunks.iter().enumerate() {
++            let counter = idx as u64;
++            let is_last = idx + 1 == chunks.len();
++            let masked = params.mask_segment_number(counter);
++
++            let mut raw_dek = [0u8; KEY_LEN];
++            params
++                .kdf(&message_key, iv, &[], &[DEK_PURPOSE, &masked.to_be_bytes()], &mut raw_dek)
++                .unwrap();
++            let aead_key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &raw_dek).unwrap());
++
++            let mut nonce_bytes = [0u8; NONCE_LEN];
++            nonce_bytes[4..].copy_from_slice(&counter.to_be_bytes());
++            let nonce = Nonce::assume_unique_for_key(nonce_bytes);
++
++            let mut aead_aad = [0u8; 9];
++            aead_aad[..8].copy_from_slice(&counter.to_be_bytes());
++            aead_aad[8] = u8::from(is_last);
++
++            let mut in_out = chunk.to_vec();
++            aead_key.seal_in_place_append_tag(nonce, Aad::from(aead_aad), &mut in_out).unwrap();
++
++            let seg_len = MARKER_LEN + NONCE_LEN + in_out.len();
++            let marker = if is_last { seg_len as u32 } else { u32::MAX };
++            body.extend_from_slice(&marker.to_be_bytes());
++            body.extend_from_slice(&nonce_bytes);
++            body.extend_from_slice(&in_out);
++        }
++
++        (header, body)
++    }
++
++    fn make_floe_info(
++        key: &[u8],
++        header: &[u8],
++        body_for_hash: Option<&[u8]>,
++    ) -> MediaEncryptionInfo {
++        let mut obj = serde_json::Map::new();
++        obj.insert("v".to_owned(), json!(VERSION));
++        obj.insert("floe_key".to_owned(), json!(base64_encode(key)));
++        obj.insert("floe_header".to_owned(), json!(base64_encode(header)));
++        if let Some(body) = body_for_hash {
++            let digest = Sha256::digest(body);
++            obj.insert("hashes".to_owned(), json!({ "sha256": base64_encode(digest) }));
++        }
++        serde_json::from_value(serde_json::Value::Object(obj)).unwrap()
++    }
++
++    fn read_in_chunks<R: Read>(reader: &mut R, chunk_size: usize) -> std::io::Result<Vec<u8>> {
++        let mut out = Vec::new();
++        let mut buf = vec![0u8; chunk_size];
++        loop {
++            let n = reader.read(&mut buf)?;
++            if n == 0 {
++                break;
++            }
++            out.extend_from_slice(&buf[..n]);
++        }
++        Ok(out)
++    }
++
++    /// Underlying `Read` that yields tiny slices and injects
++    /// `ErrorKind::Interrupted` errors to exercise streaming retry logic.
++    struct ChoppyReader<'a> {
++        data: &'a [u8],
++        pos: usize,
++        step: usize,
++        interrupt_every: usize,
++        calls: usize,
++    }
++
++    impl<'a> ChoppyReader<'a> {
++        fn new(data: &'a [u8], step: usize, interrupt_every: usize) -> Self {
++            Self { data, pos: 0, step, interrupt_every, calls: 0 }
++        }
++    }
++
++    impl Read for ChoppyReader<'_> {
++        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++            self.calls += 1;
++            if self.interrupt_every > 0 && self.calls.is_multiple_of(self.interrupt_every) {
++                return Err(IoError::new(ErrorKind::Interrupted, "simulated EINTR"));
++            }
++            if self.pos >= self.data.len() {
++                return Ok(0);
++            }
++            let n = self.step.min(buf.len()).min(self.data.len() - self.pos);
++            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
++            self.pos += n;
++            Ok(n)
++        }
++    }
++
++    struct FailingReader {
++        prefix: Vec<u8>,
++        pos: usize,
++    }
++
++    impl Read for FailingReader {
++        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++            if self.pos < self.prefix.len() {
++                let n = buf.len().min(self.prefix.len() - self.pos);
++                buf[..n].copy_from_slice(&self.prefix[self.pos..self.pos + n]);
++                self.pos += n;
++                Ok(n)
++            } else {
++                Err(IoError::new(ErrorKind::BrokenPipe, "simulated transport failure"))
++            }
++        }
++    }
++
++    fn verify_kat(params: FloeParams, ct_hex: &str, pt_hex: &str) {
++        let ct = decode_hex(ct_hex);
++        let expected_pt = decode_hex(pt_hex);
++        let (header, body) = ct.split_at(HEADER_LEN);
++        let sha256: [u8; 32] = Sha256::digest(body).into();
++
++        for chunk_size in [1, 7, 32, 64, 4096] {
++            let mut reader = ChoppyReader::new(body, 3, 5);
++            let mut dec = FloeAttachmentDecryptor::new_with_params(
++                &mut reader,
++                params,
++                &[0u8; KEY_LEN],
++                b"This is AAD",
++                header,
++                Some(sha256),
++            )
++            .expect("valid KAT header");
++            let actual = read_in_chunks(&mut dec, chunk_size).expect("KAT stream decrypts");
++            assert_eq!(actual, expected_pt);
++            // Repeated EOF stays Ok(0).
++            let mut tail = [0u8; 16];
++            assert_eq!(dec.read(&mut tail).unwrap(), 0);
++            assert_eq!(dec.read(&mut tail).unwrap(), 0);
++        }
++    }
++
++    #[test]
++    fn kdf_matches_rustcrypto_hmac_sha384() {
++        let params = FloeParams::MSC4571;
++        let iv = [0x42u8; IV_LEN];
++        let aad = b"sample-aad";
++
++        // Test both 32-byte FLOE key and 48-byte message key (1-block HKDF-Expand).
++        for prk in [&[0x11u8; 32][..], &[0x22u8; 48][..]] {
++            for out_len in [32usize, 48usize] {
++                let mut ring_out = vec![0u8; out_len];
++                params.kdf(prk, &iv, aad, &[b"DEK:", &42u64.to_be_bytes()], &mut ring_out).unwrap();
++
++                let mut mac = <Hmac<Sha384> as hmac::KeyInit>::new_from_slice(prk).unwrap();
++                mac.update(&params.encoded());
++                mac.update(&iv);
++                mac.update(b"DEK:");
++                mac.update(&42u64.to_be_bytes());
++                mac.update(aad);
++                mac.update(&[1u8]);
++                let expected = mac.finalize().into_bytes();
++
++                assert_eq!(ring_out.as_slice(), &expected[..out_len]);
++            }
++        }
++    }
++
++    #[test]
++    fn snowflake_public_kats_inline() {
++        verify_kat(FloeParams { enc_seg_len: 64, rotation_mask: 20 }, KAT_GO_64_CT, KAT_GO_64_PT);
++        verify_kat(
++            FloeParams { enc_seg_len: 40, rotation_mask: 2 },
++            KAT_GO_ROTATION_CT,
++            KAT_GO_ROTATION_PT,
++        );
++        verify_kat(
++            FloeParams { enc_seg_len: 40, rotation_mask: 2 },
++            KAT_CPP_ROTATION_CT,
++            KAT_CPP_ROTATION_PT,
++        );
++        verify_kat(
++            FloeParams { enc_seg_len: 40, rotation_mask: 20 },
++            KAT_JAVA_LAST_SEG_ALIGNED_CT,
++            KAT_JAVA_LAST_SEG_ALIGNED_PT,
++        );
++        verify_kat(
++            FloeParams { enc_seg_len: 40, rotation_mask: 20 },
++            KAT_JAVA_LAST_SEG_EMPTY_CT,
++            KAT_JAVA_LAST_SEG_EMPTY_PT,
++        );
++    }
++
++    #[test]
++    fn external_snowflake_4k_kats_when_configured() {
++        let Ok(kat_dir) = std::env::var("FLOE_KATS_DIR") else {
++            return;
++        };
++        let dir = std::path::Path::new(&kat_dir);
++        let cases = [
++            ("go_GCM256_IV256_4K", FloeParams::MSC4571),
++            ("rust_GCM256_IV256_4K", FloeParams::MSC4571),
++            ("go_GCM256_IV256_64", FloeParams { enc_seg_len: 64, rotation_mask: 20 }),
++            ("go_rotation", FloeParams { enc_seg_len: 40, rotation_mask: 2 }),
++            ("cpp_rotation", FloeParams { enc_seg_len: 40, rotation_mask: 2 }),
++            ("java_lastSegAligned", FloeParams { enc_seg_len: 40, rotation_mask: 20 }),
++            ("java_lastSegEmpty", FloeParams { enc_seg_len: 40, rotation_mask: 20 }),
++        ];
++        for (name, params) in cases {
++            let ct_hex =
++                std::fs::read_to_string(dir.join(format!("{name}_ct.txt"))).expect("read ct KAT");
++            let pt_hex =
++                std::fs::read_to_string(dir.join(format!("{name}_pt.txt"))).expect("read pt KAT");
++            verify_kat(params, &ct_hex, &pt_hex);
++        }
++    }
++
++    #[test]
++    fn external_msc4571_go_vectors_when_configured() {
++        let Ok(path) = std::env::var("FLOE_MSC4571_VECTORS") else {
++            return;
++        };
++        let raw = std::fs::read_to_string(path).expect("read MSC4571 Go vectors");
++        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid vectors JSON");
++        let vectors = parsed["vectors"].as_array().expect("vectors array");
++        assert!(!vectors.is_empty());
++
++        for vec in vectors {
++            let name = vec["name"].as_str().unwrap();
++            let floe_key = vec["floe_key"].as_str().unwrap();
++            let floe_header = vec["floe_header"].as_str().unwrap();
++            let sha256 = vec["sha256"].as_str().unwrap();
++            let body = base64_decode(vec["body_base64"].as_str().unwrap()).unwrap();
++            let expected_pt = base64_decode(vec["plaintext_base64"].as_str().unwrap()).unwrap();
++
++            // With hash
++            let info_with_hash: MediaEncryptionInfo = serde_json::from_value(json!({
++                "v": VERSION,
++                "floe_key": floe_key,
++                "floe_header": floe_header,
++                "hashes": { "sha256": sha256 }
++            }))
++            .unwrap();
++            let mut cursor = Cursor::new(body.as_slice());
++            let mut dec = AttachmentDecryptor::new(&mut cursor, info_with_hash)
++                .unwrap_or_else(|e| panic!("vector {name} with hash init failed: {e}"));
++            let mut out = Vec::new();
++            dec.read_to_end(&mut out)
++                .unwrap_or_else(|e| panic!("vector {name} with hash read failed: {e}"));
++            assert_eq!(out, expected_pt, "vector {name} with hash mismatch");
++
++            // Without hash
++            let info_no_hash: MediaEncryptionInfo = serde_json::from_value(json!({
++                "v": VERSION,
++                "floe_key": floe_key,
++                "floe_header": floe_header
++            }))
++            .unwrap();
++            let mut choppy = ChoppyReader::new(&body, 17, 7);
++            let mut dec = AttachmentDecryptor::new(&mut choppy, info_no_hash)
++                .unwrap_or_else(|e| panic!("vector {name} without hash init failed: {e}"));
++            let out = read_in_chunks(&mut dec, 13)
++                .unwrap_or_else(|e| panic!("vector {name} without hash read failed: {e}"));
++            assert_eq!(out, expected_pt, "vector {name} without hash mismatch");
++        }
++    }
++
++    #[test]
++    fn msc4571_spec_example_header_and_mautrix_go_inline_vectors() {
++        // MSC4571 proposal example header + key (empty AAD).
++        let spec_info: MediaEncryptionInfo = serde_json::from_value(json!({
++            "v": VERSION,
++            "floe_key": "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0",
++            "floe_header": "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E",
++            "hashes": {
++                "sha256": "Yb1ZnFrVyRHQYKz4MIRyJG9vFIrjdCrBGCXR9wBmlLo"
++            }
++        }))
++        .unwrap();
++        let mut empty_cursor = Cursor::new(Vec::<u8>::new());
++        AttachmentDecryptor::new(&mut empty_cursor, spec_info)
++            .expect("MSC4571 example header must authenticate");
++
++        // Independent mautrix/go/crypto/floe-generated MSC4571 vectors (empty,
++        // 1-byte, and 27-byte).
++        let go_vectors = [
++            (
++                "KjdEUV5reIWSn6y5xtPg7foHFCEuO0hVYm98iZajsL0",
++                "AAAAABAAAAAAIPoK2hkCfEiyBZ/vsG34AhW3LLZHWhR6+ig8z2Y4C3nAC5DbKXSF05CSovkZJJzjjLxrHHGSs04lPvk0udluJp8",
++                "rmoNEaR2sSvEoXoJrkMaiN3HfO6dff9l63ai77T5gdA",
++                "AAAAIGjfCm/hf149RWIBn3HaRuASp/3pzJtvbE8aNE4",
++                &b""[..],
++            ),
++            (
++                "T1xpdoOQnaq3xNHe6/gFEh8sOUZTYG16h5ShrrvI1eI",
++                "AAAAABAAAAAAIIYHMZTcReq/9nUP7qenzPiDktrW/fH2LpKwXu/sxU2RG7HTWE/B1LGgT6WJmI8jRIZQU0p/76Djt4PXntbW9lI",
++                "dXQ/WRmJyAhndV0DtdKaLou8RDdstVBCo/w8qhbnjxg",
++                "AAAAIWla4cGlpLfN649JoX/Zh5IyJA5ne8B+SWttTAUI",
++                &[0x42u8][..],
++            ),
++            (
++                "dIGOm6i1ws/c6fYDEB0qN0RRXmt4hZKfrLnG0+Dt+gc",
++                "AAAAABAAAAAAIAYmsp2cA/qibMuSDyLzaLaAKkBBtqvRb0SlnGlFJb9lWlCzYbgS65uBO3ptkIvhYMK6Shoy9yIAMljy+6xxeZk",
++                "xMSoRlkJCwd2e8WbhwT3PuNjka7GjOD6eAyddnjEzr0",
++                "AAAAOz8daLFeQHOXcZ9a2H+XFcz0bI8a2FowS0uDbJsCC0lBTtwOIngkHMCZv9fOg+yNWMLWGHBy9Ws",
++                b"It's a secret to everybody!",
++            ),
++        ];
++
++        for (key, header, sha256, body_b64, expected_pt) in go_vectors {
++            let body = base64_decode(body_b64).unwrap();
++            for with_hash in [true, false] {
++                let value = if with_hash {
++                    json!({
++                        "v": VERSION,
++                        "floe_key": key,
++                        "floe_header": header,
++                        "hashes": { "sha256": sha256 }
++                    })
++                } else {
++                    json!({
++                        "v": VERSION,
++                        "floe_key": key,
++                        "floe_header": header
++                    })
++                };
++                let info: MediaEncryptionInfo = serde_json::from_value(value).unwrap();
++                let mut cursor = Cursor::new(body.as_slice());
++                let mut dec = AttachmentDecryptor::new(&mut cursor, info).unwrap();
++                let mut actual = Vec::new();
++                dec.read_to_end(&mut actual).unwrap();
++                assert_eq!(actual, expected_pt);
++            }
++        }
++    }
++
++    #[test]
++    fn boundaries_chunk_sizes_empty_reads_and_repeated_eof() {
++        let pt_seg = FloeParams::MSC4571.enc_seg_len() - SEG_OVERHEAD; // 4064
++        let pattern: Vec<u8> = (0..10_000u32).map(|i| ((i * 73 + 19) & 0xff) as u8).collect();
++        let key = [0x33u8; KEY_LEN];
++        let iv = [0x55u8; IV_LEN];
++
++        let scenarios = [
++            (0usize, false),
++            (1, false),
++            (27, false),
++            (pt_seg - 1, false),
++            (pt_seg, false),     // exact boundary, full final segment
++            (pt_seg, true),      // exact boundary + empty final segment
++            (pt_seg + 1, false), // 2 segments
++            (pt_seg * 2, false), // 2 full segments
++            (pt_seg * 2, true),  // 2 full segments + empty final segment
++            (10_000, false),     // 3 segments
++        ];
++
++        for (len, append_empty_final) in scenarios {
++            let plain = &pattern[..len];
++            let (header, body) = encrypt_synthetic(&key, &iv, plain, append_empty_final);
++
++            for with_hash in [true, false] {
++                for chunk_size in [1, 7, 1000, pt_seg - 1, pt_seg, pt_seg + 1, 4096, 16384] {
++                    let info = make_floe_info(&key, &header, with_hash.then_some(body.as_slice()));
++                    let mut reader = ChoppyReader::new(&body, 997, 11);
++                    let mut dec = AttachmentDecryptor::new(&mut reader, info).unwrap();
++
++                    // Zero-length read before reading any bytes must be a no-op.
++                    assert_eq!(dec.read(&mut []).unwrap(), 0);
++
++                    let mut out = Vec::new();
++                    let mut buf = vec![0u8; chunk_size];
++                    loop {
++                        let n = dec.read(&mut buf).unwrap();
++                        if n == 0 {
++                            break;
++                        }
++                        out.extend_from_slice(&buf[..n]);
++                        // Zero-length read mid-stream must be a no-op.
++                        assert_eq!(dec.read(&mut []).unwrap(), 0);
++                    }
++                    assert_eq!(
++                        out, plain,
++                        "len={len} empty_final={append_empty_final} chunk={chunk_size}"
++                    );
++
++                    // Zero-length read and repeated EOF calls after completion must stay Ok(0).
++                    assert_eq!(dec.read(&mut []).unwrap(), 0);
++                    assert_eq!(dec.read(&mut buf).unwrap(), 0);
++                    assert_eq!(dec.read(&mut buf).unwrap(), 0);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn rejects_invalid_metadata_base64_sizes_params_and_header_tag() {
++        let key = [0x12u8; KEY_LEN];
++        let iv = [0x34u8; IV_LEN];
++        let (header, _body) = encrypt_synthetic(&key, &iv, b"hello", false);
++        let key_b64 = base64_encode(key);
++        let header_b64 = base64_encode(&header);
++
++        let expect_new_err = |value: serde_json::Value, check_unknown: bool| {
++            let info: MediaEncryptionInfo = serde_json::from_value(value).unwrap();
++            let mut cursor = Cursor::new(Vec::<u8>::new());
++            let err = AttachmentDecryptor::new(&mut cursor, info).unwrap_err();
++            if check_unknown {
++                assert!(matches!(err, DecryptorError::UnknownVersion), "got {err:?}");
++            } else {
++                assert!(matches!(err, DecryptorError::InvalidFloe(_)), "got {err:?}");
++            }
++            err
++        };
++
++        // Unknown versions rejected with UnknownVersion.
++        expect_new_err(
++            json!({
++                "v": "v3",
++                "floe_key": key_b64,
++                "floe_header": header_b64,
++                "hashes": {}
++            }),
++            true,
++        );
++
++        // Missing or non-string fields.
++        expect_new_err(json!({ "v": VERSION, "floe_header": header_b64 }), false);
++        expect_new_err(json!({ "v": VERSION, "floe_key": key_b64 }), false);
++        expect_new_err(json!({ "v": VERSION, "floe_key": 123, "floe_header": header_b64 }), false);
++        expect_new_err(json!({ "v": VERSION, "floe_key": key_b64, "floe_header": null }), false);
++
++        // Strict base64: padded, URL-safe, whitespace, non-canonical trailing bits.
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": format!("{key_b64}="), "floe_header": header_b64 }),
++            false,
++        );
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": format!("{header_b64}=") }),
++            false,
++        );
++        // Key with '+' / '/' replaced by URL-safe '-' / '_' must fail.
++        let std_key_with_plus_slash = "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0";
++        let url_safe_key = std_key_with_plus_slash.replace('+', "-").replace('/', "_");
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": url_safe_key, "floe_header": header_b64 }),
++            false,
++        );
++        // Whitespace in base64 must fail.
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": format!(" {key_b64}"), "floe_header": header_b64 }),
++            false,
++        );
++        // Non-canonical trailing bits in last base64 symbol of a 32-byte key:
++        // 32 bytes = 256 bits -> 43 chars * 6 = 258 bits; all-zero key ends in
++        // 'A' (0b000000), so replacing the last symbol with 'B' (0b000001) sets
++        // an unused trailing bit and must be rejected.
++        let non_canonical_key = format!("{}B", "A".repeat(42));
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": non_canonical_key, "floe_header": header_b64 }),
++            false,
++        );
++        // Same for 74-byte header (592 bits -> 99 chars * 6 = 594 bits, 2 unused trailing bits).
++        let non_canonical_header = format!("{}B", "A".repeat(98));
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": non_canonical_header }),
++            false,
++        );
++        // Empty and oversized base64 strings rejected cleanly.
++        expect_new_err(json!({ "v": VERSION, "floe_key": "", "floe_header": header_b64 }), false);
++        expect_new_err(json!({ "v": VERSION, "floe_key": key_b64, "floe_header": "" }), false);
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": "A".repeat(2048), "floe_header": header_b64 }),
++            false,
++        );
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": "A".repeat(2048) }),
++            false,
++        );
++
++        // Validly-tagged header for a non-MSC4571 segment length (1 MiB) must still be rejected.
++        let params_1m = FloeParams { enc_seg_len: 1024 * 1024, rotation_mask: 20 };
++        let mut header_1m = Vec::with_capacity(HEADER_LEN);
++        header_1m.extend_from_slice(&params_1m.encoded());
++        header_1m.extend_from_slice(&iv);
++        let mut tag_1m = [0u8; HEADER_TAG_LEN];
++        params_1m.kdf(&key, &iv, &[], &[HEADER_TAG_PURPOSE], &mut tag_1m).unwrap();
++        header_1m.extend_from_slice(&tag_1m);
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": base64_encode(&header_1m) }),
++            false,
++        );
++
++        // Wrong decoded sizes.
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": base64_encode([0u8; 31]), "floe_header": header_b64 }),
++            false,
++        );
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": base64_encode([0u8; 33]), "floe_header": header_b64 }),
++            false,
++        );
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": base64_encode(&header[..73]) }),
++            false,
++        );
++        let mut long_header = header.clone();
++        long_header.push(0);
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": base64_encode(&long_header) }),
++            false,
++        );
++
++        // Wrong key (valid 32 bytes, tag mismatch).
++        let mut wrong_key = key;
++        wrong_key[0] ^= 0x01;
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": base64_encode(wrong_key), "floe_header": header_b64 }),
++            false,
++        );
++
++        // Tampered header tag / IV.
++        let mut bad_tag_header = header.clone();
++        bad_tag_header[HEADER_LEN - 1] ^= 0x80;
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": base64_encode(&bad_tag_header) }),
++            false,
++        );
++        let mut bad_iv_header = header.clone();
++        bad_iv_header[PARAM_ENCODE_LEN] ^= 0x01;
++        expect_new_err(
++            json!({ "v": VERSION, "floe_key": key_b64, "floe_header": base64_encode(&bad_iv_header) }),
++            false,
++        );
++
++        // Unsupported header parameters: bad AEAD id, KDF id, seg len, IV len.
++        for (byte_idx, new_val) in [(0usize, 1u8), (1, 1), (4, 0x04), (5, 0x40), (9, 16)] {
++            let mut bad_params_header = header.clone();
++            bad_params_header[byte_idx] = new_val;
++            expect_new_err(
++                json!({ "v": VERSION, "floe_key": key_b64, "floe_header": base64_encode(&bad_params_header) }),
++                false,
++            );
++        }
++    }
++
++    #[test]
++    fn rejects_tampering_truncation_trailing_hash_mismatch_and_stays_poisoned() {
++        let key = [0x77u8; KEY_LEN];
++        let iv = [0x88u8; IV_LEN];
++        let pt_seg = FloeParams::MSC4571.enc_seg_len() - SEG_OVERHEAD; // 4064
++        let plain: Vec<u8> = (0..(pt_seg * 2 + 100)).map(|i| (i & 0xff) as u8).collect();
++        let (header, body) = encrypt_synthetic(&key, &iv, &plain, false);
++        assert_eq!(body.len(), 4096 * 2 + 100 + SEG_OVERHEAD);
++
++        let assert_fails_and_poisons = |corrupt_body: &[u8], body_for_hash: Option<&[u8]>| {
++            let info = make_floe_info(&key, &header, body_for_hash);
++            let mut cursor = Cursor::new(corrupt_body);
++            let mut dec = AttachmentDecryptor::new(&mut cursor, info).unwrap();
++            let mut out = Vec::new();
++            assert!(dec.read_to_end(&mut out).is_err());
++
++            // Poisoned reader must remain terminal for both non-empty and empty reads.
++            let mut probe = [0u8; 16];
++            assert!(dec.read(&mut probe).is_err());
++            assert!(dec.read(&mut []).is_err());
++        };
++
++        // 1. Empty ciphertext body.
++        assert_fails_and_poisons(&[], None);
++
++        // 2. Too-short bodies (<4 bytes, 31 bytes).
++        assert_fails_and_poisons(&body[..3], None);
++        assert_fails_and_poisons(&body[..31], None);
++
++        // 3. Missing final segment (truncated cleanly at 4096 and 8192).
++        assert_fails_and_poisons(&body[..4096], None);
++        assert_fails_and_poisons(&body[..8192], None);
++
++        // 4. Truncated mid-segment.
++        assert_fails_and_poisons(&body[..2000], None);
++        assert_fails_and_poisons(&body[..4097], None);
++        assert_fails_and_poisons(&body[..body.len() - 1], None);
++
++        // 5. Trailing bytes after short final segment (+1, +10, +5000).
++        for extra in [1usize, 10, 5000] {
++            let mut trailing = body.clone();
++            trailing.extend(std::iter::repeat_n(0xAAu8, extra));
++            assert_fails_and_poisons(&trailing, None);
++        }
++
++        // 6. Trailing bytes after exact 4096-byte final segment (+1, +4096).
++        let (exact_header, exact_body) = encrypt_synthetic(&key, &iv, &plain[..pt_seg], false);
++        assert_eq!(exact_body.len(), 4096);
++        for extra in [1usize, 4096] {
++            let mut trailing = exact_body.clone();
++            trailing.extend(std::iter::repeat_n(0xBBu8, extra));
++            let info = make_floe_info(&key, &exact_header, None);
++            let mut cursor = Cursor::new(trailing.as_slice());
++            let mut dec = AttachmentDecryptor::new(&mut cursor, info).unwrap();
++            let mut out = Vec::new();
++            assert!(dec.read_to_end(&mut out).is_err());
++            assert!(out.is_empty(), "trailing bytes must reject before emitting final segment");
++            assert!(dec.read(&mut [0u8; 8]).is_err());
++        }
++
++        // 7. Tampered bytes in marker, nonce, ciphertext, tag (first & final segments).
++        for pos in [0, 4, 20, 4095, 4096, 4100, body.len() - 1] {
++            let mut tampered = body.clone();
++            tampered[pos] ^= 0x01;
++            assert_fails_and_poisons(&tampered, None);
++        }
++
++        // 8. Swapped segments (segment 1 moved to position 0).
++        let mut swapped = Vec::with_capacity(body.len());
++        swapped.extend_from_slice(&body[4096..8192]);
++        swapped.extend_from_slice(&body[..4096]);
++        swapped.extend_from_slice(&body[8192..]);
++        assert_fails_and_poisons(&swapped, None);
++
++        // 9. Duplicated segment 0 at position 1.
++        let mut duplicated = Vec::with_capacity(body.len());
++        duplicated.extend_from_slice(&body[..4096]);
++        duplicated.extend_from_slice(&body[..4096]);
++        duplicated.extend_from_slice(&body[8192..]);
++        assert_fails_and_poisons(&duplicated, None);
++
++        // 10. Non-final segment marker rewritten as final (4096) and truncated:
++        // fails AAD final-flag authentication (0x01 vs 0x00).
++        let mut forged_final = body[..4096].to_vec();
++        forged_final[..4].copy_from_slice(&4096u32.to_be_bytes());
++        assert_fails_and_poisons(&forged_final, None);
++
++        // 11. Final segment marker rewritten as non-final (0xFFFFFFFF) + extra bytes:
++        // fails AAD final-flag authentication (0x00 vs 0x01).
++        let mut forged_non_final = exact_body;
++        forged_non_final[..4].copy_from_slice(&u32::MAX.to_be_bytes());
++        forged_non_final.extend_from_slice(&[0u8; 64]);
++        let info = make_floe_info(&key, &exact_header, None);
++        let mut cursor = Cursor::new(forged_non_final.as_slice());
++        let mut dec = AttachmentDecryptor::new(&mut cursor, info).unwrap();
++        let mut out = Vec::new();
++        assert!(dec.read_to_end(&mut out).is_err());
++        assert!(out.is_empty());
++
++        // 12. Valid ciphertext with wrong SHA-256 hash.
++        assert_fails_and_poisons(&body, Some(b"wrong hash body"));
++
++        // Single-segment file with wrong SHA-256 must emit ZERO bytes.
++        let (single_header, single_body) = encrypt_synthetic(&key, &iv, b"top secret", false);
++        let bad_hash_info = make_floe_info(&key, &single_header, Some(b"different"));
++        let mut cursor = Cursor::new(single_body.as_slice());
++        let mut dec = AttachmentDecryptor::new(&mut cursor, bad_hash_info).unwrap();
++        let mut out = Vec::new();
++        assert!(dec.read_to_end(&mut out).is_err());
++        assert!(out.is_empty(), "single-segment hash mismatch must expose zero bytes");
++        assert!(dec.read(&mut [0u8; 8]).is_err());
++
++        // 13. Underlying I/O error poisons reader permanently.
++        let info = make_floe_info(&key, &header, None);
++        let mut failing = FailingReader { prefix: body[..5000].to_vec(), pos: 0 };
++        let mut dec = AttachmentDecryptor::new(&mut failing, info).unwrap();
++        let mut out = Vec::new();
++        assert!(dec.read_to_end(&mut out).is_err());
++        assert!(dec.read(&mut [0u8; 8]).is_err());
++        assert!(dec.read(&mut []).is_err());
++    }
++
++    #[test]
++    fn counter_overflow_and_closed_decryptor_rejected() {
++        let key = [0x99u8; KEY_LEN];
++        let iv = [0xAAu8; IV_LEN];
++        let (header, mut body) = encrypt_synthetic(&key, &iv, b"tiny", false);
++
++        let mut core = FloeDecryptor::new_with_params(FloeParams::MSC4571, &key, &[], &header)
++            .expect("valid header");
++
++        // At MAX_SEGMENTS - 1, non-final segment must be rejected for counter overflow.
++        core.counter = MAX_SEGMENTS - 1;
++        let mut fake_non_final = vec![0u8; 4096];
++        fake_non_final[..4].copy_from_slice(&u32::MAX.to_be_bytes());
++        assert_eq!(
++            core.decrypt_segment_in_place(&mut fake_non_final, false),
++            Err("FLOE segment counter overflow")
++        );
++
++        // Reset counter, decrypt valid final segment, then ensure further calls fail.
++        core.counter = 0;
++        let range = core.decrypt_segment_in_place(&mut body, true).expect("final decrypts");
++        assert_eq!(&body[range], b"tiny");
++        assert!(core.done);
++        let mut extra = vec![0u8; 32];
++        assert_eq!(
++            core.decrypt_segment_in_place(&mut extra, true),
++            Err("FLOE decryptor already finished")
++        );
++    }
++
++    #[test]
++    fn msc4571_key_rotation_crosses_2_pow_20_boundary() {
++        let params = FloeParams::MSC4571;
++        assert_eq!(params.mask_segment_number(0), 0);
++        assert_eq!(params.mask_segment_number((1u64 << 20) - 1), 0);
++        assert_eq!(params.mask_segment_number(1u64 << 20), 1u64 << 20);
++        assert_eq!(params.mask_segment_number((1u64 << 20) + 1), 1u64 << 20);
++
++        let key = [0x44u8; KEY_LEN];
++        let iv = [0x66u8; IV_LEN];
++        let (header, _) = encrypt_synthetic(&key, &iv, b"", false);
++
++        let mut message_key = [0u8; MESSAGE_KEY_LEN];
++        params.kdf(&key, &iv, &[], &[MESSAGE_KEY_PURPOSE], &mut message_key).unwrap();
++
++        let seal_at = |counter: u64, is_last: bool, plaintext: &[u8]| -> Vec<u8> {
++            let masked = params.mask_segment_number(counter);
++            let mut raw_dek = [0u8; KEY_LEN];
++            params
++                .kdf(&message_key, &iv, &[], &[DEK_PURPOSE, &masked.to_be_bytes()], &mut raw_dek)
++                .unwrap();
++            let aead_key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &raw_dek).unwrap());
++            let mut nonce_bytes = [0u8; NONCE_LEN];
++            nonce_bytes[4..].copy_from_slice(&counter.to_be_bytes());
++            let mut aead_aad = [0u8; 9];
++            aead_aad[..8].copy_from_slice(&counter.to_be_bytes());
++            aead_aad[8] = u8::from(is_last);
++            let mut in_out = plaintext.to_vec();
++            aead_key
++                .seal_in_place_append_tag(
++                    Nonce::assume_unique_for_key(nonce_bytes),
++                    Aad::from(aead_aad),
++                    &mut in_out,
++                )
++                .unwrap();
++            let seg_len = MARKER_LEN + NONCE_LEN + in_out.len();
++            let marker = if is_last { seg_len as u32 } else { u32::MAX };
++            let mut seg = Vec::with_capacity(seg_len);
++            seg.extend_from_slice(&marker.to_be_bytes());
++            seg.extend_from_slice(&nonce_bytes);
++            seg.extend_from_slice(&in_out);
++            seg
++        };
++
++        let pt_seg_len = params.enc_seg_len() - SEG_OVERHEAD;
++        let pt_before = vec![0xABu8; pt_seg_len];
++        let pt_after = b"rotated window";
++        let mut seg_before = seal_at((1u64 << 20) - 1, false, &pt_before);
++        let mut seg_after = seal_at(1u64 << 20, true, pt_after);
++
++        let mut core = FloeDecryptor::new_with_params(params, &key, &[], &header).unwrap();
++        core.counter = (1u64 << 20) - 1;
++
++        let r0 = core.decrypt_segment_in_place(&mut seg_before, false).unwrap();
++        assert_eq!(&seg_before[r0], pt_before.as_slice());
++        assert_eq!(core.cached_dek.as_ref().unwrap().0, 0);
++
++        let r1 = core.decrypt_segment_in_place(&mut seg_after, true).unwrap();
++        assert_eq!(&seg_after[r1], pt_after.as_slice());
++        assert_eq!(core.cached_dek.as_ref().unwrap().0, 1u64 << 20);
++        assert!(core.done);
++    }
++
++    #[test]
++    fn encrypted_file_conversion_and_hashes_variants() {
++        let key = [0x21u8; KEY_LEN];
++        let iv = [0x43u8; IV_LEN];
++        let plaintext = b"EncryptedFile conversion check";
++        let (header, body) = encrypt_synthetic(&key, &iv, plaintext, false);
++        let digest = Sha256::digest(&body);
++
++        // Full Ruma EncryptedFile with SHA-256 hash.
++        let file_with_hash: ruma::events::room::EncryptedFile = serde_json::from_value(json!({
++            "url": "mxc://example.org/floe123",
++            "v": VERSION,
++            "floe_key": base64_encode(key),
++            "floe_header": base64_encode(&header),
++            "hashes": { "sha256": base64_encode(digest) }
++        }))
++        .unwrap();
++        let mut cursor = Cursor::new(body.as_slice());
++        let mut dec = AttachmentDecryptor::new(&mut cursor, file_with_hash.into()).unwrap();
++        let mut out = Vec::new();
++        dec.read_to_end(&mut out).unwrap();
++        assert_eq!(out, plaintext);
++
++        // EncryptedFile with empty hashes (as produced by patched Ruma when hashes omitted).
++        let file_empty_hashes: ruma::events::room::EncryptedFile = serde_json::from_value(json!({
++            "url": "mxc://example.org/floe456",
++            "v": VERSION,
++            "floe_key": base64_encode(key),
++            "floe_header": base64_encode(&header),
++            "hashes": {}
++        }))
++        .unwrap();
++        let mut cursor = Cursor::new(body.as_slice());
++        let mut dec = AttachmentDecryptor::new(&mut cursor, file_empty_hashes.into()).unwrap();
++        let mut out = Vec::new();
++        dec.read_to_end(&mut out).unwrap();
++        assert_eq!(out, plaintext);
++
++        // EncryptedFile with only a custom non-SHA-256 hash algorithm still decrypts.
++        let file_custom_hash: ruma::events::room::EncryptedFile = serde_json::from_value(json!({
++            "url": "mxc://example.org/floe789",
++            "v": VERSION,
++            "floe_key": base64_encode(key),
++            "floe_header": base64_encode(&header),
++            "hashes": { "sha512": base64_encode([0u8; 64]) }
++        }))
++        .unwrap();
++        let mut cursor = Cursor::new(body.as_slice());
++        let mut dec = AttachmentDecryptor::new(&mut cursor, file_custom_hash.into()).unwrap();
++        let mut out = Vec::new();
++        dec.read_to_end(&mut out).unwrap();
++        assert_eq!(out, plaintext);
++
++        // Unknown custom version without hashes must still be rejected by MediaEncryptionInfo serde.
++        assert!(
++            serde_json::from_value::<MediaEncryptionInfo>(json!({
++                "v": "com.example.unknown.v1",
++                "floe_key": base64_encode(key),
++                "floe_header": base64_encode(&header)
++            }))
++            .is_err()
++        );
++    }
++
++    #[test]
++    fn errors_and_debug_do_not_leak_keys_headers_or_plaintext() {
++        let key = [0x5Au8; KEY_LEN];
++        let iv = [0xA5u8; IV_LEN];
++        let secret_plaintext = b"SENSITIVE_USER_ATTACHMENT_PAYLOAD_987654321";
++        let (header, body) = encrypt_synthetic(&key, &iv, secret_plaintext, false);
++        let key_b64 = base64_encode(key);
++        let header_b64 = base64_encode(&header);
++
++        let info = make_floe_info(&key, &header, Some(&body));
++        let info_debug = format!("{info:?}");
++        assert!(!info_debug.contains(&key_b64));
++        assert!(!info_debug.contains(&header_b64));
++
++        let mut cursor = Cursor::new(body.as_slice());
++        let mut dec = AttachmentDecryptor::new(&mut cursor, info).unwrap();
++        let dec_debug = format!("{dec:?}");
++        assert!(!dec_debug.contains(&key_b64));
++        assert!(!dec_debug.contains(&header_b64));
++        assert!(!dec_debug.contains("SENSITIVE_USER_ATTACHMENT_PAYLOAD"));
++
++        // Read part of plaintext so it is buffered, then re-check Debug.
++        let mut partial = [0u8; 8];
++        assert_eq!(dec.read(&mut partial).unwrap(), 8);
++        let dec_debug_mid = format!("{dec:?}");
++        assert!(!dec_debug_mid.contains(&key_b64));
++        assert!(!dec_debug_mid.contains(&header_b64));
++        assert!(!dec_debug_mid.contains("SENSITIVE_USER_ATTACHMENT_PAYLOAD"));
++
++        // Error messages on bad base64 must not echo raw offending key/header text.
++        let bad_key = "SECRET_KEY_MARKER!@#";
++        let bad_info: MediaEncryptionInfo = serde_json::from_value(json!({
++            "v": VERSION,
++            "floe_key": bad_key,
++            "floe_header": header_b64
++        }))
++        .unwrap();
++        let mut cursor = Cursor::new(Vec::<u8>::new());
++        let err = AttachmentDecryptor::new(&mut cursor, bad_info).unwrap_err();
++        let err_display = err.to_string();
++        let err_debug = format!("{err:?}");
++        assert!(!err_display.contains("SECRET_KEY_MARKER"));
++        assert!(!err_debug.contains("SECRET_KEY_MARKER"));
++        assert!(!err_display.contains('!'));
++        assert!(!err_debug.contains("33")); // ASCII '!' must not leak via Base64DecodeError
++    }
++}

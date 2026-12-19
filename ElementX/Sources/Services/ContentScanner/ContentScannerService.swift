@@ -10,24 +10,26 @@ import Synchronization
 
 final nonisolated class ContentScannerService: ContentScannerServiceProtocol {
     private let contentScannerProxy: ContentScannerProxyProtocol
+    let homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
     
     private struct State {
-        /// Scan verdicts keyed by the media source's URL. Only definitive verdicts are cached,
+        /// Scan verdicts keyed by the complete media descriptor. Only definitive verdicts are cached,
         /// failed scans are left out so that they can be retried.
         var scanResults = [String: Bool]()
-        /// In-flight scans keyed by the media source's URL, so that concurrent requests
+        /// In-flight scans keyed by the complete media descriptor, so that concurrent requests
         /// for the same source await a single scan.
         var ongoingScans = [String: Task<Result<Bool, ContentScannerServiceError>, Never>]()
     }
     
     private let state = Mutex(State())
     
-    init(contentScannerProxy: ContentScannerProxyProtocol) {
+    init(contentScannerProxy: ContentScannerProxyProtocol, homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>? = nil) {
+        self.homeserverReachabilityPublisher = homeserverReachabilityPublisher
         self.contentScannerProxy = contentScannerProxy
     }
     
     func scanResultFromSource(_ source: MediaSourceProxy) -> Bool? {
-        state.withLock { $0.scanResults[source.url.absoluteString] }
+        state.withLock { $0.scanResults[source.cacheIdentity] }
     }
     
     @discardableResult
@@ -37,15 +39,15 @@ final nonisolated class ContentScannerService: ContentScannerServiceProtocol {
             case ongoing(Task<Result<Bool, ContentScannerServiceError>, Never>)
         }
         
-        let sourceURL = source.url.absoluteString
+        let key = source.cacheIdentity
         
         // Atomically return the cached verdict, join an ongoing scan, or register a new one.
         let scan = state.withLock { state -> Scan in
-            if let cachedResult = state.scanResults[sourceURL] {
+            if let cachedResult = state.scanResults[key] {
                 return .cached(cachedResult)
             }
             
-            if let ongoingScan = state.ongoingScans[sourceURL] {
+            if let ongoingScan = state.ongoingScans[key] {
                 return .ongoing(ongoingScan)
             }
             
@@ -54,22 +56,22 @@ final nonisolated class ContentScannerService: ContentScannerServiceProtocol {
                 switch await contentScannerProxy.scan(mediaSource: source) {
                 case .success(let isSafe):
                     result = .success(isSafe)
-                case .failure(let error):
-                    MXLog.error("Failed scanning media source: \(error)")
+                case .failure:
+                    MXLog.error("Failed scanning media source")
                     result = .failure(.failedScanning)
                 }
                 
                 self?.state.withLock { state in
-                    state.ongoingScans[sourceURL] = nil
+                    state.ongoingScans[key] = nil
                     if case .success(let isSafe) = result {
-                        state.scanResults[sourceURL] = isSafe
+                        state.scanResults[key] = isSafe
                     }
                 }
                 
                 return result
             }
             
-            state.ongoingScans[sourceURL] = ongoingScan
+            state.ongoingScans[key] = ongoingScan
             return .ongoing(ongoingScan)
         }
         

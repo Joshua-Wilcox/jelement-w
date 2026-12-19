@@ -135,21 +135,36 @@ struct MessageComposer: View {
 }
 
 struct MessageComposerReplyHeader: View {
+    @Environment(\.timelineContext) private var timelineContext
+    
     let replyDetails: TimelineItemReplyDetails
     let action: () -> Void
     
     var body: some View {
-        TimelineReplyView(placement: .composer, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
-            .overlay(alignment: .topTrailing) {
-                Button(action: action) {
-                    CompoundIcon(\.close, size: .small, relativeTo: .compound.bodySMSemibold)
-                        .foregroundColor(.compound.iconTertiary)
-                        .padding(4.0)
-                }
-                .accessibilityLabel(L10n.actionClose)
+        HStack(spacing: 0) {
+            if let timelineContext {
+                LinkedReplyView(context: timelineContext, placement: .composer, details: replyDetails, maxWidth: .infinity)
+            } else {
+                TimelineReplyView(placement: .composer, timelineItemReplyDetails: replyDetails, maxWidth: .infinity)
             }
-            .padding(.vertical, 8.0)
-            .padding(.horizontal, -4.0)
+            ComposerHeaderCloseButton(action: action)
+        }
+        .padding(.top, 6)
+    }
+}
+
+private struct ComposerHeaderCloseButton: View {
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            CompoundIcon(\.close, size: .small, relativeTo: .compound.bodySMSemibold)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundColor(.compound.iconSecondary)
+                .frame(width: JelementStyle.minimumHitSize, height: JelementStyle.minimumHitSize)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(L10n.actionClose)
     }
 }
 
@@ -169,13 +184,9 @@ private struct MessageComposerEditHeader: View {
         HStack(alignment: .center, spacing: 8) {
             Label(title, icon: \.editSolid, iconSize: .xSmall, relativeTo: .compound.bodySMSemibold)
                 .labelStyle(MessageComposerHeaderLabelStyle())
-            Spacer()
-            Button(action: action) {
-                CompoundIcon(\.close, size: .small, relativeTo: .compound.bodySMSemibold)
-                    .foregroundColor(.compound.iconTertiary)
-                    .padding([.leading, .vertical], 6.0)
-            }
-            .accessibilityLabel(L10n.actionClose)
+                .padding(.leading, 6)
+            Spacer(minLength: 0)
+            ComposerHeaderCloseButton(action: action)
         }
     }
 }
@@ -188,7 +199,7 @@ private struct MessageComposerHeaderLabelStyle: LabelStyle {
         }
         .font(.compound.bodySMSemibold)
         .foregroundColor(.compound.textSecondary)
-        .lineLimit(1)
+        .lineLimit(2)
     }
 }
 
@@ -207,7 +218,7 @@ private struct MessageComposerStyleModifier<Header: View>: ViewModifier {
     let header: Header
     let contentIncludesPadding: Bool
     
-    private let composerShape = RoundedRectangle(cornerRadius: 21, style: .circular)
+    private let composerShape = RoundedRectangle(cornerRadius: JelementStyle.minimumHitSize / 2, style: .circular)
     private let horizontalPadding: CGFloat = Compound.supportsGlass ? 16 : 12
     
     func body(content: Content) -> some View {
@@ -235,14 +246,16 @@ private struct MessageComposerStyleModifier<Header: View>: ViewModifier {
     }
     
     func mainContent(content: Content) -> some View {
-        VStack(alignment: .leading, spacing: contentIncludesPadding ? 0 : -6) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, horizontalPadding)
+                .padding(.leading, 8)
+                .padding(.trailing, 2)
             
             content
                 .tint(.compound.iconAccentTertiary)
                 .padding(.vertical, contentIncludesPadding ? 0 : (Compound.supportsGlass ? 11 : 10))
                 .padding(.horizontal, contentIncludesPadding ? 0 : horizontalPadding)
+                .frame(minHeight: JelementStyle.minimumHitSize)
         }
         .clipShape(composerShape)
     }

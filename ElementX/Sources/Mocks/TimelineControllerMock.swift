@@ -80,8 +80,7 @@ struct TimelineControllerMockConfiguration {
         }
         
         editMessageHtmlIntentionalMentionsClosure = { [weak self] _, message, _, _ in
-            guard let self else { return }
-            callbacks.send(.messageSentOrEdited)
+            guard let self else { return .success(()) }
             timelineItems[timelineItems.endIndex - 1] = TextRoomTimelineItem(id: lastInsertedMessageID,
                                                                              timestamp: .distantFuture,
                                                                              isOutgoing: true,
@@ -91,11 +90,13 @@ struct TimelineControllerMockConfiguration {
                                                                              content: .init(body: message),
                                                                              properties: .init(isEdited: true))
             callbacks.send(.updatedTimelineItems(timelineItems: timelineItems, isSwitchingTimelines: false))
+            return .success(())
         }
         
+        editCaptionMessageHtmlIntentionalMentionsReturnValue = .success(())
+        
         sendMessageHtmlInReplyToEventIDIntentionalMentionsClosure = { [weak self] message, _, _, _ in
-            guard let self else { return }
-            callbacks.send(.messageSentOrEdited)
+            guard let self else { return .success(()) }
             timelineItems.append(TextRoomTimelineItem(id: lastInsertedMessageID,
                                                       timestamp: .distantFuture,
                                                       isOutgoing: true,
@@ -104,6 +105,7 @@ struct TimelineControllerMockConfiguration {
                                                       sender: .test,
                                                       content: .init(body: message)))
             callbacks.send(.updatedTimelineItems(timelineItems: timelineItems, isSwitchingTimelines: false))
+            return .success(())
         }
         
         sendMediaCaptionGalleryEnabledClosure = { [weak self, timelineProxy] mediaInfos, caption, galleryEnabled in

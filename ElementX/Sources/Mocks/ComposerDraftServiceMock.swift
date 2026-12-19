@@ -16,7 +16,9 @@ extension ComposerDraftServiceMock {
     convenience init(_ config: ComposerDraftServiceMockConfiguration) {
         self.init()
         loadDraftReturnValue = .success(config.draft)
-        saveDraftReturnValue = .success(())
-        clearDraftReturnValue = .success(())
+        persistDraftClosure = { _ in Task { .success(()) } }
+        pendingConflictClosure = { nil }
+        beginSendClosure = { UUID() }
+        finishSendIdRestoringClosure = { _, _ in Task { .success(()) } }
     }
 }

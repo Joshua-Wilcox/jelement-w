@@ -944,6 +944,33 @@ class MockScreen: Identifiable {
             retainedState.append(flowCoordinator)
             
             return nil
+        case .jelementSmokeSession,
+             .jelementSmokeInbox,
+             .jelementSmokeUnanswered,
+             .jelementSmokeTyping,
+             .jelementSmokeChatInfo,
+             .jelementSmokeBridgeDirect,
+             .jelementSmokeInboxMenu,
+             .jelementSmokeInboxPreferences,
+             .jelementSmokeLabelPicker,
+             .jelementSmokeUserProfile,
+             .jelementSmokeVoiceTimeline,
+             .jelementSmokeVoiceSummaryTimeline,
+             .jelementSmokeVoiceSummaryDetail,
+             .jelementSmokeMediaFilesVoice,
+             .jelementSmokeVoiceComposer,
+             .jelementSmokeReplyHistory,
+             .jelementSmokeVideoPoster,
+             .jelementSmokeHiddenVideoPoster,
+             .jelementSmokeTimelineAppearance:
+            let fixture = FeatureSmokeFixtures.makeFixture(id: id,
+                                                           windowManager: windowManager,
+                                                           navigationRootCoordinator: navigationRootCoordinator,
+                                                           appSettings: appSettings,
+                                                           analytics: analytics,
+                                                           userIndicatorController: userIndicatorController)
+            retainedState.append(contentsOf: fixture.retainedState)
+            return fixture.coordinator
         }
     }()
     

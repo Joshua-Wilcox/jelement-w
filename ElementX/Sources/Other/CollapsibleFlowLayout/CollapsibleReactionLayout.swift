@@ -8,8 +8,7 @@
 import SwiftUI
 
 /// A flow layout for reactions that will show a collapse/expand button when the layout wraps over a defined number of rows.
-/// It  displays an add more button when there are greater than 0 reactions and always displays the reaction and add more button
-/// on the same row (moving them both to a new row if necessary).
+/// The expand and add buttons share a row when their combined width fits the proposal.
 /// Each subview should be marked with the appropriate `ReactionLayoutItem` using the `reactionLayoutItem` modified
 /// so the layout can appropriately treat each type of item.
 nonisolated struct CollapsibleReactionLayout: Layout {
@@ -31,19 +30,19 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         // Calculate the layout of the rows with the reactions button and add more button
         let reactionsAndAddMore = calculateRows(proposal: proposal, subviews: Array(subviewsByType.reactions + [subviewsByType.addMoreButton]))
         // If we have extended beyond the defined number of rows we are showing the expand/collapse ui
-        if let rowsBeforeCollapsible, reactionsAndAddMore.count > rowsBeforeCollapsible {
+        if let rowsBeforeCollapsible, let collapseButton = subviewsByType.collapseButton, reactionsAndAddMore.count > rowsBeforeCollapsible {
             if collapsed {
                 // Truncate to `rowsBeforeCollapsible` number of rows and replace the item at the end of the last row with the button
                 let collapsedRows = Array(reactionsAndAddMore.prefix(rowsBeforeCollapsible))
                 let (collapsedRowsWithButtons, _) = replaceTrailingItemsWithButtons(rowWidth: proposal.width ?? 0,
                                                                                     rows: collapsedRows,
-                                                                                    collapseButton: subviewsByType.collapseButton,
+                                                                                    collapseButton: collapseButton,
                                                                                     addMoreButton: subviewsByType.addMoreButton)
                 return sizeThatFits(rows: collapsedRowsWithButtons)
             } else {
                 // Show all subviews with the button at the end
                 var rowsWithButtons = calculateRows(proposal: proposal, subviews: Array(subviews))
-                ensureCollapseAndAddMoreButtonsAreOnTheSameRow(&rowsWithButtons)
+                ensureCollapseAndAddMoreButtonsAreOnTheSameRow(&rowsWithButtons, rowWidth: proposal.width ?? .infinity)
                 return sizeThatFits(rows: rowsWithButtons)
             }
         } else {
@@ -63,13 +62,13 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         // Calculate the layout of the rows with the reactions button and add more button
         let reactionsAndAddMore = calculateRows(proposal: ProposedViewSize(bounds.size), subviews: Array(subviewsByType.reactions + [subviewsByType.addMoreButton]))
         // If we have extended beyond the defined number of rows we are showing the expand/collapse ui
-        if let rowsBeforeCollapsible, reactionsAndAddMore.count > rowsBeforeCollapsible {
+        if let rowsBeforeCollapsible, let collapseButton = subviewsByType.collapseButton, reactionsAndAddMore.count > rowsBeforeCollapsible {
             if collapsed {
                 // Truncate to `rowsBeforeCollapsible` number of rows and replace the item at the end of the last row with the button
                 let collapsedRows = Array(reactionsAndAddMore.prefix(rowsBeforeCollapsible))
                 let (collapsedRowsWithButtons, subviewsToHide) = replaceTrailingItemsWithButtons(rowWidth: bounds.width,
                                                                                                  rows: collapsedRows,
-                                                                                                 collapseButton: subviewsByType.collapseButton,
+                                                                                                 collapseButton: collapseButton,
                                                                                                  addMoreButton: subviewsByType.addMoreButton)
                 
                 var remainingSubviews = subviewsToHide + Array(reactionsAndAddMore.suffix(reactionsAndAddMore.count - rowsBeforeCollapsible)).joined()
@@ -84,14 +83,14 @@ nonisolated struct CollapsibleReactionLayout: Layout {
             } else {
                 // Show all subviews with the buttons at the end
                 var rowsWithButtons = calculateRows(proposal: ProposedViewSize(bounds.size), subviews: Array(subviews))
-                ensureCollapseAndAddMoreButtonsAreOnTheSameRow(&rowsWithButtons)
+                ensureCollapseAndAddMoreButtonsAreOnTheSameRow(&rowsWithButtons, rowWidth: bounds.width)
                 placeSubviews(in: bounds, rows: rowsWithButtons)
             }
         } else {
             // Otherwise we are just placing the reactions and add button
             placeSubviews(in: bounds, rows: reactionsAndAddMore)
             // "Remove"(place with a proposed zero frame) the collapse button
-            subviewsByType.collapseButton.place(at: Self.pointOffscreen, anchor: .leading, proposal: .zero)
+            subviewsByType.collapseButton?.place(at: Self.pointOffscreen, anchor: .leading, proposal: .zero)
         }
     }
     
@@ -108,14 +107,12 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         var rowX: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            let horizontalSpacing = currentRow.isEmpty ? 0 : itemSpacing
-            // If the current view does not fine on this row bump to the next
-            if rowX + size.width > proposal.width ?? 0 {
+            if !currentRow.isEmpty, rowX + itemSpacing + size.width > (proposal.width ?? .infinity) {
                 rows.append(currentRow)
                 currentRow = [LayoutSubview]()
                 rowX = 0
             }
-            rowX += horizontalSpacing + size.width
+            rowX += (currentRow.isEmpty ? 0 : itemSpacing) + size.width
             currentRow.append(subview)
         }
         // If there are items in the current row remember to append it to the returned value
@@ -165,12 +162,17 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         let collapseButtonSize = collapseButton.sizeThatFits(.unspecified)
         let addMoreButtonSize = addMoreButton.sizeThatFits(.unspecified)
         let buttonsWidth = collapseButtonSize.width + itemSpacing + addMoreButtonSize.width
+        if buttonsWidth > rowWidth {
+            rows.removeLast()
+            rows.append(contentsOf: calculateRows(proposal: .init(width: rowWidth, height: nil), subviews: [collapseButton, addMoreButton]))
+            return (rows, lastRow)
+        }
         var rowX: CGFloat = 0
         for (i, subview) in lastRow.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
             let horizontalSpacing = i == 0 ? 0 : itemSpacing
             rowX += size.width + horizontalSpacing
-            if rowX > (rowWidth - (buttonsWidth + horizontalSpacing)) {
+            if rowX + itemSpacing + buttonsWidth > rowWidth {
                 let lastRowWithButton = Array(lastRow.prefix(i)) + [collapseButton, addMoreButton]
                 let subviewsToHide = Array(lastRow.suffix(lastRow.count - i))
                 rows[rows.count - 1] = lastRowWithButton
@@ -182,8 +184,10 @@ nonisolated struct CollapsibleReactionLayout: Layout {
         return (rows, [])
     }
     
-    private func ensureCollapseAndAddMoreButtonsAreOnTheSameRow(_ rows: inout [[FlowLayoutSubview]]) {
-        guard var lastRow = rows.last, lastRow.count == 1 else {
+    private func ensureCollapseAndAddMoreButtonsAreOnTheSameRow(_ rows: inout [[FlowLayoutSubview]], rowWidth: CGFloat) {
+        guard rows.count > 1, var lastRow = rows.last, lastRow.count == 1,
+              let previousButton = rows[rows.count - 2].last,
+              previousButton.sizeThatFits(.unspecified).width + itemSpacing + lastRow[0].sizeThatFits(.unspecified).width <= rowWidth else {
             return
         }
         var secondLastRow = rows[rows.count - 2]
@@ -243,7 +247,7 @@ nonisolated struct CollapsibleReactionLayout: Layout {
                 addMoreButton = subview
             }
         }
-        guard let collapseButton, let addMoreButton, !reactions.isEmpty else {
+        guard let addMoreButton, !reactions.isEmpty else {
             return nil
         }
         return ReactionSubviews(reactions: reactions, collapseButton: collapseButton, addMoreButton: addMoreButton)
@@ -252,7 +256,7 @@ nonisolated struct CollapsibleReactionLayout: Layout {
 
 nonisolated struct ReactionSubviews {
     var reactions: [FlowLayoutSubview]
-    var collapseButton: FlowLayoutSubview
+    var collapseButton: FlowLayoutSubview?
     var addMoreButton: FlowLayoutSubview
 }
 

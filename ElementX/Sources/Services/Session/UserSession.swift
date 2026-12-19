@@ -19,6 +19,9 @@ class UserSession: UserSessionProtocol {
     let clientProxy: ClientProxyProtocol
     let userSettings: UserSettings
     let userHooks: UserHooks
+    let inboxLabels: InboxLabelStore
+    lazy var inboxNetworks = InboxNetworkCatalog(provider: clientProxy.staticRoomSummaryProvider)
+    let composerDraftPreviews: ComposerDraftPreviewStore
     
     let mediaProvider: MediaProviderProtocol
     let voiceMessageMediaManager: VoiceMessageMediaManagerProtocol
@@ -39,6 +42,8 @@ class UserSession: UserSessionProtocol {
     init(clientProxy: ClientProxyProtocol,
          userSettings: UserSettings,
          userHooks: UserHooks,
+         inboxLabels: InboxLabelStore,
+         composerDraftPreviews: ComposerDraftPreviewStore,
          mediaProvider: MediaProviderProtocol,
          voiceMessageMediaManager: VoiceMessageMediaManagerProtocol,
          voiceMessageTranscriptionService: VoiceMessageTranscriptionServiceProtocol?,
@@ -50,6 +55,8 @@ class UserSession: UserSessionProtocol {
         self.clientProxy = clientProxy
         self.userSettings = userSettings
         self.userHooks = userHooks
+        self.inboxLabels = inboxLabels
+        self.composerDraftPreviews = composerDraftPreviews
         
         self.mediaProvider = mediaProvider
         self.voiceMessageMediaManager = voiceMessageMediaManager
@@ -57,7 +64,9 @@ class UserSession: UserSessionProtocol {
         self.liveLocationService = liveLocationService
         self.notificationService = notificationService
         self.elementCallService = elementCallService
-        contentScannerService = clientProxy.contentScanner.map(ContentScannerService.init)
+        contentScannerService = clientProxy.contentScanner.map {
+            ContentScannerService(contentScannerProxy: $0, homeserverReachabilityPublisher: clientProxy.homeserverReachabilityPublisher)
+        }
         
         authErrorCancellable = clientProxy.actionsPublisher
             .receive(on: DispatchQueue.main)

@@ -8,9 +8,10 @@
 
 import Combine
 @testable import ElementX
+import Foundation
+import class MatrixRustSDK.RoomList
 import Testing
 
-@MainActor
 final class HomeScreenViewModelTests {
     var viewModel: HomeScreenViewModelProtocol!
     var context: HomeScreenViewModelType.Context! {
@@ -18,11 +19,187 @@ final class HomeScreenViewModelTests {
     }
     
     var clientProxy: ClientProxyMock!
-    var roomSummaryProvider: RoomSummaryProviderMock!
+    var roomSummaryProvider: RoomSummaryProviderProtocol!
     var notificationService: NotificationServiceMock!
+    private let analyticsService = AnalyticsServiceMock(.init())
     private let userSettings = UserSettings.mock()
     
     var cancellables = Set<AnyCancellable>()
+    
+    @Test("Folder membership is confirmed by the archive publisher and never resurrects a pin")
+    func archivePlacement() async throws {
+        let chat = RoomSummary.mock(id: "pin", name: "A", isFavourite: true)
+        let other = RoomSummary.mock(id: "other", name: "B")
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([chat, other])))
+        let archive = BeeperInboxServiceMock(.init())
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: archive)
+        #expect(context.viewState.sections.pinned.map(\.id) == ["pin"])
+        let finished = deferFulfillment(context.$viewState.dropFirst()) { $0.pendingRoomActions.isEmpty }
+        context.send(viewAction: .archive(roomID: "pin", restore: false))
+        try await finished.fulfill()
+        #expect(context.viewState.sections.pinned.map(\.id) == ["pin"])
+        archive.snapshots.send(.init(archivedRoomIDs: ["pin"]))
+        #expect(context.viewState.sections.pinned.isEmpty)
+        #expect(context.viewState.rooms.map(\.id) == ["other"])
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        #expect(context.viewState.rooms.map(\.id) == ["pin"])
+        archive.snapshots.send(.init())
+        #expect(context.viewState.showsFolderEmptyState)
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        #expect(context.viewState.sections.pinned.map(\.id) == ["pin"])
+    }
+    
+    @Test("Mark unread from archive surfaces a partial restore instead of claiming full success")
+    func unreadRestoreFailed() async throws {
+        let chat = RoomSummary.mock(id: "a", name: "A")
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([chat])))
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["a"])) { action, id in
+            guard case .markUnreadAndRestore = action, id == "a" else {
+                Issue.record("Expected an unread and restore write")
+                return .failure(.unavailable)
+            }
+            return .failure(.unreadApplied(restoreError: .unconfirmed))
+        })
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: archive)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        let alert = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil }
+        context.send(viewAction: .markRoomAsUnread(roomIdentifier: "a"))
+        try await alert.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistArchivePartialIos)
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+    }
+    
+    @Test("Indexed results follow activity and Low Priority preferences without waiting for room sync")
+    func networkPreferences() async throws {
+        userSettings.app.lowPriorityFilterEnabled = true
+        userSettings.account.showAllRoomListActivity = false
+        var quiet = RoomSummary.mock(id: "q", name: "Quiet", isLowPriority: true)
+        var recent = RoomSummary.mock(id: "r", name: "Recent", unreadMessagesCount: 2)
+        quiet.network = ChatNetwork(id: "relay", name: "Relay")
+        recent.network = quiet.network
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([recent, quiet])))
+        setupViewModel(roomSummaryProvider: provider, staticRoomSummaryProvider: provider, archive: BeeperInboxServiceMock(.init()))
+        context.send(viewAction: .setNetwork(quiet.network))
+        #expect(context.viewState.rooms.map(\.id) == ["r"])
+        userSettings.app.lowPriorityFilterEnabled = false
+        #expect(context.viewState.rooms.map(\.id) == ["r", "q"])
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.isEmpty }
+        context.filtersState.activateFilter(.unreads)
+        try await filtered.fulfill()
+        let visible = deferFulfillment(context.$viewState) { $0.rooms.first?.badges.isDotShown == true }
+        userSettings.account.showAllRoomListActivity = true
+        try await visible.fulfill()
+        #expect(context.viewState.rooms.map(\.id) == ["r"])
+    }
+    
+    @Test("Inbox filters include bridged direct chats and manual unread marks, then restore the unfiltered list")
+    func bridgeFilters() async throws {
+        var bridged = RoomSummary.mock(id: "dm", name: "A")
+        bridged.isDM = true
+        bridged.isMarkedUnread = true
+        bridged.network = ChatNetwork(id: "relay", name: "Relay")
+        let group = RoomSummary.mock(id: "room", name: "B")
+        let page = RoomSummaryProviderMock(.init(state: .loaded([group, bridged])))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([group, bridged])))
+        setupViewModel(roomSummaryProvider: page, staticRoomSummaryProvider: index, archive: BeeperInboxServiceMock(.init()))
+        context.send(viewAction: .showInbox(.filter(.people)))
+        #expect(context.viewState.rooms.map(\.id) == ["dm"])
+        context.send(viewAction: .showInbox(.filter(.unreads)))
+        #expect(context.viewState.rooms.map(\.id) == ["dm"])
+        context.send(viewAction: .setNetwork(bridged.network))
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(context.viewState.rooms.map(\.id) == ["room", "dm"])
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.map(\.id) == ["room"] }
+        context.filtersState.activateFilter(.rooms)
+        try await filtered.fulfill()
+        let restored = deferFulfillment(context.$viewState) { $0.rooms.count == 2 }
+        context.filtersState.clearFilters()
+        try await restored.fulfill()
+    }
+    
+    @Test("Explicit folders use the full index, update on membership changes and retain saved replies")
+    func localFolders() throws {
+        let label = InboxLabel(name: "Friends", roomIDs: ["a", "low", "missing", "left"])
+        let labels = InboxLabelStore.inMemory()
+        try labels.save(label)
+        let a = RoomSummary.mock(id: "a", name: "A")
+        let b = RoomSummary.mock(id: "low", name: "B", isLowPriority: true)
+        let left = RoomSummary.mock(id: "left", name: "C", isJoined: false)
+        let drafts = ComposerDraftPreviewStore(initialPreviews: ["low": .init(plainText: "A saved reply", kind: .reply)])
+        let page = RoomSummaryProviderMock(.init(state: .loaded([a])))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([b, a, left])))
+        setupViewModel(roomSummaryProvider: page, staticRoomSummaryProvider: index, labels: labels, drafts: drafts)
+        #expect(!context.viewState.supportsArchive)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        #expect(context.viewState.rooms.map(\.id) == ["low", "a"])
+        context.send(viewAction: .toggleLabel(roomID: "a", labelID: label.id))
+        #expect(context.viewState.rooms.map(\.id) == ["low"])
+        try labels.delete(#require(labels.labelsPublisher.value.first))
+        #expect(context.viewState.folder == .inbox)
+        #expect(userSettings.account.inboxSelection?.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        #expect(context.viewState.rooms.map(\.id) == ["low"])
+        let text = try #require(context.viewState.rooms.first?.displayedLastMessage)
+        #expect(String(text.characters).contains("A saved reply"))
+        drafts.invalidate()
+        #expect(context.viewState.showsFolderEmptyState)
+    }
+    
+    @Test("Archive distinguishes a delayed full index, catch-up and incomplete history from an empty folder")
+    func archiveReadiness() async throws {
+        let index = RoomSummaryProviderMock(.init(state: .loading))
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let loaded = CurrentValueSubject<RoomSummaryProviderState, Never>(.notLoaded)
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        index.statePublisher = loaded.asCurrentValuePublisher()
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["cached"])))
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        #expect(context.viewState.folderNotice == .loading)
+        loaded.send(.loaded(totalNumberOfRooms: 10))
+        #expect(context.viewState.folderNotice == .loading)
+        let ready = deferFulfillment(context.$viewState) { $0.indexReady }
+        rooms.send([.mock(id: "another", name: "A")])
+        try await ready.fulfill()
+        #expect(context.viewState.folderNotice == .incomplete)
+        archive.snapshots.send(.init(isCatchingUp: true))
+        #expect(context.viewState.folderNotice == .loading)
+        archive.snapshots.send(.init(incompleteRoomIDs: ["a"]))
+        #expect(context.viewState.folderNotice == .incomplete)
+        archive.snapshots.send(.init())
+        #expect(context.viewState.folderNotice == .empty)
+    }
+    
+    @Test("Home can retry unavailable labels without showing stale chats")
+    func retryLabels() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = InboxLabelStore(file: url)
+        let label = InboxLabel(name: "Meetings", roomIDs: ["a"])
+        try store.save(label)
+        let saved = try Data(contentsOf: url)
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "a", name: "A")])))
+        setupViewModel(staticRoomSummaryProvider: index, labels: store)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        try Data("invalid".utf8).write(to: url)
+        let filtered = deferFulfillment(context.$viewState) { $0.rooms.isEmpty && $0.bindings.filtersState.isFilterActive(.unanswered) }
+        context.filtersState.activateFilter(.unanswered)
+        try await filtered.fulfill()
+        store.reload()
+        #expect(context.viewState.labelReadError)
+        #expect(context.viewState.rooms.isEmpty)
+        #expect(context.viewState.folderNotice == .labelsUnavailable)
+        #expect(context.viewState.showsFolderEmptyState)
+        try saved.write(to: url)
+        context.send(viewAction: .reloadLabels)
+        #expect(!context.viewState.labelReadError)
+        #expect(!context.viewState.showsFolderEmptyState)
+        let restored = deferFulfillment(context.$viewState) { !$0.rooms.isEmpty }
+        context.filtersState.clearFilters()
+        try await restored.fulfill()
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+    }
     
     @Test("Selecting a room asks to present it")
     func selectRoom() async {
@@ -70,6 +247,146 @@ final class HomeScreenViewModelTests {
         context.send(viewAction: .showSettings)
         await Task.yield()
         #expect(correctResult)
+    }
+    
+    @Test("An unavailable room shows an inbox error and releases the action")
+    func missingRoomForAction() async throws {
+        setupViewModel()
+        clientProxy.roomForIdentifierClosure = { _ in nil }
+        #expect(context.alertInfo == nil)
+        let failed = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil && $0.pendingRoomActions.isEmpty }
+        context.send(viewAction: .setLowPriority(roomID: "1", isLowPriority: true))
+        try await failed.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistErrorUpdateChat)
+    }
+    
+    @Test("Failed inbox writes show an error and leave the row as last published by the SDK",
+          arguments: [HomeScreenViewAction.markRoomAsUnread(roomIdentifier: "1"), .markRoomAsRead(roomIdentifier: "1"),
+                      .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true), .setLowPriority(roomID: "1", isLowPriority: true)])
+    func failedRoomAction(_ action: HomeScreenViewAction) async throws {
+        setupViewModel()
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        room.flagAsUnreadReturnValue = .failure(.eventNotFound)
+        room.flagAsFavouriteReturnValue = .failure(.eventNotFound)
+        room.setLowPriorityReturnValue = .failure(.eventNotFound)
+        let before = try #require(context.viewState.rooms.first { $0.id == "1" })
+        #expect(context.alertInfo == nil)
+        let failed = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil && $0.pendingRoomActions.isEmpty }
+        context.send(viewAction: action)
+        context.send(viewAction: .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true))
+        try await failed.fulfill()
+        #expect(room.flagAsUnreadCallsCount + room.flagAsFavouriteCallsCount + room.setLowPriorityCallsCount == 1)
+        #expect(room.markAsReadReceiptTypeCallsCount == 0)
+        #expect(!analyticsService.trackInteractionIndexNameCalled)
+        #expect(context.viewState.rooms.first { $0.id == "1" } == before)
+    }
+    
+    @Test("Marking read clears manual unread and surfaces failure of the chosen receipt", arguments: [true, false])
+    func receiptFailure(_ sharePresence: Bool) async throws {
+        setupViewModel()
+        userSettings.account.sharePresence = sharePresence
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        room.markAsReadReceiptTypeReturnValue = .failure(.eventNotFound)
+        #expect(context.alertInfo == nil)
+        let failed = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil }
+        context.send(viewAction: .markRoomAsRead(roomIdentifier: "1"))
+        try await failed.fulfill()
+        #expect(!analyticsService.trackInteractionIndexNameCalled)
+        #expect(room.flagAsUnreadReceivedInvocations == [false])
+        #expect(room.markAsReadReceiptTypeReceivedInvocations == [sharePresence ? .read : .readPrivate])
+    }
+    
+    @Test("Inbox mute and unmute respect the current notification mode", arguments: [
+        (RoomNotificationModeProxy.allMessages, true, 1, 0),
+        (.mute, true, 0, 0),
+        (.mute, false, 0, 1),
+        (.allMessages, false, 0, 0)
+    ])
+    func toggleNotifications(mode: RoomNotificationModeProxy, muted: Bool, writes: Int, restores: Int) async throws {
+        setupViewModel()
+        let settings = NotificationSettingsProxyMock(with: .init(roomMode: mode))
+        clientProxy.notificationSettings = settings
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        let done = deferFulfillment(context.$viewState.dropFirst()) { !$0.pendingRoomActions.contains("1") && settings.getNotificationSettingsRoomIdIsEncryptedIsOneToOneCalled }
+        context.send(viewAction: .setMuted(roomID: "1", muted: muted))
+        try await done.fulfill()
+        #expect(settings.setNotificationModeRoomIdModeCallsCount == writes)
+        #expect(settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCallsCount == restores)
+        if writes + restores == 0 {
+            let prompt = try #require(context.alertInfo)
+            #expect(prompt.primaryButton.title == (muted ? L10n.commonUnmute : L10n.commonMute))
+            let finished = deferFulfillment(context.$viewState.dropFirst()) { !$0.pendingRoomActions.contains("1") && settings.getNotificationSettingsRoomIdIsEncryptedIsOneToOneCallsCount == 2 }
+            prompt.primaryButton.action?()
+            try await finished.fulfill()
+            #expect(settings.setNotificationModeRoomIdModeCallsCount == (muted ? 0 : 1))
+            #expect(settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCallsCount == (muted ? 1 : 0))
+        } else {
+            #expect(context.alertInfo == nil)
+        }
+    }
+    
+    @Test("Quick mute cannot replace a custom notifications policy")
+    func customNotificationPolicy() async throws {
+        setupViewModel()
+        let settings = NotificationSettingsProxyMock(with: .init(roomMode: .mentionsAndKeywordsOnly))
+        clientProxy.notificationSettings = settings
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        let blocked = deferFulfillment(context.$viewState) { $0.bindings.alertInfo != nil }
+        context.send(viewAction: .setMuted(roomID: "1", muted: true))
+        try await blocked.fulfill()
+        #expect(context.alertInfo?.message == UntranslatedL10n.screenRoomlistCustomNotificationsDetailIos)
+        #expect(!settings.setNotificationModeRoomIdModeCalled)
+        #expect(!settings.unmuteRoomRoomIdIsEncryptedIsOneToOneCalled)
+    }
+    
+    @Test("A cancelled SDK write releases the row without presenting an error")
+    func cancelledRoomAction() async throws {
+        setupViewModel()
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        room.setLowPriorityReturnValue = .failure(.sdkError(CancellationError()))
+        #expect(context.viewState.pendingRoomActions.isEmpty)
+        context.send(viewAction: .setLowPriority(roomID: "1", isLowPriority: true))
+        #expect(context.viewState.pendingRoomActions.contains("1"))
+        try await deferFulfillment(context.$viewState) { $0.pendingRoomActions.isEmpty }.fulfill()
+        #expect(context.alertInfo == nil)
+    }
+    
+    @Test("An opposite tag action waits for the full index to confirm the first write", arguments: [true, false])
+    func delayedTagEcho(favouriteFirst: Bool) async throws {
+        let summaries = CurrentValueSubject<[RoomSummary], Never>([.mock(id: "1", name: "One")])
+        let index = RoomSummaryProviderMock(.init(state: .loaded(summaries.value)))
+        index.roomListPublisher = summaries.asCurrentValuePublisher()
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "other", name: "Other")])))
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        #expect(context.viewState.sections.pinned.isEmpty)
+        let room = JoinedRoomProxyMock(.init(id: "1"))
+        clientProxy.roomForIdentifierClosure = { _ in .joined(room) }
+        #expect(context.viewState.pendingTagRoomIDs.isEmpty)
+        
+        context.send(viewAction: favouriteFirst ? .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true) : .setLowPriority(roomID: "1", isLowPriority: true))
+        try await deferFulfillment(context.$viewState) { $0.pendingRoomActions.isEmpty && $0.pendingTagRoomIDs.contains("1") }.fulfill()
+        let opposite: HomeScreenViewAction = favouriteFirst ? .setLowPriority(roomID: "1", isLowPriority: true) : .markRoomAsFavourite(roomIdentifier: "1", isFavourite: true)
+        context.send(viewAction: opposite)
+        #expect(room.flagAsFavouriteCallsCount + room.setLowPriorityCallsCount == 1)
+        
+        summaries.send([.mock(id: "1", name: "One", isLowPriority: !favouriteFirst, isFavourite: favouriteFirst)])
+        try await deferFulfillment(context.$viewState) {
+            $0.pendingTagRoomIDs.isEmpty && $0.sections.pinned.map(\.id) == (favouriteFirst ? ["1"] : [])
+        }.fulfill()
+        context.send(viewAction: opposite)
+        try await deferFulfillment(context.$viewState) { $0.pendingRoomActions.isEmpty && $0.pendingTagRoomIDs.contains("1") }.fulfill()
+        #expect(room.flagAsFavouriteCallsCount == 1)
+        #expect(room.setLowPriorityCallsCount == 1)
+        
+        summaries.send([.mock(id: "1", name: "One", isLowPriority: favouriteFirst, isFavourite: !favouriteFirst)])
+        try await deferFulfillment(context.$viewState) {
+            $0.pendingTagRoomIDs.isEmpty && $0.sections.pinned.map(\.id) == (!favouriteFirst ? ["1"] : [])
+        }.fulfill()
     }
     
     @Test("Leaving a room shows a confirmation alert for that room")
@@ -556,6 +873,200 @@ final class HomeScreenViewModelTests {
         try await deferred.fulfill()
     }
     
+    @Test("Full-index pins appear once and a local move survives the current page")
+    func pagedPins() async throws {
+        let first = RoomSummary.mock(id: "one", name: "One", isFavourite: true)
+        let second = RoomSummary.mock(id: "two", name: "Two", isFavourite: true)
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([first, .mock(id: "three", name: "Three")])))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([first, second, .mock(id: "left", name: "Left", isJoined: false, isFavourite: true)])))
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        try await deferFulfillment(context.$viewState) { $0.sections.pinned.count == 2 }.fulfill()
+        #expect(context.viewState.sections.pinned.map(\.id) == ["one", "two"])
+        #expect(context.viewState.sections.unpinned.map(\.id) == ["three"])
+        context.send(viewAction: .movePin("two", to: "one"))
+        #expect(context.viewState.sections.pinned.map(\.id) == ["two", "one"])
+        #expect(userSettings.account.pinnedRoomOrder == ["two", "one"])
+    }
+    
+    @Test("Only the current, visible and opted-in Home window presents typing")
+    func visibleTyping() async throws {
+        let service = InboxTypingServiceMock(typing: ["one", "another"])
+        let inbox = ViewportProvider()
+        userSettings.account.sharePresence = true
+        let unlocked = CurrentValueSubject<Bool, Never>(true)
+        setupViewModel(roomSummaryProvider: inbox, typing: service, uncovered: unlocked)
+        let viewport = context.viewState.typing
+        context.send(viewAction: .roomVisibilityChanged(id: "one", pinned: false, visible: true))
+        #expect(service.viewports.isEmpty)
+        context.send(viewAction: .screenAppeared)
+        #expect(service.viewports.isEmpty)
+        context.send(viewAction: .sceneActive(true))
+        #expect(Array(service.viewports.values) == [["one"]])
+        context.send(viewAction: .sceneActive(false))
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        unlocked.send(false)
+        context.send(viewAction: .sceneActive(true))
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        unlocked.send(true)
+        #expect(Array(service.viewports.values) == [["one"]])
+        #expect(viewport.typingIDs == ["one"])
+        userSettings.account.sharePresence = false
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        service.typing.send(["one"])
+        #expect(viewport.typingIDs.isEmpty)
+        userSettings.account.sharePresence = true
+        #expect(viewport.typingIDs == ["one"])
+        context.isSearchFieldFocused = true
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        try await deferFulfillment(context.$viewState) { $0.rooms.isEmpty }.fulfill()
+        context.isSearchFieldFocused = false
+        try await deferFulfillment(context.$viewState) { !$0.rooms.isEmpty }.fulfill()
+        #expect(viewport.typingIDs == ["one"])
+        context.send(viewAction: .screenDisappeared)
+        #expect(viewport.typingIDs.isEmpty)
+        #expect(service.viewports.isEmpty)
+        #expect(inbox.ids == ["one"])
+    }
+    
+    @Test("An invite can keep the same viewport position without retaining a typing listener")
+    func typingMembership() async throws {
+        let service = InboxTypingServiceMock()
+        let invite = try #require([RoomSummary].mockInvites.first)
+        let joined = RoomSummary.mock(id: invite.id, name: "Joined")
+        let page = CurrentValueSubject<[RoomSummary], Never>([joined])
+        let provider = RoomSummaryProviderMock(.init(state: .loaded([joined])))
+        provider.roomListPublisher = page.asCurrentValuePublisher()
+        userSettings.account.sharePresence = true
+        setupViewModel(roomSummaryProvider: provider, typing: service, uncovered: .init(true))
+        context.send(viewAction: .screenAppeared)
+        context.send(viewAction: .sceneActive(true))
+        context.send(viewAction: .roomVisibilityChanged(id: invite.id, pinned: false, visible: true))
+        service.typing.send([invite.id])
+        #expect(context.viewState.typing.typingIDs == [invite.id])
+        page.send([invite])
+        try await deferFulfillment(context.$viewState) { $0.rooms.first?.isSelectable == false }.fulfill()
+        #expect(service.viewports.isEmpty)
+        #expect(context.viewState.typing.typingIDs.isEmpty)
+        service.typing.send([])
+        page.send([joined])
+        try await deferFulfillment(context.$viewState) { $0.rooms.first?.isSelectable == true }.fulfill()
+        #expect(Array(service.viewports.values) == [[invite.id]])
+        #expect(context.viewState.typing.typingIDs.isEmpty)
+    }
+    
+    @Test("Typing dots never replace draft text, pending sends or failed message feedback")
+    func typingPrecedence() {
+        let service = InboxTypingServiceMock(typing: ["one"])
+        let viewport = InboxTypingViewport()
+        viewport.connect(service)
+        viewport.isAllowed = true
+        viewport.sceneActive = true
+        viewport.isVisible = true
+        viewport.updateVisibleIDs(["one"])
+        let summary = RoomSummary.mock(id: "one", name: "Chat")
+        var room = HomeScreenRoom(summary: summary)
+        #expect(viewport.showsIndicator(for: room))
+        room.draft = .init(plainText: "Draft", kind: .message)
+        #expect(!viewport.showsIndicator(for: room))
+        for pending in [RoomSummary.LastMessageState.sending, .failed] {
+            let message = RoomSummary.mock(id: "one", name: "Chat", lastMessageState: pending)
+            #expect(!viewport.showsIndicator(for: HomeScreenRoom(summary: message)))
+        }
+    }
+    
+    @Test("Focusing an empty search clears exact subscriptions and returning restores visible rows")
+    func emptySearchViewport() async throws {
+        let inbox = ViewportProvider()
+        setupViewModel(roomSummaryProvider: inbox)
+        #expect(inbox.ids.isEmpty)
+        context.send(viewAction: .roomVisibilityChanged(id: "one", pinned: false, visible: true))
+        #expect(inbox.ids == ["one"])
+        #expect(inbox.range == 0..<1)
+        context.isSearchFieldFocused = true
+        #expect(inbox.ids.isEmpty)
+        #expect(inbox.range == nil)
+        try await deferFulfillment(context.$viewState) { $0.rooms.isEmpty }.fulfill()
+        context.isSearchFieldFocused = false
+        try await deferFulfillment(context.$viewState) { !$0.rooms.isEmpty }.fulfill()
+        #expect(inbox.ids == ["one"])
+        #expect(inbox.range == 0..<1)
+    }
+    
+    @Test("An invite takes precedence over a stale full-index pin in either publication order", arguments: [true, false])
+    func retainedPinOnInvite(indexFirst: Bool) async throws {
+        var invite = try #require([RoomSummary].mockInvites.first)
+        invite.isFavourite = true
+        let pin = RoomSummary.mock(id: invite.id, name: "Joined", isFavourite: true)
+        let page = CurrentValueSubject<[RoomSummary], Never>([pin])
+        let summaries = CurrentValueSubject<[RoomSummary], Never>([pin])
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([pin])))
+        inbox.roomListPublisher = page.asCurrentValuePublisher()
+        let index = RoomSummaryProviderMock(.init(state: .loaded([pin])))
+        index.roomListPublisher = summaries.asCurrentValuePublisher()
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        #expect(context.viewState.sections.pinned.map(\.id) == [pin.id])
+        let marker = RoomSummary.mock(id: "marker", name: "Marker", isFavourite: true)
+        if indexFirst {
+            summaries.send([invite, marker])
+            try await deferFulfillment(context.$viewState) { $0.sections.pinned.map(\.id) == [pin.id, marker.id] }.fulfill()
+        }
+        page.send([invite])
+        try await deferFulfillment(context.$viewState) { !$0.sections.unpinned.invites.isEmpty }.fulfill()
+        #expect(!context.viewState.sections.pinned.contains { $0.id == invite.id })
+        if !indexFirst {
+            summaries.send([invite, marker])
+            try await deferFulfillment(context.$viewState) { $0.sections.pinned.map(\.id) == [marker.id] }.fulfill()
+        }
+        #expect(context.viewState.sections.unpinned.map(\.id) == [invite.id])
+        #expect(context.viewState.sections.pinned.map(\.id) == [marker.id])
+    }
+    
+    @Test("Returning from a filter reads the latest index after a remote pin change")
+    func changedPinsWhileFiltered() async throws {
+        let pin = RoomSummary.mock(id: "old", name: "Old", isFavourite: true)
+        let summaries = CurrentValueSubject<[RoomSummary], Never>([pin])
+        let index = RoomSummaryProviderMock(.init(state: .loaded([pin])))
+        index.roomListPublisher = summaries.asCurrentValuePublisher()
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "regular", name: "Regular")])))
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        try await deferFulfillment(context.$viewState) { $0.sections.pinned.map(\.id) == ["old"] }.fulfill()
+        context.filtersState.activateFilter(.people)
+        try await deferFulfillment(context.$viewState) { !$0.usesPinGrid && $0.sections.pinned.isEmpty }.fulfill()
+        summaries.send([.mock(id: "new", name: "New", isFavourite: true)])
+        context.filtersState.deactivateFilter(.people)
+        try await deferFulfillment(context.$viewState) { $0.usesPinGrid && $0.sections.pinned.map(\.id) == ["new"] }.fulfill()
+    }
+    
+    @Test("Search, active filters and the inbox preference switch to the normal list")
+    func gridVisibility() {
+        setupViewModel()
+        #expect(context.viewState.usesPinGrid)
+        context.isSearchFieldFocused = true
+        #expect(!context.viewState.usesPinGrid)
+        context.isSearchFieldFocused = false
+        context.filtersState.activateFilter(.favourites)
+        #expect(!context.viewState.usesPinGrid)
+        context.filtersState.deactivateFilter(.favourites)
+        #expect(context.viewState.usesPinGrid)
+        userSettings.app.inboxPreferences.showsPinnedChats = false
+        #expect(!context.viewState.usesPinGrid)
+    }
+    
+    @Test("An inbox containing only low priority chats exposes its filters on launch")
+    func lowPriorityOnlyInbox() async throws {
+        let inbox = RoomSummaryProviderMock(.init(state: .loaded([])))
+        inbox.statePublisher = .init(.loaded(totalNumberOfRooms: 1))
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "quiet", name: "Weekend reading", isLowPriority: true)])))
+        setupViewModel(roomSummaryProvider: inbox, staticRoomSummaryProvider: index)
+        #expect(context.viewState.rooms.isEmpty)
+        try await deferFulfillment(context.$viewState) { $0.shouldShowFilters }.fulfill()
+        #expect(context.filtersState.availableFilters.contains(.lowPriority))
+    }
+    
     @Test("Skeletons are shown when the cached rooms are slow to publish")
     func roomListModeSlowCachedRooms() async throws {
         _ = setupViewModelWithManualProvider(state: .loaded(totalNumberOfRooms: 8))
@@ -580,7 +1091,240 @@ final class HomeScreenViewModelTests {
         stateSubject.send(.loaded(totalNumberOfRooms: 9))
         try await failure.fulfill()
     }
+}
+
+// MARK: - Inbox selection
+
+extension HomeScreenViewModelTests {
+    @Test("Relaunch restores compatible Archive filters in order and returning from a room keeps them")
+    func archiveRelaunch() {
+        var direct = RoomSummary.mock(id: "a", name: "A", activeMembersCount: 2)
+        direct.isDirect = true
+        direct.canReplyToPeer = true
+        direct.latestMessageDirection = .incoming(senderID: "peer")
+        let index = RoomSummaryProviderMock(.init(state: .loaded([direct, .mock(id: "b", name: "B")])))
+        let archive = BeeperInboxServiceMock(.init(snapshot: .init(archivedRoomIDs: ["a", "b"])))
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.archive)))
+        context.filtersState.activateFilter(.unanswered)
+        context.filtersState.activateFilter(.people)
+        
+        setupViewModel(staticRoomSummaryProvider: index, archive: archive)
+        #expect(context.viewState.folder == .archive)
+        #expect(context.filtersState.activeFilters == [.unanswered, .people])
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+        context.send(viewAction: .selectRoom(roomIdentifier: "a"))
+        context.send(viewAction: .screenAppeared)
+        #expect(context.viewState.folder == .archive)
+        #expect(context.filtersState.activeFilters == [.unanswered, .people])
+    }
     
+    @Test("Unknown, disabled and incompatible choices are ignored without rewriting saved intent")
+    func unavailableChoices() {
+        userSettings.app.lowPriorityFilterEnabled = false
+        userSettings.app.mentionsFilterEnabled = false
+        let saved = SavedInboxFilters(folder: .archive, filters: ["future", "unanswered", "rooms", "lowPriority", "mentions", "unreads", "invites"])
+        userSettings.account.inboxSelection = saved
+        setupViewModel()
+        #expect(!context.viewState.supportsArchive)
+        #expect(context.viewState.folder == .inbox)
+        #expect(context.filtersState.activeFilters == [.unanswered, .unreads])
+        #expect(userSettings.account.inboxSelection == saved)
+    }
+    
+    @Test("Unreadable labels retain the selected ID until a successful read confirms deletion")
+    func labelRelaunch() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let label = InboxLabel(name: "Meetings", roomIDs: ["a"])
+        let store = InboxLabelStore(file: url)
+        try store.save(label)
+        let index = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "a", name: "A")])))
+        setupViewModel(staticRoomSummaryProvider: index, labels: store)
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.label(label.id))))
+        let data = try Data(contentsOf: url)
+        try Data("corrupt".utf8).write(to: url)
+        let unreadable = InboxLabelStore(file: url)
+        setupViewModel(staticRoomSummaryProvider: index, labels: unreadable)
+        #expect(context.viewState.folderNotice == .labelsUnavailable)
+        #expect(context.viewState.rooms.isEmpty)
+        #expect(userSettings.account.inboxSelection?.folder == .label(label.id))
+        try data.write(to: url)
+        context.send(viewAction: .reloadLabels)
+        #expect(context.viewState.rooms.map(\.id) == ["a"])
+        try PropertyListEncoder().encode([InboxLabel]()).write(to: url)
+        setupViewModel(staticRoomSummaryProvider: index, labels: InboxLabelStore(file: url))
+        #expect(context.viewState.folder == .inbox)
+        #expect(userSettings.account.inboxSelection?.folder == .inbox)
+    }
+    
+    @Test("A delayed network matches by ID through a partial index and can be cleared")
+    func delayedNetwork() async throws {
+        var first = RoomSummary.mock(id: "a", name: "A")
+        first.network = ChatNetwork(id: "one", name: "Relay")
+        var second = RoomSummary.mock(id: "b", name: "B", isFavourite: true)
+        second.network = ChatNetwork(id: "two", name: "Relay")
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let index = RoomSummaryProviderMock(.init())
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(context.viewState.selectedNetwork == nil)
+        context.send(viewAction: .setNetwork(second.network))
+        context.filtersState.activateFilter(.favourites)
+        setupViewModel(staticRoomSummaryProvider: index, observeNetworks: true)
+        #expect(context.viewState.selectedNetwork == nil)
+        let partial = deferFulfillment(context.$viewState) { $0.networks.count == 1 }
+        rooms.send([first])
+        try await partial.fulfill()
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(userSettings.account.inboxSelection?.networkID == "two")
+        let restored = deferFulfillment(context.$viewState) { $0.selectedNetwork?.id == "two" }
+        rooms.send([first, second])
+        try await restored.fulfill()
+        #expect(context.filtersState.activeFilters == [.favourites])
+        #expect(context.viewState.rooms.map(\.id) == ["b"])
+        #expect(context.filtersState.joinedOnly)
+        context.filtersState.clearFilters()
+        context.send(viewAction: .setNetwork(nil))
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("A new Inbox choice cancels a delayed network even when the visible selection is already empty")
+    func pendingNetworkReset() async throws {
+        var room = RoomSummary.mock(id: "a", name: "A")
+        room.network = ChatNetwork(id: "one", name: "Relay")
+        let index = RoomSummaryProviderMock(.init(state: .loaded([room])))
+        userSettings.account.inboxSelection = .init(networkID: "one")
+        setupViewModel(staticRoomSummaryProvider: index, observeNetworks: true)
+        #expect(context.viewState.selectedNetwork == nil)
+        let arrived = deferFulfillment(context.$viewState) { !$0.networks.isEmpty }
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        try await arrived.fulfill()
+        #expect(context.viewState.selectedNetwork == nil)
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+    }
+    
+    @Test("Showing Invites without a prominent prompt restores a saved filter unless Inbox was chosen")
+    func optionalInvites() async throws {
+        userSettings.app.prominentInvitesFilterEnabled = true
+        userSettings.account.inboxSelection = .init(filters: ["invites"])
+        let index = RoomSummaryProviderMock(.init(state: .loaded([])))
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(!context.filtersState.isFiltering)
+        let gained = deferFulfillment(context.$viewState) { $0.bindings.filtersState.isFilterActive(.invites) }
+        userSettings.app.prominentInvitesFilterEnabled = false
+        try await gained.fulfill()
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        let disabled = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == false }
+        userSettings.app.prominentInvitesFilterEnabled = true
+        try await disabled.fulfill()
+        let enabled = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == nil }
+        userSettings.app.prominentInvitesFilterEnabled = false
+        try await enabled.fulfill()
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("Restoring Low Priority waits until the initial label snapshot is installed")
+    func restoreLabelAndPriority() throws {
+        let label = InboxLabel(name: "Evenings", roomIDs: ["a"])
+        let store = InboxLabelStore.inMemory()
+        try store.save(label)
+        userSettings.app.lowPriorityFilterEnabled = true
+        userSettings.account.inboxSelection = .init(folder: .label(label.id), filters: ["lowPriority"])
+        setupViewModel(labels: store)
+        #expect(context.filtersState.isFilterActive(.lowPriority))
+        #expect(context.viewState.folder == .label(label.id))
+        #expect(userSettings.account.inboxSelection?.folder == .label(label.id))
+    }
+    
+    @Test("Low Priority restoration is consistent across capability changes and launch")
+    func restoreLowPriority() {
+        userSettings.app.lowPriorityFilterEnabled = true
+        setupViewModel()
+        context.filtersState.activateFilter(.lowPriority)
+        userSettings.app.lowPriorityFilterEnabled = false
+        #expect(!context.filtersState.isFiltering)
+        #expect(userSettings.account.inboxSelection?.filters == ["lowPriority"])
+        userSettings.app.lowPriorityFilterEnabled = true
+        #expect(context.filtersState.isFilterActive(.lowPriority))
+        userSettings.app.lowPriorityFilterEnabled = false
+        context.send(viewAction: .showInbox(.folder(.inbox)))
+        userSettings.app.lowPriorityFilterEnabled = true
+        #expect(!context.filtersState.isFiltering)
+        setupViewModel()
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("Prominent Invites waits for the index and stays cleared after a new choice")
+    func delayedInvites() async throws {
+        userSettings.app.prominentInvitesFilterEnabled = true
+        userSettings.account.inboxSelection = .init(filters: ["invites"])
+        let rooms = CurrentValueSubject<[RoomSummary], Never>([])
+        let index = RoomSummaryProviderMock(.init())
+        index.roomListPublisher = rooms.asCurrentValuePublisher()
+        setupViewModel(staticRoomSummaryProvider: index)
+        #expect(!context.filtersState.isFiltering)
+        let restored = deferFulfillment(context.$viewState) { $0.bindings.filtersState.isFilterActive(.invites) }
+        rooms.send(.mockInvites)
+        try await restored.fulfill()
+        context.filtersState.clearFilters()
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters())
+        let empty = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == false }
+        rooms.send([])
+        try await empty.fulfill()
+        let available = deferFulfillment(context.$viewState) { $0.bindings.filtersState.hasInvites == true }
+        rooms.send(.mockInvites)
+        try await available.fulfill()
+        #expect(!context.filtersState.isFiltering)
+    }
+    
+    @Test("Search and Matrix Space pills stay separate from the saved Inbox")
+    func temporarySelection() throws {
+        let space = SpaceServiceFilter(room: .mock(id: "space", isSpace: true), level: 0, descendants: ["a"])
+        setupViewModel(spaceFilters: [space])
+        #expect(!context.filtersState.isFiltering)
+        context.filtersState.activateFilter(.unanswered)
+        context.isSearchFieldFocused = true
+        context.searchQuery = "temporary"
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters(filters: ["unanswered"]))
+        context.isSearchFieldFocused = false
+        context.searchQuery = ""
+        context.send(viewAction: .spaceFilters)
+        let picker = try #require(context.spaceFiltersViewModel)
+        picker.context.send(viewAction: .confirm(space))
+        #expect(context.viewState.selectedSpaceFilter == space)
+        #expect(!context.filtersState.isFiltering)
+        context.filtersState.activateFilter(.rooms)
+        #expect(userSettings.account.inboxSelection == SavedInboxFilters(filters: ["unanswered"]))
+        context.send(viewAction: .spaceFilters)
+        #expect(context.viewState.selectedSpaceFilter == nil)
+        #expect(context.filtersState.activeFilters == [.unanswered])
+        setupViewModel()
+        #expect(context.searchQuery.isEmpty)
+        #expect(context.viewState.selectedSpaceFilter == nil)
+        #expect(context.filtersState.activeFilters == [.unanswered])
+    }
+    
+    @Test("Drafts selection is local to the account even with a shared backing store")
+    func accountSelection() {
+        setupViewModel()
+        #expect(context.viewState.folder == .inbox)
+        context.send(viewAction: .showInbox(.folder(.drafts)))
+        let other = userSettings.app.userSettings(for: "@other:example.org")
+        #expect(other.account.inboxSelection == nil)
+        let original = userSettings.app.userSettings(for: "@me:matrix.org")
+        #expect(original.account.inboxSelection?.folder == .drafts)
+        setupViewModel()
+        #expect(context.viewState.folder == .drafts)
+    }
+}
+
+extension HomeScreenViewModelTests {
     private func setupViewModelWithManualProvider(state: RoomSummaryProviderState = .notLoaded) -> (CurrentValueSubject<[RoomSummary], Never>, CurrentValueSubject<RoomSummaryProviderState, Never>) {
         let roomListSubject = CurrentValueSubject<[RoomSummary], Never>([])
         let stateSubject = CurrentValueSubject<RoomSummaryProviderState, Never>(state)
@@ -594,7 +1338,18 @@ final class HomeScreenViewModelTests {
         return (roomListSubject, stateSubject)
     }
     
-    private func setupViewModel(otherAccountUserIDs: [String] = [], securityStatePublisher: CurrentValuePublisher<SessionSecurityState, Never>? = nil, invites: InviteType? = nil, roomSummaryProvider: RoomSummaryProviderMock? = nil) {
+    private func setupViewModel(otherAccountUserIDs: [String] = [],
+                                securityStatePublisher: CurrentValuePublisher<SessionSecurityState, Never>? = nil,
+                                invites: InviteType? = nil,
+                                roomSummaryProvider: RoomSummaryProviderProtocol? = nil,
+                                staticRoomSummaryProvider: RoomSummaryProviderMock? = nil,
+                                archive: BeeperInboxServiceMock? = nil,
+                                typing: InboxTypingServiceMock? = nil,
+                                uncovered: CurrentValueSubject<Bool, Never>? = nil,
+                                labels: InboxLabelStore = .inMemory(),
+                                drafts: ComposerDraftPreviewStore = .init(),
+                                observeNetworks: Bool = false,
+                                spaceFilters: [SpaceServiceFilter] = []) {
         cancellables.removeAll()
         
         var rooms: [RoomSummary] = .mockRooms
@@ -612,6 +1367,11 @@ final class HomeScreenViewModelTests {
         
         clientProxy = ClientProxyMock(.init(userID: "@mock:client.com",
                                             roomSummaryProvider: self.roomSummaryProvider))
+        
+        if let staticRoomSummaryProvider { clientProxy.staticRoomSummaryProvider = staticRoomSummaryProvider }
+        clientProxy.beeperInbox = archive
+        clientProxy.inboxTyping = typing
+        if !spaceFilters.isEmpty { clientProxy.spaceService = SpaceServiceProxyMock(.init(spaceFilters: spaceFilters)) }
         
         clientProxy.joinRoomViaReturnValue = .success(())
         clientProxy.joinRoomAliasReturnValue = .success(())
@@ -632,7 +1392,9 @@ final class HomeScreenViewModelTests {
         }
         
         notificationService = NotificationServiceMock(.init())
-        let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings, notificationService: notificationService))
+        let userSession = UserSessionMock(.init(clientProxy: clientProxy, userSettings: userSettings, inboxLabels: labels,
+                                                composerDraftPreviews: drafts, notificationService: notificationService))
+        if observeNetworks { userSession.inboxNetworks = InboxNetworkCatalog(provider: clientProxy.staticRoomSummaryProvider) }
         if let securityStatePublisher {
             userSession.sessionSecurityStatePublisher = securityStatePublisher
         }
@@ -642,15 +1404,15 @@ final class HomeScreenViewModelTests {
         }
         
         viewModel = HomeScreenViewModel(userSession: userSession,
+                                        mainContentVisiblePublisher: uncovered?.asCurrentValuePublisher(),
                                         availableSessionsPublisher: .init(sessionDetails),
                                         selectedRoomPublisher: CurrentValueSubject<String?, Never>(nil).asCurrentValuePublisher(),
-                                        analyticsService: AnalyticsServiceMock(.init()),
+                                        analyticsService: analyticsService,
                                         bugReportService: BugReportServiceMock(.init()),
                                         userIndicatorController: UserIndicatorControllerMock())
     }
 }
 
-@MainActor
 private extension [HomeScreenRoom] {
     var invites: [HomeScreenRoom] {
         filter { room in
@@ -663,7 +1425,6 @@ private extension [HomeScreenRoom] {
     }
 }
 
-@MainActor
 extension HomeScreenViewModelAction: @MainActor @retroactive Equatable {
     public static func == (lhs: HomeScreenViewModelAction, rhs: HomeScreenViewModelAction) -> Bool {
         switch (lhs, rhs) {
@@ -696,5 +1457,44 @@ extension HomeScreenViewModelAction: @MainActor @retroactive Equatable {
         default:
             false
         }
+    }
+}
+
+private final class ViewportProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvider {
+    private let provider = RoomSummaryProviderMock(.init(state: .loaded([.mock(id: "one", name: "One")])))
+    var statePublisher: CurrentValuePublisher<RoomSummaryProviderState, Never> { provider.statePublisher }
+    var roomListPublisher: CurrentValuePublisher<[RoomSummary], Never> { provider.roomListPublisher }
+    private(set) var ids: [String] = []
+    private(set) var range: Range<Int>?
+    
+    func updateVisibleRange(_ range: Range<Int>?, visibleRoomIDs: [String]) {
+        self.range = range
+        ids = visibleRoomIDs
+    }
+    
+    func updateVisibleRange(_ range: Range<Int>) { Issue.record("Expected exact subscriptions") }
+    func setFilter(_ filter: RoomSummaryProviderFilter) { provider.setFilter(filter) }
+    func setRoomList(_ roomList: RoomList) { Issue.record("Unexpected room list replacement") }
+}
+
+struct InboxPinProjectionTests {
+    @Test("Unrelated updates to a 5000-room index emit only the initial pins and the changed tile")
+    func largeIndex() async throws {
+        var rooms = (0..<5000).map { RoomSummary.mock(id: String($0), name: "Room", isFavourite: $0 == 4999) }
+        let index = CurrentValueSubject<[RoomSummary], Never>(rooms)
+        let pins = InboxPinProjection.publisher(index: index.asCurrentValuePublisher(), enabled: true, hidesLowPriority: true, showAllActivity: true)
+        let emissions = CurrentValueSubject<[[HomeScreenRoom]], Never>([])
+        let subscription = pins.sink { emissions.value.append($0) }
+        defer { subscription.cancel() }
+        try await deferFulfillment(emissions) { $0.count == 1 }.fulfill()
+        #expect(emissions.value.first?.map(\.id) == ["4999"])
+        for position in 0..<10 {
+            rooms[position].name = "Updated"
+            index.send(rooms)
+        }
+        rooms[4999].name = "Changed pin"
+        index.send(rooms)
+        try await deferFulfillment(emissions) { $0.last?.first?.name == "Changed pin" }.fulfill()
+        #expect(emissions.value.count == 2)
     }
 }

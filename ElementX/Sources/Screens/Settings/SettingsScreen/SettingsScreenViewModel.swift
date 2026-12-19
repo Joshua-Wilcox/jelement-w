@@ -127,6 +127,8 @@ class SettingsScreenViewModel: SettingsScreenViewModelType, SettingsScreenViewMo
             actionsSubject.send(.manageAccount(url: url))
         case .linkNewDevice:
             actionsSubject.send(.linkNewDevice)
+        case .inboxPreferences:
+            actionsSubject.send(.inboxPreferences)
         case .notifications:
             actionsSubject.send(.notifications)
         case .secureBackup:

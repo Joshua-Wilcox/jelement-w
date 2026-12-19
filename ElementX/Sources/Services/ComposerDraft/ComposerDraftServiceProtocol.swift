@@ -9,8 +9,8 @@
 import Foundation
 import MatrixRustSDK
 
-struct ComposerDraftProxy: Equatable {
-    enum ComposerDraftType: Equatable {
+nonisolated struct ComposerDraftProxy: Equatable, Sendable {
+    enum ComposerDraftType: Equatable, Sendable {
         case newMessage
         case reply(eventID: String)
         case edit(eventID: String)
@@ -42,13 +42,16 @@ struct ComposerDraftProxy: Equatable {
     let htmlText: String?
     let draftType: ComposerDraftType
     
-    var toRust: ComposerDraft {
-        ComposerDraft(plainText: plainText, htmlText: htmlText, draftType: draftType.toRust, attachments: [])
+    var hasAttachments = false
+    
+    func rustDraft(keeping attachments: [DraftAttachment]) -> ComposerDraft {
+        ComposerDraft(plainText: plainText, htmlText: htmlText, draftType: draftType.toRust, attachments: attachments)
     }
 }
 
 extension ComposerDraftProxy {
     init(from rustDraft: ComposerDraft) {
+        hasAttachments = !rustDraft.attachments.isEmpty
         plainText = rustDraft.plainText
         htmlText = rustDraft.htmlText
         draftType = ComposerDraftType(from: rustDraft.draftType)
@@ -56,19 +59,38 @@ extension ComposerDraftProxy {
 }
 
 enum ComposerDraftServiceError: Error {
+    case conflictingRevision
+    case attachmentDraft
+    case cancelledLoad
+    case supersededLoad
+    case inactiveSession
     case failedToLoadDraft
     case failedToLoadReply
     case failedToSaveDraft
     case failedToClearDraft
 }
 
+typealias ComposerSendCompletion = @MainActor (_ accepted: Bool) -> Void
+
+nonisolated struct ComposerDraftConflict: Identifiable, Sendable {
+    let id: UUID
+    let text: String
+}
+
 // sourcery: AutoMockable
 protocol ComposerDraftServiceProtocol {
-    func saveDraft(_ draft: ComposerDraftProxy) async -> Result<Void, ComposerDraftServiceError>
+    /// Enqueues a save or clear in invocation order for this composer.
+    @discardableResult
+    func persistDraft(_ draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>
+    func pendingConflict() -> ComposerDraftConflict?
+    func dismissConflict(id: UUID)
+    func beginSend() -> UUID
+    /// Enqueues cleanup only for the submitted revision after SDK acceptance.
+    @discardableResult
+    func finishSend(id: UUID, restoring draft: ComposerDraftProxy?) -> Task<Result<Void, ComposerDraftServiceError>, Never>
     func saveVolatileDraft(_ draft: ComposerDraftProxy)
     func loadDraft() async -> Result<ComposerDraftProxy?, ComposerDraftServiceError>
     func loadVolatileDraft() -> ComposerDraftProxy?
-    func clearDraft() async -> Result<Void, ComposerDraftServiceError>
     func clearVolatileDraft()
     func getReply(eventID: String) async -> Result<TimelineItemReply, ComposerDraftServiceError>
 }

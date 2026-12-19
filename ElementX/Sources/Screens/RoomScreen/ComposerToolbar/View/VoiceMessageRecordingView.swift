@@ -9,10 +9,10 @@
 import Compound
 import DSWaveformImage
 import DSWaveformImageViews
-import Foundation
 import SwiftUI
 
 struct VoiceMessageRecordingView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var recorderState: AudioRecorderState
     @ScaledMetric private var waveformLineWidth = 2.0
     @ScaledMetric private var waveformLinePadding = 2.0
@@ -34,19 +34,27 @@ struct VoiceMessageRecordingView: View {
     }
     
     var body: some View {
-        HStack(spacing: 8) {
-            VoiceMessageRecordingBadge()
-                .frame(width: recordingIndicatorSize, height: recordingIndicatorSize)
-            
-            Text(timeLabelContent)
-                .lineLimit(1)
-                .font(.compound.bodySMSemibold)
-                .foregroundColor(.compound.textSecondary)
-                .monospacedDigit()
-                .fixedSize()
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        
+        layout {
+            HStack(spacing: 8) {
+                VoiceMessageRecordingBadge()
+                    .frame(width: recordingIndicatorSize, height: recordingIndicatorSize)
+                    .accessibilityHidden(true)
+                
+                Text(timeLabelContent)
+                    .lineLimit(1)
+                    .font(.compound.bodySMSemibold)
+                    .foregroundColor(.compound.textSecondary)
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
+            }
             
             WaveformLiveCanvas(samples: recorderState.waveformSamples,
                                configuration: configuration)
+                .frame(minHeight: 24)
+                .accessibilityHidden(true)
         }
         .padding(.leading, 2)
         .padding(.trailing, 8)
@@ -54,13 +62,15 @@ struct VoiceMessageRecordingView: View {
 }
 
 private struct VoiceMessageRecordingBadge: View {
-    @State private var opacity: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var opacity: CGFloat = 0.4
     
     var body: some View {
         Circle()
             .foregroundColor(.red)
-            .opacity(opacity)
+            .opacity(reduceMotion ? 1 : opacity)
             .onAppear {
+                guard !reduceMotion else { return }
                 withElementAnimation(.easeOut(duration: 1).repeatForever(autoreverses: true)) {
                     opacity = 1
                 }
@@ -74,5 +84,10 @@ struct VoiceMessageRecordingView_Previews: PreviewProvider, TestablePreview {
     static var previews: some View {
         VoiceMessageRecordingView(recorderState: recorderState)
             .fixedSize(horizontal: false, vertical: true)
+        VoiceMessageRecordingView(recorderState: recorderState)
+            .frame(width: 180)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.dynamicTypeSize, .accessibility5)
+            .preferredColorScheme(.dark)
     }
 }

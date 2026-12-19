@@ -37,5 +37,7 @@ test_output
 Components/Secrets/vendor/*
 !Components/Secrets/vendor/package-2
 
-# Local SDK development override
+# Local SDK development override and patched Beeper FLOE build workspace
+.sdk-build/
 matrix-rust-components-swift
+Tools/SDKPatches/**/__pycache__/

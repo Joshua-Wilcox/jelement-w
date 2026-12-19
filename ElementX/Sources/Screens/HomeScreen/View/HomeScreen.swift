@@ -13,6 +13,7 @@ import SwiftUI
 
 struct HomeScreen: View {
     @Environment(\.isInSidebar) private var isInSidebar
+    @Environment(\.scenePhase) private var scenePhase
     
     @ObservedObject var context: HomeScreenViewModel.Context
     
@@ -30,12 +31,38 @@ struct HomeScreen: View {
                    actions: leaveRoomAlertActions,
                    message: leaveRoomAlertMessage)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(Compound.supportsGlass ? .inline : .automatic)
-            .toolbar { toolbar }
+            .navigationBarTitleDisplayMode(Compound.supportsGlass || context.viewState.selection != nil ? .inline : .automatic)
+            .toolbar {
+                if context.viewState.selection != nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.actionCancel) { context.send(viewAction: .selection(.cancel)) }
+                    }
+                } else {
+                    toolbar
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let selection = context.viewState.selection {
+                    InboxSelectionBar(selection: selection, state: context.viewState) { context.send(viewAction: .selection($0)) }
+                }
+            }
+            .environment(context.viewState.typing)
+            .onDisappear {
+                context.send(viewAction: .screenDisappeared)
+                cancelSelection()
+            }
+            .onChange(of: scenePhase, initial: true) {
+                context.send(viewAction: .sceneActive(scenePhase == .active))
+                if scenePhase == .background { cancelSelection() }
+            }
+            .onChange(of: context.viewState.selectedRoomID) { cancelSelection() }
+            .onChange(of: context.viewState.bindings.filtersState.activeFilters) { cancelSelection() }
+            .onChange(of: context.viewState.usesPinGrid) { cancelSelection() }
+            .onChange(of: context.viewState.selectedSpaceFilter) { cancelSelection() }
             .toolbarRole(Compound.supportsGlass ? .editor : .automatic)
             .background(Color.compound.bgCanvasDefault.ignoresSafeArea())
             .track(screen: .Home)
-            .toolbarBloom(hasSearchBar: context.viewState.isRoomListSearchEnabled)
+            .tint(JelementStyle.accent)
             .sentryTrace("\(Self.self)")
             .sheet(item: $context.spaceFiltersViewModel) { vm in
                 ChatsSpaceFiltersScreen(context: vm.context)
@@ -51,11 +78,70 @@ struct HomeScreen: View {
     
     // MARK: - Private
     
+    private func cancelSelection() {
+        if context.viewState.selection != nil { context.send(viewAction: .selection(.cancel)) }
+    }
+    
     private var title: String {
-        if let selectedSpace = context.viewState.selectedSpaceFilter {
+        if let selection = context.viewState.selection {
+            UntranslatedL10n.screenLabelSelectedIos(selection.ids.count)
+        } else if let selectedSpace = context.viewState.selectedSpaceFilter {
             selectedSpace.room.name
         } else {
-            L10n.screenRoomlistMainSpaceTitle
+            context.viewState.folderTitle
+        }
+    }
+    
+    @ViewBuilder
+    private var folderMenu: some View {
+        let state = context.viewState
+        if state.canBeginSelection {
+            Button {
+                context.send(viewAction: .selection(.begin))
+            } label: {
+                Label(UntranslatedL10n.screenRoomlistSelectChatsIos, systemImage: "checkmark.circle")
+            }
+            Divider()
+        }
+        if case .label(let id) = state.folder, !state.labelReadError {
+            Button {
+                context.send(viewAction: .label(.init(id: id)))
+            } label: {
+                Label(UntranslatedL10n.screenLabelEditIos, systemImage: "pencil")
+            }
+            Divider()
+        }
+        folderButton(.inbox, symbol: "tray")
+        folderButton(.drafts, symbol: "doc")
+        if state.supportsArchive { folderButton(.archive, symbol: "archivebox") }
+        if state.lowPriorityEnabled {
+            Button {
+                context.send(viewAction: .showInbox(.filter(.lowPriority)))
+            } label: {
+                Label(RoomListFilter.lowPriority.localizedName, systemImage: "arrow.down.circle")
+            }
+        }
+        Section(UntranslatedL10n.screenInboxMenuLabelsIos) {
+            if state.labelReadError {
+                Button(UntranslatedL10n.screenLabelRetryIos) { context.send(viewAction: .reloadLabels) }
+            } else {
+                ForEach(state.labels) { label in
+                    folderButton(.label(label.id), symbol: "tag")
+                }
+                Button {
+                    context.send(viewAction: .label(.init()))
+                } label: {
+                    Label(UntranslatedL10n.screenLabelNewIos, systemImage: "plus")
+                }
+            }
+        }
+    }
+    
+    private func folderButton(_ folder: InboxFolder, symbol: String) -> some View {
+        Button {
+            context.send(viewAction: .showInbox(.folder(folder)))
+        } label: {
+            Label(folder.title(in: context.viewState.labels), systemImage: folder == context.viewState.folder ? "checkmark" : symbol)
         }
     }
     
@@ -68,12 +154,27 @@ struct HomeScreen: View {
                 settingsButton
                     .buttonStyle(.borderless)
                 
-                if #available(iOS 26, *) {
-                    Text(title)
-                        .font(isInSidebar ? .compound.bodyLGSemibold : .compound.headingLGBold)
-                        .foregroundStyle(.compound.textPrimary)
-                        .minimumScaleFactor(isInSidebar ? 1 : 0.6) // Allow scaling down to bodyLG if needed.
+                Menu {
+                    folderMenu
+                } label: {
+                    HStack(spacing: 5) {
+                        if #available(iOS 26, *) {
+                            Text(title)
+                                .font(isInSidebar ? .compound.bodyLGSemibold : .compound.headingLGBold)
+                                .lineLimit(1)
+                                .minimumScaleFactor(isInSidebar ? 0.8 : 0.6)
+                                .foregroundStyle(.compound.textPrimary)
+                        }
+                        Image(systemName: "chevron.down.circle.fill")
+                            .font(.body.weight(.medium))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.compound.textSecondary)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(A11yIdentifiers.homeScreen.folderMenu)
             }
         }
         .backportSharedBackgroundVisibility(.hidden)
@@ -87,7 +188,7 @@ struct HomeScreen: View {
             }
         }
         
-        if context.viewState.shouldShowSpaceFilters {
+        if context.viewState.shouldShowSpaceFilters, !context.viewState.inFolder {
             if #available(iOS 26, *) {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
@@ -116,7 +217,7 @@ struct HomeScreen: View {
             Button {
                 context.send(viewAction: .startChat)
             } label: {
-                CompoundIcon(\.plus)
+                JelementStyle.Inbox.composeIcon
             }
             .accessibilityLabel(L10n.actionStartChat)
             .accessibilityIdentifier(A11yIdentifiers.homeScreen.startChat)
@@ -155,7 +256,7 @@ struct HomeScreen: View {
                 if selected {
                     content
                         .backportButtonStyleGlassProminent()
-                        .tint(.compound.bgActionPrimaryRest)
+                        .tint(JelementStyle.accentFill)
                 } else {
                     content
                 }
@@ -190,6 +291,12 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
     static let emptyViewModel = viewModel(.empty)
     static let loadedViewModel = viewModel(.rooms)
     
+    static let lowPriorityViewModel: HomeScreenViewModel = {
+        let viewModel = Self.viewModel(.rooms, rooms: [.mock(id: "quiet", name: "Weekend reading", isLowPriority: true)])
+        viewModel.context.filtersState.activateFilter(.lowPriority)
+        return viewModel
+    }()
+    
     static var previews: some View {
         ElementNavigationStack {
             HomeScreen(context: loadingViewModel.context)
@@ -214,9 +321,15 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
             state.roomListMode == .rooms
         })
         .previewDisplayName("Loaded")
+        
+        ElementNavigationStack {
+            HomeScreen(context: lowPriorityViewModel.context)
+        }
+        .snapshotPreferences(expect: lowPriorityViewModel.context.$viewState.map { $0.rooms.first?.isLowPriority == true })
+        .previewDisplayName("Low Priority")
     }
     
-    static func viewModel(_ mode: HomeScreenRoomListMode) -> HomeScreenViewModel {
+    static func viewModel(_ mode: HomeScreenRoomListMode, rooms: [RoomSummary] = .mockRooms) -> HomeScreenViewModel {
         let userID = "@alice:example.com"
         
         let roomSummaryProviderState: RoomSummaryProviderMockConfigurationState = switch mode {
@@ -225,7 +338,7 @@ struct HomeScreen_Previews: PreviewProvider, TestablePreview {
         case .empty:
             .loaded([])
         case .rooms:
-            .loaded(.mockRooms)
+            .loaded(rooms)
         }
         
         let clientProxy = ClientProxyMock(.init(userID: userID,

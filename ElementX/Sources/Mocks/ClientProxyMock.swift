@@ -11,6 +11,7 @@ import Foundation
 import MatrixRustSDKMocks
 
 struct ClientProxyMockConfiguration {
+    var beeperInbox: BeeperInboxServiceProtocol?
     var homeserver = ""
     var userIDServerName: String?
     var userID: String = RoomMemberProxyMock.mockMe.userID
@@ -53,6 +54,8 @@ extension ClientProxyMock {
     convenience init(_ configuration: ClientProxyMockConfiguration) {
         self.init()
         
+        beeperInbox = configuration.beeperInbox
+        bridgeContactPhotos = BridgeContactPhotos()
         userID = configuration.userID
         deviceID = configuration.deviceID
         

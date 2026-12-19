@@ -27,6 +27,7 @@ enum SettingsScreenCoordinatorAction {
     
     case manageAccount(url: URL)
     case linkNewDevice
+    case inboxPreferences
     case notifications
     case secureBackup
     case moderationAndSafety
@@ -85,6 +86,8 @@ final class SettingsScreenCoordinator: CoordinatorProtocol {
                     actionsSubject.send(.manageAccount(url: url))
                 case .linkNewDevice:
                     actionsSubject.send(.linkNewDevice)
+                case .inboxPreferences:
+                    actionsSubject.send(.inboxPreferences)
                 case .notifications:
                     actionsSubject.send(.notifications)
                 case .secureBackup:

@@ -40,3 +40,128 @@
 "action_clear_local_contact_photo_ios" = "Use profile photo";
 "common_local_contact_explanation_ios" = "These changes are only visible to you on this device.";
 "error_local_contact_ios" = "Couldn’t update the local contact.";
+"error_composer_draft_conflict_ios" = "Another window changed the saved draft. Copy any text you want to keep before closing this window.";
+"error_composer_attachment_draft_ios" = "This draft contains an attachment. You can edit its caption here. Open it in a composer that supports attachments to send it.";
+
+"screen_roomlist_move_to_low_priority" = "Move to Low Priority";
+"screen_roomlist_move_to_inbox" = "Move to Inbox";
+"screen_roomlist_error_update_chat" = "Couldn’t update this chat. Please try again.";
+"screen_roomlist_waiting_for_sync_ios" = "Waiting for this chat to sync. You can retry the same change while other actions remain available.";
+
+"screen_inbox_preferences_title_ios" = "Inbox";
+"screen_inbox_preferences_swipe_right_ios" = "Swipe right";
+"screen_inbox_preferences_swipe_left_ios" = "Swipe left";
+"screen_inbox_preferences_full_swipe_ios" = "Allow full swipe";
+"screen_inbox_preferences_swipe_actions_ios" = "Swipe actions";
+"screen_inbox_preferences_swipe_footer_ios" = "Swipe a chat to reveal an action. Hold a chat to open its menu.";
+"screen_inbox_preferences_show_pins_ios" = "Pinned chats at the top";
+"screen_inbox_preferences_show_network_badges_ios" = "Network badges";
+"screen_inbox_preferences_read_state_ios" = "Read or unread";
+"screen_inbox_preferences_pin_ios" = "Pin or unpin";
+"screen_inbox_preferences_mute_ios" = "Mute or unmute";
+"screen_inbox_preferences_archive_ios" = "Archive or restore";
+"screen_inbox_preferences_no_action_ios" = "No action";
+"screen_inbox_preferences_device_footer_ios" = "These preferences apply on this device.";
+"screen_roomlist_move_earlier_ios" = "Move earlier";
+"screen_roomlist_move_later_ios" = "Move later";
+"screen_roomlist_filter_groups_ios" = "Groups";
+"screen_roomlist_filter_unanswered_ios" = "Unanswered";
+"screen_roomlist_empty_unanswered_ios" = "No unanswered DMs";
+"screen_roomlist_unanswered_hint_ios" = "Direct chats appear here when the latest message is from the other person, even after you’ve read it.";
+"screen_roomlist_filter_direct_ios" = "DMs";
+"screen_roomlist_empty_pins_ios" = "No pinned chats";
+"screen_roomlist_pin_hint_ios" = "Touch and hold a chat, then choose Pin to keep it at the top of your inbox.";
+"screen_roomlist_empty_groups_ios" = "No group chats";
+"screen_label_new_ios" = "New label";
+"screen_label_edit_ios" = "Edit label";
+"screen_label_details_ios" = "Name and icon";
+"screen_label_colour_ios" = "Colour";
+"screen_label_icon_ios" = "Icon";
+"screen_label_search_ios" = "Search chats";
+"screen_label_selected_ios" = "Selected (%1$d)";
+"screen_label_local_ios" = "Labels are saved only on this device for this account.";
+"screen_label_empty_ios" = "Join a chat to add it to a label.";
+"screen_label_delete_ios" = "Delete label";
+"screen_label_delete_message_ios" = "This removes the label from this device. Your chats and contacts will stay unchanged.";
+"screen_label_error_load_ios" = "This label is unavailable. Close the editor and try again.";
+"screen_label_error_save_ios" = "Couldn’t save your changes. The label may have changed elsewhere. Reopen the editor and try again.";
+"a11y_label_tag_ios" = "Tag";
+"a11y_label_home_ios" = "Home";
+"a11y_label_folder_ios" = "Folder";
+"a11y_label_red_ios" = "Red";
+"a11y_label_pink_ios" = "Pink";
+"a11y_label_orange_ios" = "Orange";
+"screen_inbox_menu_title_ios" = "Menu";
+"screen_inbox_menu_labels_ios" = "Labels";
+"screen_inbox_menu_filters_ios" = "Filters";
+"screen_inbox_menu_drafts_ios" = "Drafts";
+"screen_inbox_menu_archive_ios" = "Archive";
+"screen_roomlist_archive_ios" = "Archive";
+"screen_roomlist_restore_ios" = "Unarchive";
+"screen_roomlist_archive_error_ios" = "Couldn’t update the archive. The chat will stay here until the change is confirmed.";
+"screen_roomlist_archive_incomplete_ios" = "This chat is still catching up. Try again after it finishes syncing.";
+"screen_roomlist_archive_permission_ios" = "Your account doesn’t have permission to change the archive for this chat.";
+"screen_roomlist_archive_partial_ios" = "Marked as unread. The chat couldn’t be moved back to your inbox. Try Unarchive again.";
+"screen_roomlist_archive_rate_limit_ios" = "Too many changes. Please try again in a moment.";
+"screen_roomlist_empty_drafts_ios" = "No saved drafts";
+"screen_roomlist_empty_drafts_detail_ios" = "Text and reply drafts saved in chats on this device appear here.";
+"screen_roomlist_empty_archive_ios" = "No archived chats";
+"screen_roomlist_empty_archive_detail_ios" = "Touch and hold a chat and choose Archive to move it here.";
+"screen_roomlist_empty_label_ios" = "No chats in this label";
+"screen_roomlist_empty_label_detail_ios" = "Tap the label name above and choose Edit label to add chats.";
+"screen_roomlist_empty_inbox_ios" = "Your inbox is clear";
+"screen_roomlist_empty_inbox_detail_ios" = "Open the menu to see archived and low priority chats.";
+"screen_roomlist_draft_prefix_ios" = "Draft:";
+"screen_roomlist_add_label_ios" = "Add to label";
+"screen_label_error_reload_ios" = "This label has changed in another window. Reload to see the latest version.";
+"screen_label_reload_ios" = "Reload";
+
+"screen_label_read_failed_ios" = "Labels couldn’t be loaded.";
+"screen_label_retry_ios" = "Retry loading labels";
+"screen_label_unavailable_chats_ios" = "Unavailable chats";
+"screen_label_unavailable_chats_detail_ios" = "Deselect a chat to remove it from this label.";
+"screen_roomlist_archive_pending_ios" = "Some chats are still syncing";
+"screen_roomlist_archive_pending_detail_ios" = "Archived chats will appear here when their status is confirmed.";
+
+"screen_inbox_networks_ios" = "Networks";
+"screen_inbox_all_networks_ios" = "All networks";
+
+"screen_roomlist_custom_notifications_ios" = "Custom notifications";
+"screen_roomlist_custom_notifications_detail_ios" = "Muting would replace this chat’s custom notification settings. You can change them in chat settings.";
+
+"screen_roomlist_already_muted_ios" = "This chat is already muted";
+"screen_roomlist_already_unmuted_ios" = "This chat is already unmuted";
+
+"screen_inbox_choose_chat_ios" = "Select a chat or space";
+"a11y_voice_playback_position_ios" = "Voice message playback position";
+"screen_roomlist_select_chats_ios" = "Select Chats";
+"screen_roomlist_confirm_selection_ios" = "Apply this to %1$d of %2$d selected chats?";
+"screen_roomlist_selection_changed_ios" = "Some chats have changed or are still syncing. Review your selection and try again.";
+"screen_roomlist_selection_stopped_ios" = "Couldn’t finish updating the chats. Review the remaining selection before trying again.";
+"screen_roomlist_selection_progress_ios" = "%1$d of %2$d";
+"screen_roomlist_added_to_label_ios" = "Added to label";
+"screen_roomlist_flag_cleared_only_ios" = "The unread mark was cleared, but the read receipt couldn’t be confirmed. The remaining chats were skipped.";
+
+"screen_timeline_reply_history_ios" = "Reply history";
+"screen_timeline_reply_history_limit_ios" = "Open the earliest message to continue.";
+"screen_timeline_reply_history_unavailable_ios" = "Earlier replies are unavailable.";
+"a11y_jump_to_original_message_ios" = "Jump to original message";
+
+"action_show_transcript_ios" = "Show transcript";
+"action_hide_transcript_ios" = "Hide transcript";
+"a11y_show_video_ios" = "Show video";
+"screen_home_typing_ios" = "Typing…";
+
+"screen_room_details_chat_info_ios" = "Chat Info";
+"screen_room_details_more_ios" = "More";
+"screen_room_details_normal_priority_ios" = "Normal Priority";
+
+"screen_room_details_error_retry_tag_ios" = "Couldn’t retry this change. You can try again while waiting for the chat to sync.";
+"screen_room_details_error_pins_ios" = "Couldn’t open pinned messages. Check your connection and try again.";
+
+"screen_room_search_prompt_ios" = "Search this chat";
+"screen_room_search_coverage_ios" = "Search includes only messages indexed on this device. Older messages may be missing.";
+"screen_room_search_empty_ios" = "No matches in indexed messages";
+"screen_room_search_more_ios" = "No matches to show yet. Load more to keep searching.";
+"screen_room_search_error_ios" = "Couldn’t search this chat. Try again.";
+"screen_room_search_page_error_ios" = "Couldn’t load more messages. Retry to restart the search.";

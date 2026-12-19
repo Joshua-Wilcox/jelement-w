@@ -12,6 +12,27 @@ import SwiftUI
 typealias RoomDetailsScreenViewModelType = StateStoreViewModelV2<RoomDetailsScreenViewState, RoomDetailsScreenViewAction>
 
 class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScreenViewModelProtocol {
+    private enum TagChange {
+        case favourite(Bool)
+        case lowPriority(Bool)
+        
+        func matches(_ info: RoomInfoProxyProtocol) -> Bool {
+            switch self {
+            case .favourite(let value): info.isFavourite == value && (!value || !info.isLowPriority)
+            case .lowPriority(let value): info.isLowPriority == value && (!value || !info.isFavourite)
+            }
+        }
+    }
+    
+    typealias TagTimeoutScheduler = (@escaping @MainActor @Sendable () -> Void) -> Void
+    
+    private let scheduleTagTimeout: TagTimeoutScheduler
+    private var summary: RoomSummary?
+    private var receivedSummary = false
+    private var previewedAvatar: RoomAvatar?
+    @CancellableTask private var loadAvatar: Task<Void, Never>?
+    private var verificationTask: Task<Void, Never>?
+    private var pendingTag: (id: UUID, change: TagChange)?
     private let roomProxy: JoinedRoomProxyProtocol
     private let userSession: UserSessionProtocol
     private let analyticsService: AnalyticsServiceProtocol
@@ -19,23 +40,7 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     private let notificationSettingsProxy: NotificationSettingsProxyProtocol
     private let attributedStringBuilder: AttributedStringBuilderProtocol
     
-    private var pinnedEventsTimelineItemProvider: TimelineItemProviderProtocol? {
-        didSet {
-            guard let pinnedEventsTimelineItemProvider else {
-                return
-            }
-            
-            state.pinnedEventsActionState = .loaded(numberOfItems: pinnedEventsTimelineItemProvider.itemProxies.filter(\.isEvent).count)
-            
-            pinnedEventsTimelineItemProvider.updatePublisher
-                // When pinning or unpinning an item, the timeline might return empty for a short while, so we need to debounce it to prevent weird UI behaviours like the banner disappearing
-                .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
-                .sink { [weak self] updatedItems, _ in
-                    self?.state.pinnedEventsActionState = .loaded(numberOfItems: updatedItems.filter(\.isEvent).count)
-                }
-                .store(in: &cancellables)
-        }
-    }
+    @CancellableTask private var loadPins: Task<Void, Never>?
     
     private var actionsSubject: PassthroughSubject<RoomDetailsScreenViewModelAction, Never> = .init()
     
@@ -48,7 +53,11 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
          analyticsService: AnalyticsServiceProtocol,
          userIndicatorController: UserIndicatorControllerProtocol,
          notificationSettingsProxy: NotificationSettingsProxyProtocol,
-         attributedStringBuilder: AttributedStringBuilderProtocol) {
+         attributedStringBuilder: AttributedStringBuilderProtocol,
+         scheduleTagTimeout: @escaping TagTimeoutScheduler = { action in
+             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { action() }
+         }) {
+        self.scheduleTagTimeout = scheduleTagTimeout
         self.roomProxy = roomProxy
         self.userSession = userSession
         self.analyticsService = analyticsService
@@ -80,24 +89,17 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
             }
         }
         
-        userSession.clientProxy.homeserverReachabilityPublisher
-            .filter { $0 == .reachable }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.setupPinnedEventsTimelineItemProviderIfNeeded()
-            }
-            .store(in: &cancellables)
-        
         Task {
             if case let .success(permalinkURL) = await roomProxy.matrixToPermalink() {
                 state.permalink = permalinkURL
             }
         }
         
+        if !roomProxy.infoPublisher.value.isSpace { observeInbox() }
         updateRoomInfo(roomProxy.infoPublisher.value)
         
         setupRoomSubscription()
-        Task { await fetchMembersIfNeeded() }
+        Task { await roomProxy.updateMembers() }
         
         setupNotificationSettingsSubscription()
         fetchNotificationSettings()
@@ -106,8 +108,9 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     // MARK: - Public
     
     func stop() {
-        state.bindings.mediaPreviewItem?.dismissImmediately()
-        state.bindings.mediaPreviewItem = nil
+        loadPins = nil
+        state.openingPins = false
+        dismissAvatar()
     }
     
     override func process(viewAction: RoomDetailsScreenViewAction) {
@@ -125,15 +128,17 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         case .confirmLeave:
             Task { await leaveRoom() }
         case .processTapIgnore:
-            state.bindings.ignoreUserRoomAlertItem = .init(action: .ignore)
+            guard let id = state.dmRecipientInfo?.member.id else { return }
+            state.bindings.ignoreUserRoomAlertItem = .init(action: .ignore, userID: id)
         case .processTapUnignore:
-            state.bindings.ignoreUserRoomAlertItem = .init(action: .unignore)
+            guard let id = state.dmRecipientInfo?.member.id else { return }
+            state.bindings.ignoreUserRoomAlertItem = .init(action: .unignore, userID: id)
         case .processTapEdit, .processTapAddTopic:
             actionsSubject.send(.requestEditDetailsPresentation)
         case .ignoreConfirmed:
-            Task { await ignore() }
+            if let id = state.dmRecipientInfo?.member.id { Task { await ignore(id) } }
         case .unignoreConfirmed:
-            Task { await unignore() }
+            if let id = state.dmRecipientInfo?.member.id { Task { await unignore(id) } }
         case .processTapNotifications:
             if state.notificationSettingsState.isError {
                 fetchNotificationSettings()
@@ -149,14 +154,30 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         case .processTapImagePacks:
             actionsSubject.send(.requestImagePacksPresentation)
         case .toggleFavourite(let isFavourite):
-            Task { await toggleFavourite(isFavourite) }
+            changeTag(.favourite(isFavourite))
+        case .setLowPriority(let value):
+            guard state.lowPriorityEnabled else { return }
+            changeTag(.lowPriority(value))
+        case .retryTag:
+            guard state.tagSync.canRetry, let pendingTag else { return }
+            changeTag(pendingTag.change, retryID: pendingTag.id)
+        case .archive(let restore):
+            changeArchive(restore: restore)
         case .processTapRolesAndPermissions:
             actionsSubject.send(.requestRolesAndPermissionsPresentation)
         case .processTapCall(let isVoiceCall):
             userSession.elementCallService.requestCall(roomProxy: roomProxy, isVoiceCall: isVoiceCall)
         case .processTapPinnedEvents:
-            analyticsService.trackInteraction(name: .PinnedMessageRoomInfoButton)
-            actionsSubject.send(.displayPinnedEventsTimeline)
+            openPinnedMessages()
+        case .setLabel(let id, let included):
+            setLabel(id, included: included)
+        case .retryLabels:
+            userSession.inboxLabels.retryLoading()
+        case .createLabel:
+            guard !state.labelsUnavailable, roomProxy.infoPublisher.value.membership == .joined else { return }
+            actionsSubject.send(.createLabel)
+        case .searchChat:
+            openSearch()
         case .processTapMediaEvents:
             actionsSubject.send(.displayMediaEventsTimeline)
         case .processTapRequestsToJoin:
@@ -266,18 +287,29 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
             .weakAssign(to: \.state.knockRequestsCount, on: self)
             .store(in: &cancellables)
         
+        resolveRecipient(refreshMembers: true)
         roomProxy.membersPublisher.combineLatest(roomProxy.identityStatusChangesPublisher)
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                Task { await self?.updateMemberIdentityVerificationStates() }
+                self?.resolveRecipient(refreshMembers: true)
             }
             .store(in: &cancellables)
     }
     
     private func updateRoomInfo(_ roomInfo: RoomInfoProxyProtocol) {
+        let encryptionChanged = state.isEncrypted != roomInfo.isEncrypted
         state.isEncrypted = roomInfo.isEncrypted
+        resolveRecipient(refreshMembers: encryptionChanged)
         state.isDirect = roomInfo.isDirect
         state.bindings.isFavourite = roomInfo.isFavourite
+        state.isLowPriority = roomInfo.isLowPriority
+        if pendingTag?.change.matches(roomInfo) == true {
+            pendingTag = nil
+            state.tagSync = .idle
+        }
         
+        state.pinnedEventCount = roomInfo.pinnedEventIDs.count
         state.joinedMembersCount = roomInfo.joinedMembersCount
         
         state.details = roomProxy.details
@@ -308,53 +340,85 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         }
     }
     
-    private func fetchMembersIfNeeded() async {
-        roomProxy.membersPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self, ownUserID = roomProxy.ownUserID] members in
-                guard let self else { return }
-                
-                if let accountOwner = members.first(where: { $0.userID == ownUserID }) {
-                    self.state.accountOwner = .init(withProxy: accountOwner)
-                }
-                
-                guard roomProxy.infoPublisher.value.isDM else {
-                    return
-                }
-                
-                if let dmRecipient = members.first(where: { $0.userID != ownUserID }) {
-                    self.state.dmRecipientInfo = .init(member: .init(withProxy: dmRecipient))
-                    
-                    Task { await self.updateMemberIdentityVerificationStates() }
-                }
-            }
-            .store(in: &cancellables)
+    private func resolveRecipient(refreshMembers: Bool = false) {
+        let members = roomProxy.membersPublisher.value
+        let ownID = roomProxy.ownUserID
+        if refreshMembers {
+            state.accountOwner = members.first { $0.userID == ownID }.map { RoomMemberDetails(withProxy: $0) }
+        }
         
-        await roomProxy.updateMembers()
+        let room = roomProxy.infoPublisher.value
+        let isCurrent = summary?.contactIdentity?.matches(room, members: members, ownID: ownID) != false
+        if isCurrent, let summary, summary.isDM == true, summary.contactIdentity != nil {
+            state.contactName = summary.name
+            state.contactAvatar = userSession.clientProxy.bridgeContactPhotos?.resolve(summary.avatar, source: summary.bridgePhoto, members: members) ?? summary.avatar
+        } else {
+            state.contactName = nil
+            state.contactAvatar = nil
+        }
+        if let previewedAvatar, previewedAvatar != (state.contactAvatar ?? room.avatar) { dismissAvatar() }
+        let peer = isCurrent ? recipient(in: members, ownID: ownID) : nil
+        var contact = summary?.contact(ownUserID: ownID)
+        if case .heroes(let users) = state.contactAvatar, let current = users.first, current.id == contact?.id {
+            contact = contact?.withAvatarURL(current.avatarURL)
+        }
+        state.editableContact = contact?.id == peer?.userID ? contact : nil
+        let showMembers = peer == nil || summary?.bridgedContact != nil || !room.isDM || room.activeMembersCount > 2
+        let changed = peer?.userID != state.dmRecipientInfo?.member.id
+        guard changed || refreshMembers || showMembers != state.showsPeople else { return }
+        state.showsPeople = showMembers
+        if changed { state.bindings.ignoreUserRoomAlertItem = nil }
+        state.dmRecipientInfo = peer.map { DMRecipientInfo(member: RoomMemberDetails(withProxy: $0)) }
+        verificationTask?.cancel()
+        state.hasMemberIdentityVerificationStateViolations = false
+        guard state.isEncrypted else { return }
+        verificationTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.updateMemberIdentityVerificationStates()
+        }
+    }
+    
+    private func recipient(in members: [RoomMemberProxyProtocol], ownID: String) -> RoomMemberProxyProtocol? {
+        // A temporary gap in the index must never promote the bridge bot to the recipient.
+        guard let summary else {
+            guard !receivedSummary, roomProxy.infoPublisher.value.isDM else { return nil }
+            return singlePeer(in: members, ownID: ownID)
+        }
+        guard summary.isJoined, !summary.isTombstoned, summary.joinRequestType == nil,
+              summary.isDM ?? roomProxy.infoPublisher.value.isDM else { return nil }
+        if let id = summary.bridgedContact?.id {
+            guard id != ownID else { return nil }
+            return members.first { $0.userID == id && $0.membership == .join && !$0.isServiceMember }
+        }
+        guard summary.network == nil, let peer = singlePeer(in: members, ownID: ownID) else { return nil }
+        let services = Set(members.filter { $0.isActive && $0.isServiceMember }.map(\.userID))
+        guard summary.heroes.allSatisfy({ $0.id == ownID || $0.id == peer.userID || services.contains($0.id) }) else { return nil }
+        return peer
+    }
+    
+    private func singlePeer(in members: [RoomMemberProxyProtocol], ownID: String) -> RoomMemberProxyProtocol? {
+        let peers = members.filter { $0.userID != ownID && ($0.membership == .join || $0.membership == .invite) }
+        let people = peers.filter { !$0.isServiceMember }
+        guard roomProxy.infoPublisher.value.activeMembersCount <= peers.count + 1, people.count == 1 else { return nil }
+        return people.first
     }
     
     private func updateMemberIdentityVerificationStates() async {
-        guard roomProxy.infoPublisher.value.isEncrypted else {
-            // We don't care about identity statuses on non-encrypted rooms
-            return
+        if let id = state.dmRecipientInfo?.member.id,
+           case let .success(identity) = await userSession.clientProxy.userIdentity(for: id, fallBackToServer: true),
+           !Task.isCancelled, var recipient = state.dmRecipientInfo, recipient.member.id == id {
+            recipient.verificationState = identity?.verificationState
+            state.dmRecipientInfo = recipient
         }
         
-        if roomProxy.infoPublisher.value.isDM {
-            if var dmRecipientInfo = state.dmRecipientInfo,
-               case let .success(userIdentity) = await userSession.clientProxy.userIdentity(for: dmRecipientInfo.member.id, fallBackToServer: true) {
-                dmRecipientInfo.verificationState = userIdentity?.verificationState
-                state.dmRecipientInfo = dmRecipientInfo
+        guard state.showsPeople else { return }
+        for member in roomProxy.membersPublisher.value {
+            guard !Task.isCancelled else { return }
+            if case let .success(identity) = await userSession.clientProxy.userIdentity(for: member.userID, fallBackToServer: false),
+               !Task.isCancelled, identity?.verificationState == .verificationViolation {
+                state.hasMemberIdentityVerificationStateViolations = true
+                return
             }
-        } else {
-            for member in roomProxy.membersPublisher.value {
-                if case let .success(userIdentity) = await userSession.clientProxy.userIdentity(for: member.userID, fallBackToServer: false),
-                   userIdentity?.verificationState == .verificationViolation {
-                    state.hasMemberIdentityVerificationStateViolations = true
-                    return
-                }
-            }
-            
-            state.hasMemberIdentityVerificationStateViolations = false
         }
     }
     
@@ -393,7 +457,7 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     }
     
     private func toggleMuteNotifications() async {
-        guard case .loaded(let notificationMode) = state.notificationSettingsState else { return }
+        guard !state.isProcessingMuteToggleAction, case .loaded(let notificationMode) = state.notificationSettingsState else { return }
         state.isProcessingMuteToggleAction = true
         switch notificationMode.mode {
         case .mute:
@@ -418,12 +482,121 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         state.isProcessingMuteToggleAction = false
     }
     
-    private func toggleFavourite(_ isFavourite: Bool) async {
-        if case let .failure(error) = await roomProxy.flagAsFavourite(isFavourite) {
-            MXLog.error("Failed flagging room as favourite with error: \(error)")
-            state.bindings.isFavourite = !isFavourite
+    private func observeInbox() {
+        let store = userSession.inboxLabels
+        store.retryLoading()
+        store.labelsPublisher
+            .sink { [weak self] labels in
+                self?.state.labelsUnavailable = store.hasLoadError
+                self?.state.labels = store.hasLoadError ? [] : labels
+            }
+            .store(in: &cancellables)
+        
+        let id = roomProxy.id
+        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .map { rooms in rooms.first { $0.id == id } }
+            .sink { [weak self] summary in
+                guard let self else { return }
+                if summary != nil { receivedSummary = true }
+                self.summary = summary
+                resolveRecipient()
+                state.network = summary?.network
+            }
+            .store(in: &cancellables)
+        
+        state.lowPriorityEnabled = userSession.userSettings.app.lowPriorityFilterEnabled
+        userSession.userSettings.app.lowPriorityFilterEnabledPublisher
+            .removeDuplicates()
+            .weakAssign(to: \.state.lowPriorityEnabled, on: self)
+            .store(in: &cancellables)
+        
+        userSession.clientProxy.beeperInbox?.snapshotPublisher
+            .sink { [weak self] snapshot in
+                self?.state.isArchived = snapshot.archivedRoomIDs.contains(id)
+                self?.state.archiveBusy = snapshot.busyRoomIDs.contains(id)
+            }
+            .store(in: &cancellables)
+    }
+    
+    private func setLabel(_ id: UUID, included: Bool) {
+        let store = userSession.inboxLabels
+        guard !store.hasLoadError, roomProxy.infoPublisher.value.membership == .joined,
+              let label = store.labelsPublisher.value.first(where: { $0.id == id }) else {
+            showInboxError(UntranslatedL10n.screenLabelErrorSaveIos)
+            return
+        }
+        guard label.roomIDs.contains(roomProxy.id) != included else { return }
+        do {
+            try store.toggle(roomID: roomProxy.id, labelID: id)
+        } catch {
+            showInboxError(UntranslatedL10n.screenLabelErrorSaveIos)
+        }
+    }
+    
+    private func changeArchive(restore: Bool) {
+        guard !state.archiveBusy, !state.writingArchive, state.isArchived == restore, let service = userSession.clientProxy.beeperInbox else { return }
+        state.writingArchive = true
+        Task {
+            defer { state.writingArchive = false }
+            guard case .failure(let error) = await service.perform(restore ? .restore : .archive, roomID: roomProxy.id) else { return }
+            let message: String
+            switch error {
+            case .cancelled: return
+            case .permissionDenied: message = UntranslatedL10n.screenRoomlistArchivePermissionIos
+            case .rateLimited: message = UntranslatedL10n.screenRoomlistArchiveRateLimitIos
+            case .incomplete, .busy: message = UntranslatedL10n.screenRoomlistArchiveIncompleteIos
+            default: message = UntranslatedL10n.screenRoomlistArchiveErrorIos
+            }
+            showInboxError(message)
+        }
+    }
+    
+    private func changeTag(_ change: TagChange, retryID: UUID? = nil) {
+        guard !state.writingTag, pendingTag?.id == retryID,
+              !change.matches(roomProxy.infoPublisher.value) else { return }
+        state.writingTag = true
+        Task {
+            defer { state.writingTag = false }
+            do {
+                try Task.checkCancellation()
+                switch change {
+                case .favourite(let value):
+                    try await roomProxy.flagAsFavourite(value).get()
+                    analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
+                case .lowPriority(let value):
+                    try await roomProxy.setLowPriority(value).get()
+                }
+                guard pendingTag?.id == retryID, !change.matches(roomProxy.infoPublisher.value) else { return }
+                awaitTagEcho(change)
+            } catch is CancellationError {
+                return
+            } catch RoomProxyError.sdkError(let error) where error is CancellationError {
+                return
+            } catch {
+                if let retryID {
+                    if pendingTag?.id == retryID { state.tagSync = .retryFailed }
+                } else {
+                    showInboxError(UntranslatedL10n.screenRoomlistErrorUpdateChat)
+                }
+            }
+        }
+    }
+    
+    private func awaitTagEcho(_ change: TagChange) {
+        let id = UUID()
+        pendingTag = (id, change)
+        state.tagSync = .waiting
+        scheduleTagTimeout { [weak self] in
+            guard let self, pendingTag?.id == id else { return }
+            state.tagSync = .overdue
+        }
+    }
+    
+    private func showInboxError(_ message: String) {
+        if state.bindings.alertInfo == nil {
+            state.bindings.alertInfo = .init(id: .alert, title: L10n.commonError, message: message)
         } else {
-            analyticsService.trackInteraction(name: .MobileRoomFavouriteToggle)
+            userIndicatorController.submitIndicator(.init(title: message))
         }
     }
     
@@ -441,16 +614,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         }
     }
     
-    private func ignore() async {
-        guard let dmUserID = state.dmRecipientInfo?.member.id else {
-            MXLog.error("Attempting to ignore a nil DM Recipient")
-            state.bindings.alertInfo = .init(id: .unknown)
-            return
-        }
-        
+    private func ignore(_ dmUserID: String) async {
+        guard state.dmRecipientInfo?.member.id == dmUserID else { return }
         state.isProcessingIgnoreRequest = true
         let result = await userSession.clientProxy.ignoreUser(dmUserID)
         state.isProcessingIgnoreRequest = false
+        guard state.dmRecipientInfo?.member.id == dmUserID else { return }
         switch result {
         case .success:
             // Mutating the optional in place when built for Release crashes 🤷‍♂️
@@ -462,16 +631,12 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
         }
     }
     
-    private func unignore() async {
-        guard let dmUserID = state.dmRecipientInfo?.member.id else {
-            MXLog.error("Attempting to unignore a nil DM Recipient")
-            state.bindings.alertInfo = .init(id: .unknown)
-            return
-        }
-        
+    private func unignore(_ dmUserID: String) async {
+        guard state.dmRecipientInfo?.member.id == dmUserID else { return }
         state.isProcessingIgnoreRequest = true
         let result = await userSession.clientProxy.unignoreUser(dmUserID)
         state.isProcessingIgnoreRequest = false
+        guard state.dmRecipientInfo?.member.id == dmUserID else { return }
         switch result {
         case .success:
             // Mutating the optional in place when built for Release crashes 🤷‍♂️
@@ -484,30 +649,59 @@ class RoomDetailsScreenViewModel: RoomDetailsScreenViewModelType, RoomDetailsScr
     }
     
     private func displayFullScreenAvatar(_ url: URL) {
-        let loadingIndicatorIdentifier = "roomAvatarLoadingIndicator"
-        userIndicatorController.submitIndicator(UserIndicator(id: loadingIndicatorIdentifier, type: .modal, title: L10n.commonLoading, persistent: true))
-        
-        Task {
-            defer {
-                userIndicatorController.retractIndicatorWithId(loadingIndicatorIdentifier)
-            }
-            
-            state.bindings.mediaPreviewItem = await MediaPreviewItem.load(from: url, title: roomProxy.infoPublisher.value.displayName, using: userSession.mediaProvider)
-        }
-    }
-    
-    private func setupPinnedEventsTimelineItemProviderIfNeeded() {
-        guard pinnedEventsTimelineItemProvider == nil else {
+        let avatar = state.contactAvatar ?? roomProxy.infoPublisher.value.avatar
+        switch avatar {
+        case .heroes(let users):
+            guard users.contains(where: { $0.avatarURL == url && $0.localAvatar == nil }) else { return }
+        case .room(_, _, let current), .space(_, _, let current):
+            guard current == url else { return }
+        case .tombstoned:
             return
         }
         
-        Task {
-            guard case let .success(pinnedEventsTimeline) = await roomProxy.pinnedEventsTimeline() else {
-                return
-            }
-            
-            if pinnedEventsTimelineItemProvider == nil {
-                pinnedEventsTimelineItemProvider = pinnedEventsTimeline.timelineItemProvider
+        previewedAvatar = avatar
+        let title = state.contactName ?? roomProxy.infoPublisher.value.displayName
+        let loadingIndicatorIdentifier = "roomAvatarLoadingIndicator-\(UUID())"
+        userIndicatorController.submitIndicator(UserIndicator(id: loadingIndicatorIdentifier, type: .modal, title: L10n.commonLoading, persistent: true))
+        loadAvatar = Task { [weak self, userIndicatorController, mediaProvider = userSession.mediaProvider] in
+            defer { userIndicatorController.retractIndicatorWithId(loadingIndicatorIdentifier) }
+            guard !Task.isCancelled else { return }
+            let item = await MediaPreviewItem.load(from: url, title: title, using: mediaProvider)
+            guard !Task.isCancelled, let self, previewedAvatar == avatar else { return }
+            state.bindings.mediaPreviewItem = item
+        }
+    }
+    
+    private func dismissAvatar() {
+        loadAvatar = nil
+        previewedAvatar = nil
+        state.bindings.mediaPreviewItem?.dismissImmediately()
+        state.bindings.mediaPreviewItem = nil
+    }
+    
+    private func openSearch() {
+        let info = roomProxy.infoPublisher.value
+        guard info.membership == .joined, !info.isSpace else {
+            showInboxError(UntranslatedL10n.screenRoomSearchErrorIos)
+            return
+        }
+        actionsSubject.send(.displayRoomSearch)
+    }
+    
+    private func openPinnedMessages() {
+        guard !state.openingPins, roomProxy.infoPublisher.value.membership == .joined else { return }
+        state.openingPins = true
+        loadPins = Task { [weak self, roomProxy] in
+            let result = await roomProxy.pinnedEventsTimeline()
+            guard let self, !Task.isCancelled else { return }
+            state.openingPins = false
+            guard roomProxy.infoPublisher.value.membership == .joined else { return }
+            switch result {
+            case .success:
+                analyticsService.trackInteraction(name: .PinnedMessageRoomInfoButton)
+                actionsSubject.send(.displayPinnedEventsTimeline)
+            case .failure:
+                showInboxError(UntranslatedL10n.screenRoomDetailsErrorPinsIos)
             }
         }
     }

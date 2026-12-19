@@ -44,6 +44,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         actionsSubject.eraseToAnyPublisher()
     }
     
+    private var composerReplyID: String?
     private var currentUserProxy: RoomMemberProxyProtocol?
     
     private var paginateBackwardsTask: Task<Void, Never>?
@@ -237,7 +238,11 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .stopLiveLocationSharing(let id):
             state.stoppedLiveLocationIDs.insert(id)
             Task { await stopLiveLocationSharing() }
+        case .showReplyHistory(let eventID):
+            guard !state.messageSelection.isActive, state.timelineKind != .pinned else { return }
+            state.bindings.replyHistory = ReplyHistory(startID: eventID, room: roomProxy)
         case .focusOnEventID(let eventID):
+            state.bindings.replyHistory = nil
             Task { await focusOnEvent(eventID: eventID) }
         case .focusLive:
             focusLive()
@@ -260,12 +265,13 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     func process(composerAction: ComposerToolbarViewModelAction) {
         switch composerAction {
-        case .sendMessage(let message, let html, let mode, let intentionalMentions):
+        case .sendMessage(let message, let html, let mode, let intentionalMentions, let completion):
             Task {
                 await sendCurrentMessage(message,
                                          html: html,
                                          mode: mode,
-                                         intentionalMentions: intentionalMentions)
+                                         intentionalMentions: intentionalMentions,
+                                         completion: completion)
             }
         case .editLastMessage:
             editLastMessage()
@@ -274,6 +280,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         case .handlePasteOrDrop(let providers):
             timelineInteractionHandler.handlePasteOrDrop(providers)
         case .composerModeChanged(mode: let mode):
+            composerReplyID = mode.replyEventID
             trackComposerMode(mode)
         case .composerFocusedChanged(isFocused: let isFocused):
             composerFocusedSubject.send(isFocused)
@@ -564,7 +571,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
     
     private func setupUserSettingsSubscriptions() {
         userSettings.account.sharePresencePublisher
-            .weakAssign(to: \.state.showReadReceipts, on: self)
+            .sink { [weak self] allowed in
+                self?.state.showReadReceipts = allowed
+                if !allowed { self?.state.typingMembers = [] }
+            }
             .store(in: &cancellables)
         
         userSettings.app.viewSourceEnabledPublisher
@@ -797,43 +807,53 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         actionsSubject.send(.displayRoom(roomID: resolvedAlias.roomId, via: resolvedAlias.servers))
     }
     
-    private func sendCurrentMessage(_ message: String, html: String?, mode: ComposerMode, intentionalMentions: IntentionalMentions) async {
+    private func sendCurrentMessage(_ message: String,
+                                    html: String?,
+                                    mode: ComposerMode,
+                                    intentionalMentions: IntentionalMentions,
+                                    completion: ComposerSendCompletion) async {
         guard !message.isEmpty else {
             fatalError("This message should never be empty")
         }
         
+        let result: Result<Void, TimelineProxyError>
         switch mode {
         case .reply(let eventID, _, _):
-            await timelineController.sendMessage(message,
-                                                 html: html,
-                                                 inReplyToEventID: eventID,
-                                                 intentionalMentions: intentionalMentions)
+            result = await timelineController.sendMessage(message,
+                                                          html: html,
+                                                          inReplyToEventID: eventID,
+                                                          intentionalMentions: intentionalMentions)
         case .edit(let originalEventOrTransactionID, .default):
-            await timelineController.edit(originalEventOrTransactionID,
-                                          message: message,
-                                          html: html,
-                                          intentionalMentions: intentionalMentions)
+            result = await timelineController.edit(originalEventOrTransactionID,
+                                                   message: message,
+                                                   html: html,
+                                                   intentionalMentions: intentionalMentions)
         case .edit(let originalEventOrTransactionID, .addCaption),
              .edit(let originalEventOrTransactionID, .editCaption):
-            await timelineController.editCaption(originalEventOrTransactionID,
-                                                 message: message,
-                                                 html: html,
-                                                 intentionalMentions: intentionalMentions)
+            result = await timelineController.editCaption(originalEventOrTransactionID,
+                                                          message: message,
+                                                          html: html,
+                                                          intentionalMentions: intentionalMentions)
         case .default:
             switch slashCommand(message: message) {
             case .join:
                 await handleJoinCommand(message: message)
+                completion(false)
+                scrollToBottom()
+                return
             case .none:
-                await timelineController.sendMessage(message,
-                                                     html: html,
-                                                     inReplyToEventID: nil,
-                                                     intentionalMentions: intentionalMentions)
+                result = await timelineController.sendMessage(message,
+                                                              html: html,
+                                                              inReplyToEventID: nil,
+                                                              intentionalMentions: intentionalMentions)
             }
         case .recordVoiceMessage, .previewVoiceMessage:
             MXLog.error("Ignoring sendCurrentMessage with invalid composer mode: \(mode)")
+            completion(false)
             return
         }
         
+        completion((try? result.get()) != nil)
         scrollToBottom()
     }
     
@@ -935,6 +955,10 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         
         updateHasNewMessagesAtBottom(with: timelineItemsDictionary)
         
+        state.replyHistoryIndex = ReplyHistoryIndex(timelineItems,
+                                                    preserving: state.replyHistoryIndex,
+                                                    threadFocus: state.timelineKind.isThread,
+                                                    composerReplyID: composerReplyID)
         state.timelineState.itemsDictionary = timelineItemsDictionary
         state.timelineState.recomputeReadMarkerUniqueID()
     }
@@ -1091,21 +1115,23 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
             pillContext.viewState = .reference(displayText: PillUtilities.roomPillDisplayText(roomName: roomSummary?.name, rawRoomText: id))
         }
     }
-    
-    // MARK: - User Indicators
-    
-    private func showFocusLoadingIndicator() {
+}
+
+// MARK: - User Indicators
+
+private extension TimelineViewModel {
+    func showFocusLoadingIndicator() {
         userIndicatorController.submitIndicator(UserIndicator(id: Constants.focusTimelineToastIndicatorID,
                                                               type: .toast(progress: .indeterminate),
                                                               title: L10n.commonLoading,
                                                               persistent: true))
     }
     
-    private func hideFocusLoadingIndicator() {
+    func hideFocusLoadingIndicator() {
         userIndicatorController.retractIndicatorWithId(Constants.focusTimelineToastIndicatorID)
     }
     
-    private func displayAlert(_ type: TimelineAlertInfoType) {
+    func displayAlert(_ type: TimelineAlertInfoType) {
         switch type {
         case .audioRecodingPermissionError:
             state.bindings.alertInfo = .init(id: type,
@@ -1157,7 +1183,7 @@ class TimelineViewModel: TimelineViewModelType, TimelineViewModelProtocol {
         }
     }
     
-    private func displayErrorToast(_ title: String) {
+    func displayErrorToast(_ title: String) {
         userIndicatorController.submitIndicator(UserIndicator(id: Constants.toastErrorID,
                                                               type: .toast,
                                                               title: title,
@@ -1374,11 +1400,12 @@ extension TimelineViewModel {
     static func mock(timelineKind: TimelineKind = .live,
                      timelineController: TimelineControllerMock? = nil,
                      hasPredecessor: Bool = false,
-                     contentScannerService: ContentScannerServiceProtocol? = nil) -> TimelineViewModel {
+                     contentScannerService: ContentScannerServiceProtocol? = nil,
+                     roomProxy: JoinedRoomProxyProtocol? = nil) -> TimelineViewModel {
         let clientProxyMock = ClientProxyMock(.init())
         clientProxyMock.roomSummaryForAliasReturnValue = .mock(id: "!room:matrix.org", name: "Room")
         clientProxyMock.roomSummaryForIdentifierReturnValue = .mock(id: "!room:matrix.org", name: "Room", canonicalAlias: "#room:matrix.org")
-        let roomProxy = JoinedRoomProxyMock(.init(name: "Preview room", predecessor: hasPredecessor ? .init(roomId: UUID().uuidString) : nil))
+        let roomProxy = roomProxy ?? JoinedRoomProxyMock(.init(name: "Preview room", predecessor: hasPredecessor ? .init(roomId: UUID().uuidString) : nil))
         
         return TimelineViewModel(roomProxy: roomProxy,
                                  focussedEventID: nil,

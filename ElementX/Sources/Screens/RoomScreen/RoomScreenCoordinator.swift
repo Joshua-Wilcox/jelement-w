@@ -63,6 +63,8 @@ final class RoomScreenCoordinator: CoordinatorProtocol {
         actionsSubject.eraseToAnyPublisher()
     }
     
+    var composerContext: ComposerToolbarViewModelType.Context { composerViewModel.context }
+    
     init(parameters: RoomScreenCoordinatorParameters) {
         chatBackgroundStore = parameters.userSession.chatBackgroundStore
         userSettings = parameters.userSession.userSettings
@@ -120,24 +122,24 @@ final class RoomScreenCoordinator: CoordinatorProtocol {
                     actionsSubject.send(.presentReportContent(itemID: itemID, senderID: senderID))
                 case .displayCameraPicker:
                     actionsSubject.send(.presentMediaUploadPicker(mode: .init(source: .camera, selectionType: .multiple(galleryEnabled: userSettings.app.galleryEnabled)),
-                                                                  caption: composerViewModel.context.plainComposerText))
+                                                                  caption: composerContext.plainComposerText))
                 case .displayMediaPicker:
                     actionsSubject.send(.presentMediaUploadPicker(mode: .init(source: .photoLibrary, selectionType: .multiple(galleryEnabled: userSettings.app.galleryEnabled)),
-                                                                  caption: composerViewModel.context.plainComposerText))
+                                                                  caption: composerContext.plainComposerText))
                 case .displayDocumentPicker:
                     actionsSubject.send(.presentMediaUploadPicker(mode: .init(source: .documents(), selectionType: .multiple(galleryEnabled: userSettings.app.galleryEnabled)),
-                                                                  caption: composerViewModel.context.plainComposerText))
+                                                                  caption: composerContext.plainComposerText))
                 case .displayMediaPreview(let mediaPreviewViewModel):
                     roomViewModel.displayMediaPreview(mediaPreviewViewModel)
                 case .displayLocationPicker:
                     actionsSubject.send(.presentLocationPicker)
                 case .displayNewPollForm:
-                    actionsSubject.send(.presentPollForm(mode: .new(topic: composerViewModel.context.plainComposerText.string)))
+                    actionsSubject.send(.presentPollForm(mode: .new(topic: composerContext.plainComposerText.string)))
                 case .displayEditPollForm(let eventID, let poll):
                     actionsSubject.send(.presentPollForm(mode: .edit(eventID: eventID, poll: poll)))
                 case .displayMediaUploadPreviewScreen(let mediaURLs):
                     actionsSubject.send(.presentMediaUploadPreviewScreen(mediaURLs: mediaURLs,
-                                                                         caption: composerViewModel.context.plainComposerText))
+                                                                         caption: composerContext.plainComposerText))
                 case .displaySenderDetails(userID: let userID):
                     actionsSubject.send(.presentRoomMemberDetails(userID: userID))
                 case .displayMessageForwarding(let forwardingPayload):
@@ -238,7 +240,7 @@ final class RoomScreenCoordinator: CoordinatorProtocol {
     }
     
     func toPresentable() -> AnyView {
-        let composerToolbar = ComposerToolbar(context: composerViewModel.context)
+        let composerToolbar = ComposerToolbar(context: composerContext)
         
         return AnyView(RoomScreen(context: roomViewModel.context,
                                   timelineContext: timelineViewModel.context,

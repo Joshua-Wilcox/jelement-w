@@ -20,6 +20,9 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
     private var actionsSubject: PassthroughSubject<RoomMemberDetailsScreenViewModelAction, Never> = .init()
     
     private var roomMemberProxy: RoomMemberProxyProtocol?
+    private var avatarTask: Task<Void, Never>?
+    private var bridgePhoto: BridgeContactPhoto?
+    private var isStopped = false
     
     var actions: AnyPublisher<RoomMemberDetailsScreenViewModelAction, Never> {
         actionsSubject.eraseToAnyPublisher()
@@ -44,8 +47,24 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
         
         Task {
             await loadMember()
-            hideMemberLoadingIndicator()
+            if !isStopped { hideMemberLoadingIndicator() }
         }
+        
+        userSession.clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .map { [roomID = roomProxy.id] rooms in rooms.first { $0.id == roomID }?.bridgePhoto }
+            .removeDuplicates()
+            .sink { [weak self] photo in
+                guard let self else { return }
+                bridgePhoto = photo?.userID == userID ? photo : nil
+                if let roomMemberProxy { updateMember(roomMemberProxy) }
+            }
+            .store(in: &cancellables)
+        
+        roomProxy.membersPublisher
+            .dropFirst()
+            .compactMap { members in members.first { $0.userID == userID } }
+            .sink { [weak self] member in self?.updateMember(member) }
+            .store(in: &cancellables)
         
         roomProxy.identityStatusChangesPublisher
             .receive(on: DispatchQueue.main)
@@ -60,9 +79,9 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
     // MARK: - Public
     
     func stop() {
-        state.bindings.mediaPreviewItem?.dismissImmediately()
-        state.bindings.mediaPreviewItem = nil
-        
+        isStopped = true
+        cancellables.removeAll()
+        dismissAvatar()
         hideMemberLoadingIndicator()
     }
     
@@ -77,7 +96,8 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
         case .unignoreConfirmed:
             Task { await unignoreUser() }
         case .displayAvatar(let url):
-            Task { await displayFullScreenAvatar(url) }
+            avatarTask?.cancel()
+            avatarTask = Task { await displayFullScreenAvatar(url) }
         case .openDirectChat:
             openDirectChat()
         case .createDirectChat:
@@ -94,30 +114,47 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
     // MARK: - Private
     
     private func loadMember() async {
-        switch await roomProxy.getMember(userID: state.userID) {
-        case .success(let member):
-            roomMemberProxy = member
-            state.memberDetails = RoomMemberDetails(withProxy: member)
-            state.isOwnMemberDetails = member.userID == roomProxy.ownUserID
-            switch userSession.clientProxy.directRoomForUserID(member.userID) {
-            case .success(let roomID):
+        guard !isStopped else { return }
+        let previousMember = roomMemberProxy
+        let result = await roomProxy.getMember(userID: state.userID)
+        guard !isStopped else { return }
+        
+        // A newer room snapshot can arrive while the SDK is looking up the member.
+        let member = roomMemberProxy === previousMember ? try? result.get() : roomMemberProxy
+        if let member, member.userID == state.userID {
+            updateMember(member)
+            if case let .success(roomID) = userSession.clientProxy.directRoomForUserID(member.userID) {
                 state.dmRoomID = roomID
-            case .failure:
-                break
             }
-        case .failure(let error):
-            MXLog.warning("Failed to find member: \(error)")
-            // As we didn't find a member with the specified user ID in this room we instead
-            // fall back to showing a generic user profile screen as the source is likely
-            // a message containing a permalink to someone who's not in this room.
+        } else {
+            // A permalink can point to someone outside the room.
             actionsSubject.send(.openUserProfile)
         }
         
-        if case let .success(.some(identity)) = await userSession.clientProxy.userIdentity(for: state.userID, fallBackToServer: true) {
+        let identityResult = await userSession.clientProxy.userIdentity(for: state.userID, fallBackToServer: true)
+        guard !isStopped else { return }
+        if case let .success(.some(identity)) = identityResult {
             state.verificationState = identity.verificationState
         } else {
             MXLog.error("Failed to find the member's identity.")
         }
+    }
+    
+    private func updateMember(_ member: RoomMemberProxyProtocol) {
+        if roomMemberProxy == nil {
+            state.isOwnMemberDetails = member.userID == roomProxy.ownUserID
+        }
+        roomMemberProxy = member
+        var details = RoomMemberDetails(withProxy: member)
+        if let bridgePhoto, let photos = userSession.clientProxy.bridgeContactPhotos, member.membership == .join, !member.isServiceMember,
+           bridgePhoto.roster?.matches(roomProxy.infoPublisher.value, members: roomProxy.membersPublisher.value) != false {
+            details.avatarURL = photos.resolve(bridgePhoto, member: member)
+        }
+        guard details != state.memberDetails else { return }
+        if details.avatarURL != state.memberDetails?.avatarURL || details.isBanned {
+            dismissAvatar()
+        }
+        state.memberDetails = details
     }
     
     private func ignoreUser() async {
@@ -167,15 +204,23 @@ class RoomMemberDetailsScreenViewModel: RoomMemberDetailsScreenViewModelType, Ro
     }
     
     private func displayFullScreenAvatar(_ url: URL) async {
-        guard let roomMemberProxy else {
-            fatalError()
-        }
+        guard !Task.isCancelled, !isStopped, let member = state.memberDetails, !member.isBanned, member.avatarURL == url else { return }
         
-        let loadingIndicatorIdentifier = "roomMemberAvatarLoadingIndicator"
-        userIndicatorController.submitIndicator(UserIndicator(id: loadingIndicatorIdentifier, type: .modal, title: L10n.commonLoading, persistent: true))
-        defer { userIndicatorController.retractIndicatorWithId(loadingIndicatorIdentifier) }
+        let indicator = UserIndicator(type: .modal, title: L10n.commonLoading, persistent: true)
+        userIndicatorController.submitIndicator(indicator)
+        defer { userIndicatorController.retractIndicatorWithId(indicator.id) }
         
-        state.bindings.mediaPreviewItem = await MediaPreviewItem.load(from: url, title: roomMemberProxy.displayName, using: userSession.mediaProvider)
+        let item = await MediaPreviewItem.load(from: url, title: member.name, using: userSession.mediaProvider)
+        guard !Task.isCancelled else { return }
+        state.bindings.mediaPreviewItem = item
+    }
+    
+    private func dismissAvatar() {
+        avatarTask?.cancel()
+        avatarTask = nil
+        guard let item = state.bindings.mediaPreviewItem else { return }
+        item.dismissImmediately()
+        state.bindings.mediaPreviewItem = nil
     }
     
     private func openDirectChat() {

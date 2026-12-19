@@ -12,6 +12,7 @@ import SwiftUI
 struct TimelineReactionsView: View {
     private let feedbackGenerator = UIImpactFeedbackGenerator(style: .heavy)
     @Environment(\.layoutDirection) private var layoutDirection: LayoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
     let context: TimelineViewModel.Context
     let itemID: TimelineItemIdentifier
@@ -73,9 +74,10 @@ struct TimelineReactionsView: View {
             }
             .reactionLayoutItem(.addMore)
         }
+        .buttonStyle(.plain)
         .environment(\.layoutDirection, reactionsLayoutDirection)
-        .animation(.easeInOut(duration: 0.1).disabledDuringTests(), value: reactions)
-        .padding(.leading, 4)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.1).disabledDuringTests(), value: reactions)
+        .padding(.horizontal, JelementStyle.Conversation.reactionSpacing)
     }
     
     // MARK: - Private
@@ -94,15 +96,11 @@ struct TimelineReactionsView: View {
         reactions.count > 5
     }
     
-    private var layout: AnyLayout {
-        if isCollapsible {
-            return AnyLayout(CollapsibleReactionLayout(itemSpacing: 4,
-                                                       rowSpacing: 4,
-                                                       collapsed: collapsed.wrappedValue,
-                                                       rowsBeforeCollapsible: 2))
-        }
-        
-        return AnyLayout(HStackLayout(spacing: 4.0))
+    private var layout: CollapsibleReactionLayout {
+        CollapsibleReactionLayout(itemSpacing: JelementStyle.Conversation.reactionSpacing,
+                                  rowSpacing: 0,
+                                  collapsed: collapsed.wrappedValue,
+                                  rowsBeforeCollapsible: isCollapsible ? 2 : nil)
     }
 }
 
@@ -133,38 +131,33 @@ struct TimelineReactionButtonLabel<Content: View>: View {
     
     var body: some View {
         content()
-            .background(backgroundShape.inset(by: 1).fill(overlayBackgroundColor))
-            .overlay(backgroundShape.inset(by: 2.0).strokeBorder(overlayBorderColor))
-            .overlay(backgroundShape.strokeBorder(Color.compound.bgCanvasDefault, lineWidth: 2))
+            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .background(overlayBackgroundColor, in: .capsule)
+            .overlay(Capsule().strokeBorder(overlayBorderColor).allowsHitTesting(false))
+            .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize)
+            .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
     }
     
-    var backgroundShape: some InsettableShape {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-    }
-    
     var overlayBackgroundColor: Color {
-        isHighlighted ? Color.compound.bgSubtlePrimary : .compound.bgSubtleSecondary
+        isHighlighted ? JelementStyle.Conversation.selectedReaction : JelementStyle.Conversation.reaction
     }
     
     var overlayBorderColor: Color {
-        isHighlighted ? Color.compound.borderInteractivePrimary : .clear
+        isHighlighted ? JelementStyle.accent : .compound.separatorPrimary
     }
 }
 
 struct TimelineCollapseButtonLabel: View {
     var collapsed: Bool
-    @ScaledMetric(relativeTo: .subheadline) private var lineHeight = 20
     
     var body: some View {
         TimelineReactionButtonLabel {
-            Text(collapsed ? L10n.screenRoomTimelineReactionsShowMore : L10n.screenRoomTimelineReactionsShowLess)
-                .frame(height: lineHeight, alignment: .center)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 12)
-                .font(.compound.bodyMD)
-                .foregroundColor(.compound.textPrimary)
+            CompoundIcon(collapsed ? \.chevronDown : \.chevronUp, size: .xSmall, relativeTo: .compound.bodySM)
+                .foregroundStyle(.compound.iconSecondary)
         }
+        .accessibilityLabel(collapsed ? L10n.screenRoomTimelineReactionsShowMore : L10n.screenRoomTimelineReactionsShowLess)
     }
 }
 
@@ -223,14 +216,13 @@ struct TimelineReactionButton: View {
                 // to the count text and the lineHeight/padding in the designs.
                 ReactionKeyView(reaction: reaction, mediaProvider: mediaProvider, size: lineHeight)
                     .font(.compound.bodySM)
+                    .lineLimit(1)
+                    .frame(maxWidth: 112)
                     .environment(\.shouldAutomaticallyLoadImages, shouldAutomaticallyLoadImages || isImageRevealed)
                 Text(String(reaction.count))
-                    .font(.compound.bodyMD)
+                    .font(.compound.bodySMSemibold)
                     .foregroundColor(textColor)
             }
-            .frame(height: lineHeight, alignment: .center)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 12)
         }
     }
     
@@ -267,8 +259,6 @@ struct TimelineReactionAddMoreButtonLabel: View {
     var body: some View {
         TimelineReactionButtonLabel {
             CompoundIcon(\.reactionAdd, size: .xSmall, relativeTo: .compound.bodySM)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
                 .foregroundColor(.compound.iconSecondary)
                 .accessibilityLabel(L10n.actionReact)
         }

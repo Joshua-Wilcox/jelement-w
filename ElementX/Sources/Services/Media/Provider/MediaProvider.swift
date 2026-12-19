@@ -13,11 +13,18 @@ import UIKit
 nonisolated struct MediaProvider: MediaProviderProtocol {
     private let mediaLoader: MediaLoaderProtocol
     private let imageCache: Kingfisher.ImageCache
-    private let homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
+    let homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?
+    
+    #if !IS_NSE
+    let videoPosters: VideoPosterStore
+    #endif
     
     init(mediaLoader: MediaLoaderProtocol,
          imageCache: Kingfisher.ImageCache,
          homeserverReachabilityPublisher: CurrentValuePublisher<HomeserverReachability, Never>?) {
+        #if !IS_NSE
+        videoPosters = VideoPosterStore(loader: mediaLoader as? MediaLoader)
+        #endif
         self.mediaLoader = mediaLoader
         self.imageCache = imageCache
         self.homeserverReachabilityPublisher = homeserverReachabilityPublisher
@@ -26,10 +33,10 @@ nonisolated struct MediaProvider: MediaProviderProtocol {
     // MARK: Images
     
     func imageFromSource(_ source: MediaSourceProxy?, size: CGSize?) -> UIImage? {
-        guard let url = source?.url else {
+        guard let source, source.url != nil else {
             return nil
         }
-        let cacheKey = cacheKeyForURL(url, size: size)
+        let cacheKey = cacheKey(for: source, size: size)
         return imageCache.retrieveImageInMemoryCache(forKey: cacheKey, options: nil)
     }
     
@@ -38,7 +45,7 @@ nonisolated struct MediaProvider: MediaProviderProtocol {
             return .success(image)
         }
         
-        let cacheKey = cacheKeyForURL(source.url, size: size)
+        let cacheKey = cacheKey(for: source, size: size)
         
         if let cacheResult = try? await imageCache.retrieveImage(forKey: cacheKey, options: nil),
            let image = cacheResult.image {
@@ -128,6 +135,15 @@ nonisolated struct MediaProvider: MediaProviderProtocol {
         }
     }
     
+    func loadVideoForPlayback(_ source: MediaSourceProxy, filename: String?) async -> Result<MediaFileHandleProxy, MediaProviderError> {
+        guard let loader = mediaLoader as? MediaLoader else { return await loadFileFromSource(source, filename: filename) }
+        do {
+            return try await .success(loader.loadVideoForPlayback(source, filename: filename))
+        } catch {
+            return .failure(.failedRetrievingFile)
+        }
+    }
+    
     // MARK: Thumbnail
     
     func loadThumbnailForSource(source: MediaSourceProxy, size: CGSize) async -> Result<Data, MediaProviderError> {
@@ -142,11 +158,11 @@ nonisolated struct MediaProvider: MediaProviderProtocol {
     
     // MARK: - Private
     
-    private func cacheKeyForURL(_ url: URL, size: CGSize?) -> String {
+    private func cacheKey(for source: MediaSourceProxy, size: CGSize?) -> String {
         if let size {
-            return "\(url.absoluteString){\(size.width),\(size.height)}"
+            return "\(source.cacheIdentity){\(size.width),\(size.height)}"
         } else {
-            return url.absoluteString
+            return source.cacheIdentity
         }
     }
 }

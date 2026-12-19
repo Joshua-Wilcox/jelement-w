@@ -121,7 +121,7 @@ struct TimelineReplyView: View {
                         ReplyView(sender: sender,
                                   plainBody: content.caption ?? content.filename,
                                   formattedBody: content.formattedCaption,
-                                  icon: content.thumbnailInfo.map { .init(kind: .mediaSource($0.source)) })
+                                  icon: .init(kind: .icon(\.videoCallSolid)))
                     case .voice:
                         ReplyView(sender: sender,
                                   plainBody: L10n.commonVoiceMessage,
@@ -184,7 +184,7 @@ struct TimelineReplyView: View {
             
             return switch item {
             case .image(_, let itemContent): .init(kind: .mediaSource(itemContent.thumbnailInfo?.source ?? itemContent.imageInfo.source))
-            case .video(_, let itemContent): itemContent.thumbnailInfo.map { .init(kind: .mediaSource($0.source)) }
+            case .video: .init(kind: .icon(\.videoCallSolid))
             case .audio: .init(kind: .icon(\.audio))
             case .file, .other: .init(kind: .icon(\.attachment))
             }

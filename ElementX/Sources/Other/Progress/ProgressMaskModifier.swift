@@ -10,8 +10,8 @@ import SwiftUI
 
 extension View {
     func progressMask(progress: CGFloat,
-                      trackColor: @autoclosure @MainActor () -> Color = .compound.iconSecondary,
-                      backgroundTrackColor: @autoclosure @MainActor () -> Color = .compound.iconQuaternary) -> some View {
+                      trackColor: @autoclosure @MainActor () -> Color = JelementStyle.Conversation.playedWaveform,
+                      backgroundTrackColor: @autoclosure @MainActor () -> Color = JelementStyle.Conversation.waveform) -> some View {
         modifier(ProgressMaskModifier(progress: progress,
                                       trackColor: trackColor(),
                                       backgroundTrackColor: backgroundTrackColor()))

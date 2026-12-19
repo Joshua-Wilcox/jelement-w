@@ -376,6 +376,13 @@ extension PreviewTests {
     }
 
     @Test
+    func homeScreenPinnedChats() async throws {
+        for (index, preview) in HomeScreenPinnedChats_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func homeScreenRecoveryKeyConfirmationBanner() async throws {
         for (index, preview) in HomeScreenRecoveryKeyConfirmationBanner_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
@@ -427,6 +434,48 @@ extension PreviewTests {
     @Test
     func imageRoomTimelineView() async throws {
         for (index, preview) in ImageRoomTimelineView_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxLabelEditorScreen() async throws {
+        for (index, preview) in InboxLabelEditorScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxMenuScreen() async throws {
+        for (index, preview) in InboxMenuScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxNetworkFilter() async throws {
+        for (index, preview) in InboxNetworkFilter_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxPreferencesScreen() async throws {
+        for (index, preview) in InboxPreferencesScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxSelectionBar() async throws {
+        for (index, preview) in InboxSelectionBar_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func inboxTypingIndicator() async throws {
+        for (index, preview) in InboxTypingIndicator_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
         }
     }
@@ -915,6 +964,13 @@ extension PreviewTests {
     }
 
     @Test
+    func replyHistorySheet() async throws {
+        for (index, preview) in ReplyHistorySheet_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func reportContentScreen() async throws {
         for (index, preview) in ReportContentScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
@@ -1106,6 +1162,13 @@ extension PreviewTests {
     @Test
     func roomScreen() async throws {
         for (index, preview) in RoomScreen_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func roomSearchScreen() async throws {
+        for (index, preview) in RoomSearchScreen_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
         }
     }
@@ -1391,6 +1454,13 @@ extension PreviewTests {
     }
 
     @Test
+    func timelineAppearance() async throws {
+        for (index, preview) in TimelineAppearance_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
     func timelineDeliveryStatusView() async throws {
         for (index, preview) in TimelineDeliveryStatusView_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
@@ -1652,6 +1722,13 @@ extension PreviewTests {
     @Test
     func voiceMessageRoomTimelineView() async throws {
         for (index, preview) in VoiceMessageRoomTimelineView_Previews._allPreviews.enumerated() {
+            try await assertSnapshots(matching: preview, step: index)
+        }
+    }
+
+    @Test
+    func voiceMessageSummaryView() async throws {
+        for (index, preview) in VoiceMessageSummaryView_Previews._allPreviews.enumerated() {
             try await assertSnapshots(matching: preview, step: index)
         }
     }

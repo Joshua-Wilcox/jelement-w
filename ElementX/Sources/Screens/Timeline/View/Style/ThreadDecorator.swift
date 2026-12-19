@@ -10,14 +10,16 @@ import Compound
 import SwiftUI
 
 struct ThreadDecorator: View {
+    @Environment(\.timelineUsesLightBubbleText) private var usesLightBubbleText
+    
     var body: some View {
         Label {
             Text(L10n.commonThread)
-                .foregroundColor(.compound.textPrimary)
+                .foregroundColor(usesLightBubbleText ? .white : .compound.textPrimary)
                 .font(.compound.bodyXS)
         } icon: {
             CompoundIcon(\.threads, size: .xSmall, relativeTo: .compound.bodyXS)
-                .foregroundColor(.compound.iconSecondary)
+                .foregroundColor(usesLightBubbleText ? JelementStyle.Conversation.onOutgoingDetail : .compound.iconSecondary)
         }
         .labelStyle(.custom(spacing: 4))
     }

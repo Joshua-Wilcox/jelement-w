@@ -171,6 +171,9 @@ final nonisolated class AppSettings: @unchecked Sendable {
     @UserPreference(defaultValue: AppAppearance.system)
     var appAppearance: AppAppearance
     
+    @UserPreference(defaultValue: InboxPreferences())
+    var inboxPreferences: InboxPreferences
+    
     /// Tracks previous servers the user connected to for autocompletion purposes. Entries are made lowercase on write.
     @UserPreference(key: "previousServers", defaultValue: [])
     var previousServers: [String]
@@ -351,7 +354,7 @@ final nonisolated class AppSettings: @unchecked Sendable {
     @UserPreference(defaultValue: false)
     var fuzzyRoomListSearchEnabled: Bool
     
-    @UserPreference(defaultValue: false)
+    @UserPreference(defaultValue: true)
     var lowPriorityFilterEnabled: Bool
     
     @UserPreference(defaultValue: false)

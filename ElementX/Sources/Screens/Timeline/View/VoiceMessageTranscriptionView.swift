@@ -11,6 +11,7 @@ import SwiftUI
 /// The transcription of a voice message shown under its playback controls: a button to start
 /// transcribing, the progress whilst it runs, the transcript itself or an error that can be retried.
 struct VoiceMessageTranscriptionView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var transcriptionState: VoiceMessageTranscriptionState
     /// Not observed here so that the progress of the playback, which is published many times a
     /// second, only updates the transcript itself.
@@ -23,20 +24,16 @@ struct VoiceMessageTranscriptionView: View {
             case .idle:
                 transcribeButton(title: UntranslatedL10n.actionTranscribeIos)
             case .loading:
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text(UntranslatedL10n.commonTranscribingIos)
-                        .font(.compound.bodySM)
-                        .foregroundStyle(.compound.textSecondary)
-                }
-                .accessibilityElement(children: .combine)
+                VoiceMessageProgressView(title: UntranslatedL10n.commonTranscribingIos)
             case .completed(let transcript):
-                VoiceMessageTranscriptView(playerState: playerState, transcript: transcript)
                 if #available(iOS 26.0, *), !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     VoiceMessageSummaryView(status: transcriptionState.summaryStatus,
+                                            playerState: playerState,
+                                            transcript: transcript,
                                             onSummarise: { transcriptionState.summarize() },
                                             onCancel: transcriptionState.cancelSummary)
-                        .padding(.top, 8)
+                } else {
+                    VoiceMessageTranscriptView(playerState: playerState, transcript: transcript)
                 }
             case .failed(let error):
                 Text(message(for: error))
@@ -50,12 +47,11 @@ struct VoiceMessageTranscriptionView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.easeInOut(duration: 0.2), value: transcriptionState.status)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: transcriptionState.status)
     }
     
     private func transcribeButton(title: String) -> some View {
-        Button(title, action: onTranscribe)
-            .buttonStyle(.compound(.textLink, size: .small))
+        VoiceMessageActionButton(title: title, action: onTranscribe)
     }
     
     private func message(for error: VoiceMessageTranscriptionError) -> String {
@@ -68,10 +64,61 @@ struct VoiceMessageTranscriptionView: View {
     }
 }
 
+private struct VoiceMessageActionButton: View {
+    let title: String
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(JelementStyle.accent)
+                .frame(minWidth: JelementStyle.minimumHitSize, minHeight: JelementStyle.minimumHitSize, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.compound(.textLink, size: .small))
+    }
+}
+
+private struct VoiceMessageProgressView: View {
+    let title: String
+    
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text(title).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView()
+                Text(title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
+        }
+        .font(.compound.bodySM)
+        .foregroundStyle(JelementStyle.Conversation.secondaryText)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+    }
+}
+
 private struct VoiceMessageSummaryView: View {
     let status: VoiceMessageSummaryStatus
+    let playerState: AudioPlayerState
+    let transcript: AudioTranscript
     let onSummarise: () -> Void
     let onCancel: () -> Void
+    
+    private var hasSummary: Bool {
+        if case .completed = status { return true }
+        return false
+    }
+    
+    private var messageID: TimelineItemIdentifier.UniqueID? {
+        guard case .timelineItemIdentifier(let itemID) = playerState.id else { return nil }
+        return itemID.uniqueID
+    }
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -79,30 +126,13 @@ private struct VoiceMessageSummaryView: View {
             
             switch status {
             case .idle:
-                Button(UntranslatedL10n.actionSummariseWithAppleIntelligenceIos, action: onSummarise)
-                    .buttonStyle(.compound(.textLink, size: .small))
+                VoiceMessageActionButton(title: UntranslatedL10n.actionSummariseWithAppleIntelligenceIos, action: onSummarise)
             case .loading:
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text(UntranslatedL10n.commonSummarisingVoiceMessageIos)
-                }
-                .accessibilityElement(children: .combine)
-                Button(L10n.actionCancel, action: onCancel)
-                    .buttonStyle(.compound(.textLink, size: .small))
+                VoiceMessageProgressView(title: UntranslatedL10n.commonSummarisingVoiceMessageIos)
+                VoiceMessageActionButton(title: L10n.actionCancel, action: onCancel)
             case .completed(let points):
-                Text(UntranslatedL10n.commonVoiceMessageMainPointsIos)
-                    .font(.compound.bodySMSemibold)
-                    .foregroundStyle(.compound.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(points.indices, id: \.self) { index in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•").accessibilityHidden(true)
-                        Text(points[index])
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .foregroundStyle(.compound.textPrimary)
-                }
-                Text(UntranslatedL10n.commonVoiceMessageSummaryAttributionIos)
+                VoiceMessageMainPointsView(points: points, playerState: playerState, transcript: transcript)
+                    .id(messageID)
             case .failed(let error):
                 Text(error == .unsupportedLanguage
                     ? UntranslatedL10n.errorVoiceMessageSummaryLanguageIos
@@ -110,15 +140,72 @@ private struct VoiceMessageSummaryView: View {
                     ? UntranslatedL10n.errorVoiceMessageSummaryUnavailableIos
                     : UntranslatedL10n.errorVoiceMessageSummaryFailedIos)
                 if error != .unsupportedLanguage {
-                    Button(L10n.actionRetry, action: onSummarise)
-                        .buttonStyle(.compound(.textLink, size: .small))
+                    VoiceMessageActionButton(title: L10n.actionRetry, action: onSummarise)
                 }
+            }
+            
+            if !hasSummary {
+                VoiceMessageTranscriptView(playerState: playerState, transcript: transcript)
             }
         }
         .font(.compound.bodySM)
-        .foregroundStyle(.compound.textSecondary)
+        .foregroundStyle(JelementStyle.Conversation.secondaryText)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct VoiceMessageMainPointsView: View {
+    let points: [String]
+    let playerState: AudioPlayerState
+    let transcript: AudioTranscript
+    @State var isExpanded = false
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(UntranslatedL10n.commonVoiceMessageMainPointsIos)
+                .font(.compound.bodyMDSemibold)
+                .accessibilityAddTraits(.isHeader)
+            
+            ForEach(points.indices, id: \.self) { index in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if points.count > 1 {
+                        Text("•").accessibilityHidden(true)
+                    }
+                    Text(points[index])
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.compound.bodyMD)
+            }
+            
+            Text(UntranslatedL10n.commonVoiceMessageSummaryAttributionIos)
+                .font(.compound.bodySM)
+                .foregroundStyle(JelementStyle.Conversation.secondaryText)
+            
+            transcriptButton
+            if isExpanded {
+                VoiceMessageTranscriptView(playerState: playerState, transcript: transcript)
+            }
+        }
+        .foregroundStyle(.compound.textPrimary)
+    }
+    
+    private var transcriptButton: some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text(isExpanded ? UntranslatedL10n.actionHideTranscriptIos : UntranslatedL10n.actionShowTranscriptIos)
+                    .font(.compound.bodySMSemibold)
+                CompoundIcon(isExpanded ? \.chevronUp : \.chevronDown, size: .xSmall, relativeTo: .compound.bodySM)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.compound.textActionAccent)
+            .frame(maxWidth: .infinity, minHeight: JelementStyle.minimumHitSize, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("voiceMessageTranscriptToggle")
     }
 }
 
@@ -155,7 +242,7 @@ private struct VoiceMessageTranscriptText: View, Equatable {
         var spoken = AttributedString(text[..<spokenEnd])
         spoken.foregroundColor = .compound.textPrimary
         var unspoken = AttributedString(text[spokenEnd...])
-        unspoken.foregroundColor = .compound.textSecondary
+        unspoken.foregroundColor = JelementStyle.Conversation.secondaryText
         
         return spoken + unspoken
     }
@@ -226,24 +313,63 @@ struct VoiceMessageTranscriptionView_Previews: PreviewProvider, TestablePreview 
     }
 }
 
-struct VoiceMessageSummaryView_Previews: PreviewProvider {
+struct VoiceMessageSummaryView_Previews: PreviewProvider, TestablePreview {
+    private static let paragraph = ["Arriving at 5pm. Please bring the slides for tomorrow’s meeting."]
+    private static let points = ["Arriving at 5pm.", "Bring the slides for tomorrow’s meeting."]
+    
     static var previews: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(statuses.indices, id: \.self) { index in
-                VoiceMessageSummaryView(status: statuses[index], onSummarise: { }, onCancel: { })
-            }
-        }
-        .frame(width: 260)
-        .padding()
-        .previewDisplayName("Main points")
+        summary(.idle)
+            .previewDisplayName("Summarise")
+        
+        summary(.loading)
+            .dynamicTypeSize(.accessibility3)
+            .previewDisplayName("Summarising AX XL")
+        
+        summary(.completed(paragraph))
+            .previewDisplayName("Main points")
+        
+        summary(.completed(points))
+            .preferredColorScheme(.dark)
+            .previewDisplayName("Main points dark")
+        
+        expanded
+            .previewDisplayName("Expanded during playback")
+        
+        expanded
+            .preferredColorScheme(.dark)
+            .dynamicTypeSize(.accessibility3)
+            .previewDisplayName("Expanded dark AX XL")
+        
+        summary(.completed(paragraph))
+            .dynamicTypeSize(.accessibility3)
+            .previewDisplayName("Main points AX XL")
+        
+        summary(.failed(.unavailable))
+            .previewDisplayName("Unavailable")
+        
+        summary(.failed(.unsupportedLanguage))
+            .previewDisplayName("Unsupported language")
+        
+        summary(.failed(.generationFailed))
+            .previewDisplayName("Generation failed")
     }
     
-    private static let statuses: [VoiceMessageSummaryStatus] = [
-        .idle,
-        .loading,
-        .completed(["Arriving at 5pm.", "Bring the slides for tomorrow’s meeting."]),
-        .failed(.unavailable),
-        .failed(.unsupportedLanguage),
-        .failed(.generationFailed)
-    ]
+    private static var expanded: some View {
+        VoiceMessageMainPointsView(points: paragraph,
+                                   playerState: VoiceMessageTranscriptionView_Previews.playerState(progress: 0.4),
+                                   transcript: .mockTranscript,
+                                   isExpanded: true)
+            .frame(width: 250)
+            .padding()
+    }
+    
+    private static func summary(_ status: VoiceMessageSummaryStatus) -> some View {
+        VoiceMessageSummaryView(status: status,
+                                playerState: VoiceMessageTranscriptionView_Previews.playerState(),
+                                transcript: .mockTranscript,
+                                onSummarise: { },
+                                onCancel: { })
+            .frame(width: 250)
+            .padding()
+    }
 }

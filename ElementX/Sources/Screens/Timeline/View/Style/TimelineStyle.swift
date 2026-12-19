@@ -29,4 +29,5 @@ enum TimelineGroupStyle: Hashable {
 
 extension EnvironmentValues {
     @Entry var timelineGroupStyle: TimelineGroupStyle = .single
+    @Entry var timelineUsesLightBubbleText = false
 }

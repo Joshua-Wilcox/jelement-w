@@ -11,6 +11,7 @@ import SwiftUI
 
 struct HomeScreenCoordinatorParameters {
     let userSession: UserSessionProtocol
+    let mainContentVisiblePublisher: CurrentValuePublisher<Bool, Never>?
     let availableSessionsPublisher: CurrentValuePublisher<[UserSessionDetails], Never>
     let bugReportService: BugReportServiceProtocol
     let selectedRoomPublisher: CurrentValuePublisher<String?, Never>
@@ -32,6 +33,7 @@ enum HomeScreenCoordinatorAction {
     case presentRecoveryKeyScreen
     case presentEncryptionResetScreen
     case presentStartChatScreen
+    case label(InboxLabelRequest)
     case addAccount
 }
 
@@ -47,6 +49,7 @@ final class HomeScreenCoordinator: CoordinatorProtocol {
     
     init(parameters: HomeScreenCoordinatorParameters) {
         viewModel = HomeScreenViewModel(userSession: parameters.userSession,
+                                        mainContentVisiblePublisher: parameters.mainContentVisiblePublisher,
                                         availableSessionsPublisher: parameters.availableSessionsPublisher,
                                         selectedRoomPublisher: parameters.selectedRoomPublisher,
                                         analyticsService: parameters.analyticsService,
@@ -82,6 +85,8 @@ final class HomeScreenCoordinator: CoordinatorProtocol {
                     actionsSubject.send(.presentEncryptionResetScreen)
                 case .presentStartChatScreen:
                     actionsSubject.send(.presentStartChatScreen)
+                case .label(let request):
+                    actionsSubject.send(.label(request))
                 case .addAccount:
                     actionsSubject.send(.addAccount)
                 case .transferOwnership(let roomIdentifier):
@@ -92,6 +97,10 @@ final class HomeScreenCoordinator: CoordinatorProtocol {
     }
     
     // MARK: - Public
+    
+    func showInbox(_ destination: InboxDestination) {
+        viewModel.context.send(viewAction: .showInbox(destination))
+    }
     
     func toPresentable() -> AnyView {
         AnyView(HomeScreen(context: viewModel.context))

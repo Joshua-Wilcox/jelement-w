@@ -39,10 +39,12 @@ struct TimelineItemStatusView: View {
         switch adjustedDeliveryStatus {
         case .sending:
             TimelineDeliveryStatusView(deliveryStatus: .sending)
+                .padding(.vertical, 3)
         case .sent, .none:
             if isLastOutgoingMessage {
                 // We only display the sent icon for the latest outgoing message
                 TimelineDeliveryStatusView(deliveryStatus: .sent)
+                    .padding(.vertical, 3)
             }
         case .sendingFailed:
             // Bubbles handle the case internally

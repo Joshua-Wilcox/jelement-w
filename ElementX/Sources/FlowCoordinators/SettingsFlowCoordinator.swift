@@ -108,6 +108,10 @@ class SettingsFlowCoordinator: FlowCoordinatorProtocol {
                     presentAccountManagementURL(url)
                 case .linkNewDevice:
                     startLinkNewDeviceFlow()
+                case .inboxPreferences:
+                    let settings = InboxPreferencesScreenCoordinator(parameters: .init(appSettings: userSettings.app,
+                                                                                       supportsArchive: flowParameters.userSession.clientProxy.beeperInbox != nil))
+                    navigationStackCoordinator.push(settings)
                 case .notifications:
                     presentNotificationSettings()
                 case .secureBackup:

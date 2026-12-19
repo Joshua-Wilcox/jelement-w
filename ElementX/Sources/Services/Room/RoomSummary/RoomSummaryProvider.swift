@@ -10,7 +10,23 @@ import Combine
 import Foundation
 import MatrixRustSDK
 
-class RoomSummaryProvider: RoomSummaryProviderProtocol {
+protocol SparseRoomSummaryProvider {
+    func updateVisibleRange(_ range: Range<Int>?, visibleRoomIDs: [String])
+}
+
+class RoomSummaryProvider: RoomSummaryProviderProtocol, SparseRoomSummaryProvider {
+    enum Scope {
+        case inbox
+        case joinedRooms
+        case fullIndex
+    }
+    
+    private nonisolated enum Update: Sendable {
+        case diffs([RoomListEntriesUpdate])
+        case notificationSettingsChanged
+    }
+    
+    private let scope: Scope
     private let roomListService: RoomListServiceProtocol
     private let eventStringBuilder: RoomEventStringBuilder
     private let name: String
@@ -18,9 +34,11 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     private let notificationSettings: NotificationSettingsProxyProtocol
     private let usesBeeperRoomPresentation: Bool
     private var localContactStore: LocalContactStore?
+    private var bridgePhotos: BridgeContactPhotos?
     private var localContactOwnerID = ""
     private weak var searchIndex: RoomSummaryProvider?
     private var searchRoomIDs: [String] = []
+    private var knownKnockRoomIDs: Set<String> = []
     private var beeperPresentations: [String: BeeperRoomPresentation] = [:]
     private let userSettings: UserSettings
     private let baseFilter: [RoomListEntriesDynamicFilterKind]
@@ -29,10 +47,16 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     /// Remember how many rooms we had on the previous requests so we can deduplicate
     private var roomCountOnLastPageAddRequest = -1
     
-    private let visibleItemRangePublisher = CurrentValueSubject<Range<Int>, Never>(0..<0)
+    private struct Viewport {
+        let range: Range<Int>?
+        let roomIDs: [String]?
+    }
+    
+    private let viewportPublisher = PassthroughSubject<Viewport, Never>()
     
     // periphery:ignore - retaining purpose
     private var roomList: RoomListProtocol?
+    private var subscriptionTask: Task<Void, Never>?
     
     private var cancellables = Set<AnyCancellable>()
     private var listUpdatesSubscriptionResult: RoomListEntriesWithDynamicAdaptersResult?
@@ -42,12 +66,10 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     private let roomListSubject = CurrentValueSubject<[RoomSummary], Never>([])
     private let stateSubject = CurrentValueSubject<RoomSummaryProviderState, Never>(.notLoaded)
     
-    /// Bridge from the SDK's synchronous callback into Swift Concurrency. Yielding is safe from any
-    /// thread; a single long-lived `for await` consumer (set up in `init`) applies the diffs on the
-    /// main actor in FIFO order, guaranteeing one in-flight update at a time.
-    private let diffsContinuation: AsyncStream<[RoomListEntriesUpdate]>.Continuation
+    /// One consumer commits SDK diffs and notification refreshes in order, including across async room info reads.
+    private let updatesContinuation: AsyncStream<Update>.Continuation
     
-    /// Same bridging pattern as `diffsContinuation`, for the room list loading state.
+    /// Same bridging pattern as `updatesContinuation`, for the room list loading state.
     private let loadingStateContinuation: AsyncStream<RoomListLoadingState>.Continuation
     
     var roomListPublisher: CurrentValuePublisher<[RoomSummary], Never> {
@@ -64,21 +86,16 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         }
     }
     
-    /// Build a new summary provider with the given parameters
-    /// - Parameters:
-    ///   - shouldUpdateVisibleRange: whether this summary provider should forward visible ranges
-    ///   to the room list service through the `applyInput(input: .viewport(ranges` api. Only useful for
-    ///   lists that need to update the visible range on Sliding Sync
-    ///   - includesOnlyJoinedRooms: whether to leave out invites and other rooms the user hasn't joined, whatever the filter
     init(roomListService: RoomListServiceProtocol,
          eventStringBuilder: RoomEventStringBuilder,
          name: String,
+         scope: Scope,
          shouldUpdateVisibleRange: Bool = false,
-         includesOnlyJoinedRooms: Bool = false,
          roomListPageSize: UInt32 = 100,
          notificationSettings: NotificationSettingsProxyProtocol,
          userSettings: UserSettings,
          usesBeeperRoomPresentation: Bool = false) {
+        self.scope = scope
         self.roomListService = roomListService
         self.eventStringBuilder = eventStringBuilder
         self.name = name
@@ -90,17 +107,22 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         
         baseFilter = [.any(filters: [.all(filters: [.nonSpace, .nonLeft]),
                                      .all(filters: [.space, .invite])]),
-                      .deduplicateVersions] + (includesOnlyJoinedRooms ? [.joined] : [])
+                      .deduplicateVersions] + (scope == .joinedRooms ? [.joined] : [])
         
-        let (diffsStream, diffsContinuation) = AsyncStream<[RoomListEntriesUpdate]>.makeStream()
-        self.diffsContinuation = diffsContinuation
+        let (updates, updatesContinuation) = AsyncStream<Update>.makeStream()
+        self.updatesContinuation = updatesContinuation
         
         let (loadingStateStream, loadingStateContinuation) = AsyncStream<RoomListLoadingState>.makeStream()
         self.loadingStateContinuation = loadingStateContinuation
         
         Task { [weak self] in
-            for await diffs in diffsStream {
-                await self?.updateRoomsWithDiffs(diffs)
+            for await update in updates {
+                switch update {
+                case .diffs(let diffs):
+                    await self?.updateRoomsWithDiffs(diffs)
+                case .notificationSettingsChanged:
+                    await self?.rebuildRoomSummaries()
+                }
             }
         }
         
@@ -114,10 +136,23 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         setupVisibleRangeObservers()
         
         setupNotificationSettingsSubscription()
+        
+        if scope == .inbox {
+            userSettings.app.lowPriorityFilterEnabledPublisher
+                .removeDuplicates()
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self, let filter = currentFilter else { return }
+                    currentFilter = nil
+                    setFilter(filter)
+                }
+                .store(in: &cancellables)
+        }
     }
     
     deinit {
-        diffsContinuation.finish()
+        updatesContinuation.finish()
         loadingStateContinuation.finish()
     }
     
@@ -130,8 +165,8 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         
         do {
             listUpdatesSubscriptionResult = roomList.entriesWithDynamicAdapters(pageSize: UInt32(roomListPageSize),
-                                                                                listener: SDKListener { [diffsContinuation] updates in
-                                                                                    diffsContinuation.yield(updates)
+                                                                                listener: SDKListener { [updatesContinuation] updates in
+                                                                                    updatesContinuation.yield(.diffs(updates))
                                                                                 })
             
             // Forces the listener above to be called with the current state
@@ -156,14 +191,29 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         stateSubject.send(.loaded(totalNumberOfRooms: count))
     }
     
+    func observeBridgePhotos(_ photos: BridgeContactPhotos) {
+        guard usesBeeperRoomPresentation else { return }
+        bridgePhotos = photos
+        // Resolve changes outside the summary delivery that may have triggered them.
+        photos.changes.receive(on: DispatchQueue.main).sink { [weak self] in
+            self?.publishRooms()
+        }
+        .store(in: &cancellables)
+    }
+    
     func setBeeperPresentations(_ presentations: [String: BeeperRoomPresentation]) {
-        guard beeperPresentations != presentations else { return }
+        guard usesBeeperRoomPresentation, beeperPresentations != presentations else { return }
         beeperPresentations = presentations
         publishRooms()
     }
     
     func updateVisibleRange(_ range: Range<Int>) {
-        visibleItemRangePublisher.send(range)
+        viewportPublisher.send(Viewport(range: range, roomIDs: nil))
+    }
+    
+    func updateVisibleRange(_ range: Range<Int>?, visibleRoomIDs: [String]) {
+        guard roomListPageSize != .max || shouldUpdateVisibleRange else { return }
+        viewportPublisher.send(Viewport(range: range, roomIDs: visibleRoomIDs))
     }
     
     func configureLocalContacts(store: LocalContactStore, ownUserID: String, searchIndex: RoomSummaryProvider? = nil) {
@@ -173,6 +223,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         store.changes.sink { [weak self] in self?.publishRooms() }.store(in: &cancellables)
         searchIndex?.roomListPublisher.sink { [weak self] summaries in
             self?.refreshLocalSearch(using: summaries)
+            self?.refreshKnockRoomIDs(using: summaries)
         }.store(in: &cancellables)
         publishRooms()
     }
@@ -186,34 +237,42 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
         if usesBeeperRoomPresentation {
             publishRooms()
         }
-        
+        applyFilter(filter)
+    }
+    
+    // MARK: - Private
+    
+    private func refreshKnockRoomIDs(using rooms: [RoomSummary]) {
+        guard scope == .inbox else { return }
+        let identifiers = Set(rooms.compactMap { room -> String? in
+            if case .knock? = room.joinRequestType { return room.id }
+            return nil
+        })
+        guard identifiers != knownKnockRoomIDs else { return }
+        knownKnockRoomIDs = identifiers
+        if let currentFilter { applyFilter(currentFilter) }
+    }
+    
+    private func applyFilter(_ filter: RoomSummaryProviderFilter) {
         switch filter {
         case .excludeAll:
             _ = listUpdatesSubscriptionResult?.controller().setFilter(kind: .none)
         case let .search(query):
             applySearch(query, summaries: searchIndex?.roomListPublisher.value ?? [], force: true)
-        case .rooms(let roomIDs, let filters):
+        case .rooms(_, let filters), .all(let filters):
             var rustFilters = filters.map(rustFilter(for:)) + baseFilter
-            
-            rustFilters.append(.identifiers(identifiers: Array(roomIDs)))
-            
-            if !filters.contains(.lowPriority), userSettings.app.lowPriorityFilterEnabled {
-                rustFilters.append(.nonLowPriority)
+            if case .rooms(let roomIDs, _) = filter {
+                rustFilters.append(.identifiers(identifiers: Array(roomIDs)))
             }
-            
-            _ = listUpdatesSubscriptionResult?.controller().setFilter(kind: .all(filters: rustFilters))
-        case let .all(filters):
-            var rustFilters = filters.map(rustFilter(for:)) + baseFilter
-            
-            if !filters.contains(.lowPriority), userSettings.app.lowPriorityFilterEnabled {
-                rustFilters.append(.nonLowPriority)
+            if scope == .inbox, userSettings.app.lowPriorityFilterEnabled, !filters.contains(.lowPriority) {
+                // The FFI has an invite predicate but no knock predicate; the full index supplies those IDs.
+                var visibleMemberships: [RoomListEntriesDynamicFilterKind] = [.nonLowPriority, .invite]
+                if !knownKnockRoomIDs.isEmpty { visibleMemberships.append(.identifiers(identifiers: knownKnockRoomIDs.sorted())) }
+                rustFilters.append(.any(filters: visibleMemberships))
             }
-            
             _ = listUpdatesSubscriptionResult?.controller().setFilter(kind: .all(filters: rustFilters))
         }
     }
-    
-    // MARK: - Private
     
     private func refreshLocalSearch(using summaries: [RoomSummary]) {
         guard case let .search(query) = currentFilter else { return }
@@ -222,6 +281,9 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     
     private func applySearch(_ query: String, summaries: [RoomSummary], force: Bool) {
         let matchingIDs = summaries.compactMap { summary in
+            if let contact = summary.bridgedContact, contact.displayName?.localizedStandardContains(query) == true {
+                return summary.id
+            }
             guard let contact = summary.contact(ownUserID: localContactOwnerID),
                   localContactStore?.contact(for: contact.id)?.name?.localizedStandardContains(query) == true else { return nil as String? }
             return summary.id
@@ -261,7 +323,8 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             nil
         }
         let presentedRooms = rooms.compactMap { room -> RoomSummary? in
-            let summary = room.applying(beeperPresentations[room.id])
+            var summary = room.applying(beeperPresentations[room.id])
+            if let bridgePhotos { summary.applyLivePhoto(bridgePhotos) }
             if let expectedDM, (summary.isDM ?? summary.isDirect) != expectedDM {
                 return nil
             }
@@ -278,7 +341,8 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     
     private func setupVisibleRangeObservers() {
         // Unthrottled to add another page half way through the last one
-        visibleItemRangePublisher
+        viewportPublisher
+            .compactMap(\.range)
             .sink { [weak self] range in
                 guard let self,
                       // Pickers send an empty `count..<count` range when reaching the bottom, so only ignore `0..<0` (the initial value or the top).
@@ -296,11 +360,17 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             }
             .store(in: &cancellables)
         
-        visibleItemRangePublisher
+        viewportPublisher
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
+            .map { [weak self] viewport -> Range<Int>? in
+                guard let self, let range = viewport.range else { return nil }
+                // Don't reset a sparse first screen that already needs the next page.
+                if viewport.roomIDs != nil, range.upperBound >= Int(roomListPageSize) / 2 { return nil }
+                return range
+            }
             .removeDuplicates()
             .sink { [weak self] range in
-                guard let self else { return }
+                guard let self, let range else { return }
                 
                 MXLog.info("\(self.name): Updating visible range: \(range)")
                 
@@ -311,26 +381,19 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             }
             .store(in: &cancellables)
         
-        visibleItemRangePublisher
+        viewportPublisher
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
-            .filter { [weak self] range in
-                guard let self else { return false }
-                return !range.isEmpty && shouldUpdateVisibleRange
-            }
-            .compactMap { [weak self] (range: Range) -> [String]? in
-                guard let self else { return nil }
-                
-                // The scroll view content size based visible range calculations might create large ranges
-                // This is just a safety check to not overload the backend
-                var range = range
-                if range.upperBound - range.lowerBound > SlidingSyncConstants.maximumVisibleRangeSize {
-                    let upperBound = range.lowerBound + SlidingSyncConstants.maximumVisibleRangeSize
-                    range = range.lowerBound..<upperBound
+            .compactMap { [weak self] viewport -> [String]? in
+                guard let self, shouldUpdateVisibleRange else { return nil }
+                let limit = SlidingSyncConstants.maximumVisibleRangeSize
+                // Pins can be thousands of positions apart, even outside the current page.
+                if let ids = viewport.roomIDs {
+                    return Array(ids.prefix(limit))
                 }
-                
+                guard let range = viewport.range, !range.isEmpty else { return nil }
                 MXLog.info("\(self.name): Subscribing to rooms in range: \(range)")
                 
-                return range
+                return range.prefix(limit)
                     .filter { $0 < self.rooms.count }
                     .map { self.rooms[$0].id }
             }
@@ -338,18 +401,20 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             .sink { [weak self] roomIDs in
                 guard let self else { return }
                 
-                Task { [weak self] in
+                // A slow clear must finish before a restored viewport replaces it.
+                subscriptionTask = Task { [weak self, previous = subscriptionTask] in
+                    await previous?.value
                     do {
                         try await self?.roomListService.setRoomSubscriptions(roomIds: roomIDs)
                     } catch {
-                        MXLog.error("Failed subscribing to rooms with error: \(error)")
+                        MXLog.error("Failed to update room subscriptions")
                     }
                 }
             }
             .store(in: &cancellables)
     }
     
-    fileprivate func updateRoomsWithDiffs(_ diffs: [RoomListEntriesUpdate]) async {
+    private func updateRoomsWithDiffs(_ diffs: [RoomListEntriesUpdate]) async {
         // Building the room summaries (SDK fetches + string building) and applying the
         // CollectionDifference can be expensive, so compute off the main actor and only
         // hop back to publish the result.
@@ -461,6 +526,10 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
             nil
         }
         
+        let direction = roomDetails.latestEvent.flatMap { RoomSummary.MessageDirection($0, serviceMembers: roomInfo.serviceMembers) }
+        let hasPeer = roomInfo.joinedMembersCount > 1 && roomInfo.joinedMembersCount - 1 > roomInfo.activeServiceMembersCount
+        let messageType: MessageLikeEventType = roomInfo.encryptionState == .encrypted ? .roomEncrypted : .roomMessage
+        
         return RoomSummary(room: room,
                            isDM: roomInfo.isDm,
                            id: roomInfo.id,
@@ -472,9 +541,12 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
                            avatarURL: roomInfo.avatarUrl.flatMap(URL.init(string:)),
                            heroes: roomInfo.heroes.map(UserProfile.init),
                            activeMembersCount: UInt(roomInfo.activeMembersCount),
+                           joinedMembersCount: UInt(roomInfo.joinedMembersCount),
                            lastMessage: attributedLastMessage,
                            lastMessageDate: lastMessageDate,
                            lastMessageState: lastMessageState,
+                           latestMessageDirection: direction,
+                           canReplyToPeer: hasPeer && roomInfo.powerLevels?.canOwnUserSendMessage(message: messageType) != false,
                            unreadMessagesCount: UInt(roomInfo.numUnreadMessages),
                            unreadMentionsCount: UInt(roomInfo.numUnreadMentions),
                            unreadNotificationsCount: UInt(roomInfo.numUnreadNotifications),
@@ -485,6 +557,7 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
                            activeCallIntent: activeCallIntent.map { .init(rustCallIntent: $0) },
                            isMarkedUnread: roomInfo.isMarkedUnread,
                            isFavourite: roomInfo.isFavourite,
+                           isLowPriority: roomInfo.isLowPriority,
                            isTombstoned: roomInfo.successorRoom != nil)
     }
     
@@ -549,13 +622,11 @@ class RoomSummaryProvider: RoomSummaryProviderProtocol {
     
     private func setupNotificationSettingsSubscription() {
         notificationSettings.callbacks
-            .receive(on: DispatchQueue.main)
-            .dropFirst() // drop the first one to avoid rebuilding the summaries during the first synchronization
-            .sink { [weak self] callback in
-                guard let self else { return }
+            .dropFirst() // Ignore the initial notification during the first sync.
+            .sink { @Sendable [updatesContinuation] callback in
                 switch callback {
                 case .settingsDidChange:
-                    Task { await self.rebuildRoomSummaries() }
+                    updatesContinuation.yield(.notificationSettingsChanged)
                 }
             }
             .store(in: &cancellables)

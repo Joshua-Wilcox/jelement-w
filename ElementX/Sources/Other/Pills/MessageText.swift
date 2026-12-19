@@ -76,6 +76,7 @@ struct MessageText: UIViewRepresentable {
     @Environment(\.openURL) private var openURLAction
     @Environment(\.timelineContext) private var viewModel
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.timelineUsesLightBubbleText) private var usesLightBubbleText
     
     /// Cache key for `sizeThatFits`. Keyed on the reserved trailing size as well as the proposed
     /// width to account for any changes on the send info label that happen after the first rendering.
@@ -205,6 +206,7 @@ struct MessageText: UIViewRepresentable {
         textView.layoutManager.usesFontLeading = false
         textView.layoutManager.delegate = textView
         textView.backgroundColor = .clear
+        context.coordinator.defaultLinkTextAttributes = textView.linkTextAttributes
         if let attributedText = makeAttributedText() {
             textView.attributedText = attributedText
             context.coordinator.textInputs = textInputs
@@ -214,6 +216,15 @@ struct MessageText: UIViewRepresentable {
     }
     
     func updateUIView(_ uiView: MessageTextView, context: Context) {
+        if context.coordinator.usesLightBubbleText != usesLightBubbleText {
+            var attributes = context.coordinator.defaultLinkTextAttributes
+            if usesLightBubbleText {
+                attributes[.foregroundColor] = JelementStyle.Conversation.onOutgoing
+            }
+            uiView.linkTextAttributes = attributes
+            context.coordinator.usesLightBubbleText = usesLightBubbleText
+        }
+        
         if context.coordinator.textInputs != textInputs,
            let newAttributedText = makeAttributedText() {
             uiView.attributedText = newAttributedText
@@ -244,6 +255,8 @@ struct MessageText: UIViewRepresentable {
     
     final class Coordinator: NSObject, UITextViewDelegate {
         var openURLAction: OpenURLAction
+        var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
+        var usesLightBubbleText = false
         fileprivate var textInputs: TextInputs?
         
         init(openURLAction: OpenURLAction) {

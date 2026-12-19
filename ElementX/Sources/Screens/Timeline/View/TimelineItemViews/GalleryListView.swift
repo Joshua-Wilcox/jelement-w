@@ -118,7 +118,11 @@ private struct GalleryListRow: View {
     
     @ViewBuilder
     private var icon: some View {
-        if item.hasThumbnail, let source = item.thumbnailSource ?? item.mediaSource {
+        if case .video(_, let content) = item {
+            VideoPosterView(content: content, mediaProvider: mediaProvider)
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else if item.hasThumbnail, let source = item.thumbnailSource ?? item.mediaSource {
             LoadableImage(mediaSource: source,
                           mediaType: .timelineItem(uniqueID: item.id.timelineItemID.uniqueID),
                           blurhash: item.blurhash,

@@ -283,12 +283,13 @@ class JoinedRoomProxy: JoinedRoomProxyProtocol {
                     innerPinnedEventsTimeline = timeline
                     return .success(timeline)
                 } catch {
-                    MXLog.error("Failed creating pinned events timeline with error: \(error)")
+                    MXLog.error("Failed creating pinned events timeline")
                     return .failure(.sdkError(error))
                 }
             }
             
             innerPinnedEventsTimelineTask = task
+            defer { innerPinnedEventsTimelineTask = nil }
             return await task.value
         }
     }
@@ -550,6 +551,16 @@ class JoinedRoomProxy: JoinedRoomProxyProtocol {
             return .success(())
         } catch {
             MXLog.error("Failed flagging room \(id) as favourite with error: \(error)")
+            return .failure(.sdkError(error))
+        }
+    }
+    
+    func setLowPriority(_ isLowPriority: Bool) async -> Result<Void, RoomProxyError> {
+        do {
+            try await room.setIsLowPriority(isLowPriority: isLowPriority, tagOrder: nil)
+            return .success(())
+        } catch {
+            MXLog.error("Failed setting low priority for room \(id)")
             return .failure(.sdkError(error))
         }
     }

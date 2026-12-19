@@ -171,7 +171,7 @@ class TimelineController: TimelineControllerProtocol {
     func edit(_ eventOrTransactionID: TimelineItemIdentifier.EventOrTransactionID,
               message: String,
               html: String?,
-              intentionalMentions: IntentionalMentions) async {
+              intentionalMentions: IntentionalMentions) async -> Result<Void, TimelineProxyError> {
         MXLog.info("Edit message in \(roomID)")
         MXLog.info("Editing timeline item: \(eventOrTransactionID)")
         
@@ -179,32 +179,34 @@ class TimelineController: TimelineControllerProtocol {
                                                                    html: html,
                                                                    intentionalMentions: intentionalMentions.toRustMentions())
         
-        switch await activeTimeline.edit(eventOrTransactionID, newContent: .roomMessage(content: messageContent)) {
+        let result = await activeTimeline.edit(eventOrTransactionID, newContent: .roomMessage(content: messageContent))
+        switch result {
         case .success:
             MXLog.info("Finished editing message by event")
-            callbacks.send(.messageSentOrEdited)
         case let .failure(error):
             MXLog.error("Failed editing message by event with error: \(error)")
         }
+        return result
     }
     
     func editCaption(_ eventOrTransactionID: TimelineItemIdentifier.EventOrTransactionID,
                      message: String,
                      html: String?,
-                     intentionalMentions: IntentionalMentions) async {
+                     intentionalMentions: IntentionalMentions) async -> Result<Void, TimelineProxyError> {
         MXLog.info("Editing timeline item caption: \(eventOrTransactionID) in \(roomID)")
         
         // When formattedCaption is nil, caption will be parsed as markdown and generate the HTML for us.
         let newContent = createCaptionEdit(caption: message,
                                            formattedCaption: html.map { .init(format: .html, body: $0) },
                                            mentions: intentionalMentions.toRustMentions())
-        switch await activeTimeline.edit(eventOrTransactionID, newContent: newContent) {
+        let result = await activeTimeline.edit(eventOrTransactionID, newContent: newContent)
+        switch result {
         case .success:
-            callbacks.send(.messageSentOrEdited)
             MXLog.info("Finished editing caption")
         case let .failure(error):
             MXLog.error("Failed editing caption with error: \(error)")
         }
+        return result
     }
     
     func removeCaption(_ eventOrTransactionID: TimelineItemIdentifier.EventOrTransactionID) async {
@@ -347,20 +349,21 @@ class TimelineController: TimelineControllerProtocol {
     func sendMessage(_ message: String,
                      html: String?,
                      inReplyToEventID: String?,
-                     intentionalMentions: IntentionalMentions) async {
+                     intentionalMentions: IntentionalMentions) async -> Result<Void, TimelineProxyError> {
         MXLog.info("Send message in \(roomID)")
         
-        switch await activeTimeline.sendMessage(message,
-                                                html: html,
-                                                inReplyToEventID: inReplyToEventID,
-                                                intentionalMentions: intentionalMentions) {
+        let result = await activeTimeline.sendMessage(message,
+                                                      html: html,
+                                                      inReplyToEventID: inReplyToEventID,
+                                                      intentionalMentions: intentionalMentions)
+        switch result {
         case .success:
             MXLog.info("Finished sending message")
-            callbacks.send(.messageSentOrEdited)
-            await donateSendMessageIntent()
+            Task { await donateSendMessageIntent() }
         case .failure(let error):
             MXLog.error("Failed sending message with error: \(error)")
         }
+        return result
     }
     
     func sendMedia(_ mediaInfos: [MediaInfo],

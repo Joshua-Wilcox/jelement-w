@@ -7,7 +7,6 @@
 //
 
 import Combine
-import Foundation
 import MatrixRustSDK
 import OrderedCollections
 import SwiftUI
@@ -25,6 +24,9 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     private var initialSelectedPinnedEventID: String?
     private let pinnedEventStringBuilder: RoomEventStringBuilder
     
+    private var headerSummary: HeaderSummary?
+    private var verificationTarget: VerificationTarget?
+    private var verificationTask: AnyCancellable?
     private var identityPinningViolations = [String: RoomMemberProxyProtocol]()
     private var identityVerificationViolations = [String: RoomMemberProxyProtocol]()
     
@@ -76,12 +78,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         super.init(initialViewState: userSession.userHooks.roomScreenHook.update(viewState),
                    mediaProvider: userSession.mediaProvider)
         
-        updateRoomInfo(roomProxy.infoPublisher.value)
         setupSubscriptions(ongoingCallRoomIDPublisher: elementCallService.ongoingCallRoomIDPublisher)
-        
-        Task {
-            await updateVerificationBadge()
-        }
     }
     
     override func process(viewAction: RoomScreenViewAction) {
@@ -178,24 +175,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
             }
             .store(in: &cancellables)
         
-        roomProxy.infoPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] roomInfo in
-                self?.updateRoomInfo(roomInfo)
-            }
-            .store(in: &cancellables)
-        
-        clientProxy.staticRoomSummaryProvider.roomListPublisher
-            .map { [roomID = roomProxy.id] summaries in
-                summaries.first { $0.id == roomID }.flatMap(Self.headerContact)
-            }
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] contact in
-                guard let self else { return }
-                updateRoomHeader(roomProxy.infoPublisher.value, contact: contact)
-            }
-            .store(in: &cancellables)
+        setupHeaderSubscriptions()
         
         let identityStatusChangesPublisher = roomProxy.identityStatusChangesPublisher.receive(on: DispatchQueue.main)
         
@@ -206,7 +186,6 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
                 }
                 
                 await self?.processIdentityStatusChanges(changes)
-                await self?.updateVerificationBadge()
             }
         }
         .store(in: &cancellables)
@@ -251,6 +230,43 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
             .store(in: &cancellables)
     }
     
+    private func setupHeaderSubscriptions() {
+        clientProxy.staticRoomSummaryProvider.roomListPublisher
+            .map { [roomID = roomProxy.id, ownID = roomProxy.ownUserID] summaries in
+                summaries.first { $0.id == roomID }.map { HeaderSummary($0, ownID: ownID) }
+            }
+            .removeDuplicates()
+            .sink { [weak self] summary in
+                guard let self, summary != nil || headerSummary != nil else { return }
+                // Once indexed, a missing summary must not turn the remaining bridge bot into a Matrix peer.
+                headerSummary = summary ?? HeaderSummary()
+                updateRoomHeader(roomProxy.infoPublisher.value)
+            }
+            .store(in: &cancellables)
+        
+        roomProxy.infoPublisher
+            .sink { [weak self] roomInfo in
+                self?.updateRoomInfo(roomInfo)
+            }
+            .store(in: &cancellables)
+        
+        roomProxy.membersPublisher
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                updateRoomHeader(roomProxy.infoPublisher.value)
+            }
+            .store(in: &cancellables)
+        
+        roomProxy.identityStatusChangesPublisher
+            .dropFirst()
+            .sink { [weak self] changes in
+                guard let self, let target = verificationTarget, changes.contains(where: { $0.userId == target.userID }) else { return }
+                updateVerificationBadge(refresh: true)
+            }
+            .store(in: &cancellables)
+    }
+    
     private func processIdentityStatusChanges(_ changes: [IdentityStatusChange]) async {
         for change in changes {
             switch change.changedTo {
@@ -285,21 +301,55 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
         }
     }
     
-    private func updateVerificationBadge() async {
-        guard roomProxy.infoPublisher.value.isDM,
-              let dmRecipient = roomProxy.membersPublisher.value.first(where: { $0.userID != roomProxy.ownUserID }),
-              case let .success(userIdentity) = await clientProxy.userIdentity(for: dmRecipient.userID, fallBackToServer: true) else {
-            state.dmRecipientDetails.verification = .notVerified
-            return
-        }
+    private struct VerificationTarget: Equatable {
+        let userID: String
+        let fallBackToServer: Bool
+    }
+    
+    private func updateVerificationBadge(refresh: Bool = false) {
+        let target = verificationRecipient()
+        guard refresh || verificationTarget != target || state.dmRecipientDetails.verification == nil else { return }
+        verificationTask = nil
+        verificationTarget = target
+        state.dmRecipientDetails.verification = .notVerified
+        guard let target else { return }
         
-        guard let userIdentity else {
-            MXLog.error("User identity should be known at this point")
-            state.dmRecipientDetails.verification = .notVerified
-            return
+        verificationTask = Task { [weak self, clientProxy] in
+            guard !Task.isCancelled else { return }
+            let result = await clientProxy.userIdentity(for: target.userID, fallBackToServer: target.fallBackToServer)
+            guard !Task.isCancelled, let self, verificationTarget == target,
+                  case let .success(identity) = result else { return }
+            guard let identity else {
+                if target.fallBackToServer { MXLog.error("User identity should be known at this point") }
+                return
+            }
+            state.dmRecipientDetails.verification = identity.verificationState
+        }.asCancellable()
+    }
+    
+    private func verificationRecipient() -> VerificationTarget? {
+        let room = roomProxy.infoPublisher.value
+        let members = roomProxy.membersPublisher.value
+        guard room.membership == .joined, room.successor == nil, !room.isSpace, headerSummary?.identity?.matches(room, members: members, ownID: roomProxy.ownUserID) != false else { return nil }
+        let ownID = roomProxy.ownUserID
+        let peers = members.lazy.filter { $0.userID != ownID && ($0.membership == .join || $0.membership == .invite) }
+        switch headerSummary?.recipient ?? .matrix([]) {
+        case .unresolved:
+            return nil
+        case .bridged(let id):
+            guard room.activeMembersCount <= 3, peers.count <= 2,
+                  peers.contains(where: { $0.userID == id && $0.membership == .join && !$0.isServiceMember }) else { return nil }
+            // A presentation override alone must never enable a server lookup.
+            return VerificationTarget(userID: id, fallBackToServer: room.isDM)
+        case .matrix(let heroIDs):
+            guard room.isDM else { return nil }
+            let services = Set(peers.filter(\.isServiceMember).map(\.userID))
+            let people = peers.filter { !services.contains($0.userID) }
+            guard room.activeMembersCount <= 2 + services.count, people.count == 1, let peer = people.first, peer.membership == .join,
+                  heroIDs.allSatisfy({ services.contains($0) || $0 == peer.userID }),
+                  room.heroes.allSatisfy({ $0.userId == ownID || services.contains($0.userId) || $0.userId == peer.userID }) else { return nil }
+            return VerificationTarget(userID: peer.userID, fallBackToServer: true)
         }
-        
-        state.dmRecipientDetails.verification = userIdentity.verificationState
     }
     
     private func resolveIdentityPinningViolation(_ userID: String) async {
@@ -350,18 +400,43 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     private struct HeaderContact: Equatable {
         let name: String
         let avatar: RoomAvatar
+        let photo: BridgeContactPhoto?
         let statusEmoji: Character?
     }
     
-    private static func headerContact(_ summary: RoomSummary) -> HeaderContact? {
-        guard summary.localContact != nil || summary.bridgedContact != nil else { return nil }
-        return .init(name: summary.name, avatar: summary.avatar, statusEmoji: summary.statusEmoji)
+    private struct HeaderSummary: Equatable {
+        enum Recipient: Equatable {
+            case unresolved
+            case bridged(String)
+            case matrix([String])
+        }
+        
+        var contact: HeaderContact?
+        var identity: RoomSummary.ContactIdentity?
+        var recipient: Recipient = .unresolved
+        
+        init() { }
+        
+        init(_ summary: RoomSummary, ownID: String) {
+            guard summary.isJoined, summary.joinRequestType == nil, !summary.isSpace, !summary.isTombstoned, summary.isDM != false else { return }
+            identity = summary.contactIdentity
+            if identity != nil {
+                contact = HeaderContact(name: summary.name, avatar: summary.avatar, photo: summary.bridgePhoto,
+                                        statusEmoji: summary.statusEmoji)
+            }
+            if let peer = summary.bridgedContact {
+                recipient = .bridged(peer.id)
+            } else if summary.network == nil {
+                recipient = .matrix(summary.heroes.map(\.id).filter { $0 != ownID })
+            }
+        }
     }
     
-    private func updateRoomHeader(_ roomInfo: RoomInfoProxyProtocol, contact: HeaderContact?) {
-        if let contact {
+    private func updateRoomHeader(_ roomInfo: RoomInfoProxyProtocol) {
+        updateVerificationBadge()
+        if let contact = headerSummary?.contact, headerSummary?.identity?.matches(roomInfo, members: roomProxy.membersPublisher.value, ownID: roomProxy.ownUserID) != false {
             state.roomTitle = contact.name
-            state.roomAvatar = contact.avatar
+            state.roomAvatar = clientProxy.bridgeContactPhotos?.resolve(contact.avatar, source: contact.photo, members: roomProxy.membersPublisher.value) ?? contact.avatar
             state.dmRecipientDetails.statusEmoji = contact.statusEmoji
         } else {
             state.roomTitle = roomInfo.displayNameOrID
@@ -371,9 +446,7 @@ class RoomScreenViewModel: RoomScreenViewModelType, RoomScreenViewModelProtocol 
     }
     
     private func updateRoomInfo(_ roomInfo: RoomInfoProxyProtocol) {
-        let contact = clientProxy.staticRoomSummaryProvider.roomListPublisher.value
-            .first { $0.id == roomProxy.id }.flatMap(Self.headerContact)
-        updateRoomHeader(roomInfo, contact: contact)
+        updateRoomHeader(roomInfo)
         state.hasOngoingCall = roomInfo.hasRoomCall
         state.activeRoomCallIntent = roomInfo.activeRoomCallIntent
         state.hasSuccessor = roomInfo.successor != nil

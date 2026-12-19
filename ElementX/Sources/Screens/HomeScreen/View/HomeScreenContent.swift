@@ -49,18 +49,26 @@ struct HomeScreenContent: View {
                 case .rooms:
                     LazyVStack(spacing: 0) {
                         Section {
-                            if context.viewState.shouldShowEmptyFilterState {
+                            if context.viewState.showsFolderEmptyState {
+                                InboxFolderEmptyView(folder: context.viewState.folder, notice: context.viewState.folderNotice) { context.send(viewAction: .reloadLabels) }
+                                    .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
+                            } else if context.viewState.shouldShowEmptyFilterState, context.filtersState.isFilterActive(.unanswered), !context.viewState.indexReady {
+                                ProgressView(L10n.commonLoading)
+                                    .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
+                            } else if context.viewState.shouldShowEmptyFilterState {
                                 RoomListFiltersEmptyStateView(state: context.filtersState)
                                     .frame(maxWidth: .infinity, minHeight: max(0, geometry.size.height - topSectionHeight))
                             } else {
                                 HomeScreenRoomList(context: context)
+                                    .environment(\.showsInboxNetworkBadges, context.viewState.preferences.showsNetworkBadges)
                                     .accessibilityAddTraits(.updatesFrequently)
                             }
                         } header: {
                             topSection
                         }
                     }
-                    .roomListSearchable(isEnabled: context.viewState.isRoomListSearchEnabled,
+                    .inboxSwipeContainer()
+                    .roomListSearchable(isEnabled: context.viewState.selection == nil && context.viewState.isRoomListSearchEnabled,
                                         isSearchFieldFocused: $context.isSearchFieldFocused,
                                         searchQuery: $context.searchQuery)
                 }
@@ -69,18 +77,7 @@ struct HomeScreenContent: View {
                 guard scrollView != scrollViewAdapter.scrollView else { return }
                 scrollViewAdapter.scrollView = scrollView
             }
-            .onReceive(scrollViewAdapter.didScroll) { _ in
-                sendVisibleRange()
-            }
-            .onReceive(scrollViewAdapter.isScrolling) { _ in
-                updateVisibleRange()
-            }
-            .onChange(of: context.searchQuery) {
-                updateVisibleRange()
-            }
             .onChange(of: context.viewState.visibleRooms) {
-                updateVisibleRange()
-                
                 // We have been seeing a lot of issues around the room list not updating properly after
                 // rooms shifting around:
                 // * Tapping on the room list doesn't always take you to the right room  - https://github.com/element-hq/element-x-ios/issues/2386
@@ -115,10 +112,12 @@ struct HomeScreenContent: View {
     @ViewBuilder
     private var topSection: some View {
         // An empty VStack causes glitches within the room list
-        if context.viewState.shouldShowFilters || context.viewState.shouldShowBanner {
+        if context.viewState.selection == nil, context.viewState.shouldShowFilters || context.viewState.shouldShowBanner {
             VStack(spacing: 0) {
                 if context.viewState.shouldShowFilters {
-                    RoomListFiltersView(state: $context.filtersState)
+                    RoomListFiltersView(state: $context.filtersState,
+                                        networks: context.viewState.selectedSpaceFilter == nil ? context.viewState.networks : [],
+                                        selectedNetwork: context.viewState.selectedNetwork) { context.send(viewAction: .setNetwork($0)) }
                 }
                 
                 if case let .show(state) = context.viewState.securityBannerMode {
@@ -130,45 +129,6 @@ struct HomeScreenContent: View {
             .background(Color.compound.bgCanvasDefault)
             .readHeight($topSectionHeight)
         }
-    }
-    
-    /// Often times the scroll view's content size isn't correct yet when this method is called e.g. when cancelling a search
-    /// Dispatch it with a delay to allow the UI to update and the computations to be correct
-    /// Once we move to iOS 17 we should remove all of this and use scroll anchors instead
-    /// Update: We're on iOS 26 now and the scroll achors still don't work properly.
-    private func updateVisibleRange() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { delayedUpdateVisibleRange() }
-    }
-    
-    private func delayedUpdateVisibleRange() {
-        guard scrollViewAdapter.isScrolling.value == false else {
-            // Scrolling reports live through didScroll
-            return
-        }
-        sendVisibleRange()
-    }
-    
-    private func sendVisibleRange() {
-        guard let scrollView = scrollViewAdapter.scrollView,
-              context.searchQuery.isEmpty == true, // Ignore while filtering
-              !context.viewState.visibleRooms.isEmpty else {
-            return
-        }
-        
-        guard scrollView.contentSize.height > scrollView.bounds.height else {
-            // This list never scrolls, publish the range manually.
-            context.send(viewAction: .updateVisibleItemRange(0..<context.viewState.visibleRooms.count))
-            return
-        }
-        
-        let adjustedContentSize = max(scrollView.contentSize.height - scrollView.contentInset.top - scrollView.contentInset.bottom, scrollView.bounds.height)
-        let cellHeight = adjustedContentSize / Double(context.viewState.visibleRooms.count)
-        
-        let firstIndex = Int(max(0.0, scrollView.contentOffset.y + scrollView.contentInset.top) / cellHeight)
-        let lastIndex = Int(max(0.0, scrollView.contentOffset.y + scrollView.bounds.height) / cellHeight)
-        
-        // This will be deduped and throttled on the view model layer
-        context.send(viewAction: .updateVisibleItemRange(firstIndex..<lastIndex))
     }
 }
 

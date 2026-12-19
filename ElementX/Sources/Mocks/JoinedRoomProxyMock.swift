@@ -48,6 +48,7 @@ struct JoinedRoomProxyMockConfiguration {
     var successor: SuccessorRoom?
     
     var powerLevelsConfiguration = RoomPowerLevelsProxyMock.Configuration()
+    var composerDraft: ComposerDraft?
 }
 
 @MainActor
@@ -87,6 +88,7 @@ extension JoinedRoomProxyMock {
         flagAsUnreadReturnValue = .success(())
         markAsReadReceiptTypeReturnValue = .success(())
         flagAsFavouriteReturnValue = .success(())
+        setLowPriorityReturnValue = .success(())
         
         applyPowerLevelChangesReturnValue = .success(())
         resetPowerLevelsReturnValue = .success(())
@@ -130,7 +132,8 @@ extension JoinedRoomProxyMock {
         
         matrixToPermalinkReturnValue = .success(.homeDirectory)
         matrixToEventPermalinkReturnValue = .success(.homeDirectory)
-        loadDraftThreadRootEventIDReturnValue = .success(nil)
+        loadDraftThreadRootEventIDReturnValue = .success(configuration.composerDraft)
+        saveDraftThreadRootEventIDReturnValue = .success(())
         clearDraftThreadRootEventIDReturnValue = .success(())
         sendTypingNotificationIsTypingReturnValue = .success(())
         isVisibleInRoomDirectoryReturnValue = .success(configuration.isVisibleInPublicDirectory)
@@ -158,6 +161,7 @@ extension RoomInfoProxyMock {
         isSpace = configuration.isSpace
         successor = configuration.successor
         isFavourite = false
+        isLowPriority = false
         canonicalAlias = configuration.canonicalAlias
         alternativeAliases = configuration.alternativeAliases
         membership = configuration.membership

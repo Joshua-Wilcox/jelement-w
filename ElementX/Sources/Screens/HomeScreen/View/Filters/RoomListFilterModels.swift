@@ -11,12 +11,13 @@ import Foundation
 import MatrixRustSDK
 import OrderedCollections
 
-enum RoomListFilter: Int, CaseIterable, Identifiable {
-    var id: Int {
+enum RoomListFilter: String, CaseIterable, Identifiable {
+    var id: String {
         rawValue
     }
     
     case unreads
+    case unanswered
     case mentions
     case favourites
     case people
@@ -31,15 +32,17 @@ enum RoomListFilter: Int, CaseIterable, Identifiable {
     var localizedName: String {
         switch self {
         case .people:
-            return L10n.screenRoomlistFilterPeople
+            return UntranslatedL10n.screenRoomlistFilterDirectIos
         case .rooms:
-            return L10n.screenRoomlistFilterRooms
+            return UntranslatedL10n.screenRoomlistFilterGroupsIos
+        case .unanswered:
+            return UntranslatedL10n.screenRoomlistFilterUnansweredIos
         case .unreads:
             return L10n.screenRoomlistFilterUnreads
         case .mentions:
             return L10n.screenRoomlistFilterMention
         case .favourites:
-            return L10n.screenRoomlistFilterFavourites
+            return L10n.commonPinned
         case .invites:
             return L10n.screenRoomlistFilterInvites
         case .lowPriority:
@@ -52,7 +55,9 @@ enum RoomListFilter: Int, CaseIterable, Identifiable {
         case .people:
             return [.rooms, .invites]
         case .rooms:
-            return [.people, .invites]
+            return [.people, .invites, .unanswered]
+        case .unanswered:
+            return [.rooms, .invites]
         case .unreads:
             return [.invites]
         case .mentions:
@@ -60,7 +65,7 @@ enum RoomListFilter: Int, CaseIterable, Identifiable {
         case .favourites:
             return [.invites, .lowPriority]
         case .invites:
-            return [.rooms, .people, .unreads, .mentions, .favourites, .lowPriority]
+            return [.rooms, .people, .unreads, .unanswered, .mentions, .favourites, .lowPriority]
         case .lowPriority:
             return [.favourites, .invites]
         }
@@ -74,6 +79,9 @@ enum RoomListFilter: Int, CaseIterable, Identifiable {
             return .all(filters: [.category(expect: .group), .joined])
         case .unreads:
             return .all(filters: [.readReceipts(expect: .notifications), .joined])
+        case .unanswered:
+            // Only the complete Swift index can evaluate this filter.
+            return .none
         case .mentions:
             return .all(filters: [.readReceipts(expect: .mentions), .joined])
         case .favourites:
@@ -91,6 +99,13 @@ struct RoomListFiltersState {
     private(set) var activeFilters: OrderedSet<RoomListFilter>
     /// Whether there are pending invites, or `nil` when they aren't checked because the prominent invites filter is off.
     var hasInvites: Bool?
+    var joinedOnly = false
+    var isSpaceSelected = false {
+        didSet {
+            if isSpaceSelected { deactivateFilter(.unanswered) }
+        }
+    }
+    
     private let userSettings: UserSettings
     
     init(activeFilters: OrderedSet<RoomListFilter> = [],
@@ -111,6 +126,9 @@ struct RoomListFiltersState {
                 availableFilters.insert(.invites, at: 0)
             }
         }
+        
+        if isSpaceSelected { availableFilters.remove(.unanswered) }
+        if joinedOnly { availableFilters.remove(.invites) }
         
         if !userSettings.app.lowPriorityFilterEnabled {
             availableFilters.remove(.lowPriority)
@@ -133,6 +151,7 @@ struct RoomListFiltersState {
     }
     
     mutating func activateFilter(_ filter: RoomListFilter) {
+        if isSpaceSelected, filter == .unanswered { return }
         if filter.incompatibleFilters.contains(where: { activeFilters.contains($0) }) {
             return
         }

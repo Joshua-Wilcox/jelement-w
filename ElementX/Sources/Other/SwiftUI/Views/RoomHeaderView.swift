@@ -24,11 +24,30 @@ struct RoomHeaderView: View {
     var roomHistorySharingState: RoomHistorySharingState?
     
     let mediaProvider: MediaProviderProtocol?
+    var isConversationTitle = false
     
     let action: () -> Void
     
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    
+    private var avatarSize: Avatars.Size {
+        guard isConversationTitle else { return .room(on: .timeline) }
+        // The two-hero cluster spans 1.6 times the individual avatar size.
+        if case let .heroes(users) = roomAvatar, users.count == 2 {
+            return .custom(verticalSizeClass == .compact ? 13 : 18)
+        }
+        return .custom(verticalSizeClass == .compact ? 21 : 29)
+    }
+    
     var body: some View {
-        if #available(iOS 26.0, *) {
+        if isConversationTitle {
+            conversationTitle
+                .roomHeaderAction(action)
+                .accessibilityShowsLargeContentViewer {
+                    content
+                }
+        } else if #available(iOS 26.0, *) {
             // On iOS 26+ we use the toolbarRole(.editor) to leading align.
             content
                 // Not using a Button here so that we get our custom padding around the avatar. This also
@@ -48,13 +67,39 @@ struct RoomHeaderView: View {
         }
     }
     
+    @ViewBuilder
+    private var conversationTitle: some View {
+        let title = content
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
+            .frame(minHeight: verticalSizeClass == .compact ? 32 : 44)
+        if #available(iOS 26, *) {
+            if verticalSizeClass != .compact, dynamicTypeSize <= .xLarge, roomSubtitle == nil {
+                VStack(spacing: -2) {
+                    avatarImage
+                        .accessibilityHidden(true)
+                    roomDetails(compact: true)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .glassEffect(.regular.interactive())
+                }
+                .frame(minWidth: 44, minHeight: 44)
+            } else {
+                title.glassEffect(.regular.interactive())
+            }
+        } else {
+            title
+        }
+    }
+    
     private var content: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: isConversationTitle ? 5 : 8) {
             avatarImage
                 .accessibilityHidden(true)
             
             VStack(alignment: .leading, spacing: 0) {
-                roomDetails
+                roomDetails(compact: false)
                 
                 if let roomSubtitle {
                     Text(roomSubtitle)
@@ -66,18 +111,18 @@ struct RoomHeaderView: View {
         }
     }
     
-    private var roomDetails: some View {
+    private func roomDetails(compact: Bool) -> some View {
         HStack(spacing: 4) {
-            HStack(spacing: 8) {
+            HStack(spacing: isConversationTitle ? 5 : 8) {
                 Text(roomName)
                     .lineLimit(1)
-                    .font(.compound.bodyMDSemibold)
+                    .font(compact ? .compound.bodySMSemibold : .compound.bodyMDSemibold)
                     .foregroundStyle(.compound.textPrimary)
                     .accessibilityIdentifier(A11yIdentifiers.roomScreen.name)
                 
                 if let statusEmoji = dmRecipientDetails.statusEmoji {
                     Text(String(statusEmoji))
-                        .font(.compound.bodyLG)
+                        .font(compact ? .compound.bodySM : .compound.bodyLG)
                         .foregroundStyle(.compound.textPrimary)
                 }
             }
@@ -94,7 +139,7 @@ struct RoomHeaderView: View {
     
     private var avatarImage: some View {
         RoomAvatarImage(avatar: roomAvatar,
-                        avatarSize: .room(on: .timeline),
+                        avatarSize: avatarSize,
                         mediaProvider: mediaProvider)
             .accessibilityIdentifier(A11yIdentifiers.roomScreen.avatar)
     }
@@ -233,6 +278,21 @@ struct RoomHeaderView_Previews: PreviewProvider, TestablePreview {
             }
         }
         .previewLayout(.sizeThatFits)
+        
+        VStack(spacing: 12) {
+            makeHeader(avatarURL: nil, historySharingState: .shared, isConversationTitle: true)
+            makeHeader(avatarURL: .mockMXCUserAvatar, verificationState: .verified, isConversationTitle: true)
+            makeHeader(avatarURL: .mockMXCUserAvatar,
+                       userStatus: .mockCall,
+                       verificationState: .verificationViolation,
+                       historySharingState: .worldReadable,
+                       isConversationTitle: true)
+                .dynamicTypeSize(.accessibility3)
+        }
+        .frame(width: 190)
+        .padding()
+        .previewLayout(.sizeThatFits)
+        .previewDisplayName("Compact conversation titles")
     }
     
     @ViewBuilder
@@ -240,7 +300,8 @@ struct RoomHeaderView_Previews: PreviewProvider, TestablePreview {
                            roomSubtitle: String? = nil,
                            userStatus: UserStatus? = nil,
                            verificationState: UserIdentityVerificationState? = nil,
-                           historySharingState: RoomHistorySharingState? = nil) -> some View {
+                           historySharingState: RoomHistorySharingState? = nil,
+                           isConversationTitle: Bool = false) -> some View {
         let roomName = verificationState == nil ? "Some Room Name" : "Some User Name"
         RoomHeaderView(roomName: roomName,
                        roomSubtitle: roomSubtitle,
@@ -250,7 +311,7 @@ struct RoomHeaderView_Previews: PreviewProvider, TestablePreview {
                        dmRecipientDetails: .init(statusEmoji: userStatus?.displayed?.emoji,
                                                  verification: verificationState),
                        roomHistorySharingState: historySharingState,
-                       
-                       mediaProvider: MediaProviderMock(.init())) { }
+                       mediaProvider: MediaProviderMock(.init()),
+                       isConversationTitle: isConversationTitle) { }
     }
 }

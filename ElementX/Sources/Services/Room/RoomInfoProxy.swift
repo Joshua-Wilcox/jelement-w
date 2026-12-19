@@ -66,6 +66,10 @@ nonisolated struct RoomInfoProxy: RoomInfoProxyProtocol {
         roomInfo.successorRoom
     }
     
+    var isLowPriority: Bool {
+        roomInfo.isLowPriority
+    }
+    
     var isFavourite: Bool {
         roomInfo.isFavourite
     }

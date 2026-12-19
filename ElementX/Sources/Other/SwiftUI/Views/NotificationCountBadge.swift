@@ -21,11 +21,11 @@ struct NotificationCountBadge: View {
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
             .font(size == .small ? .compound.bodyXSSemibold : .compound.bodySMSemibold)
-            .foregroundStyle(.compound.textOnSolidPrimary)
+            .foregroundStyle(.white)
             .lineLimit(1)
             .padding(.horizontal, size == .small ? 4 : 6)
             .frame(minWidth: size == .small ? 16 : 20, minHeight: size == .small ? 16 : 20)
-            .background(.compound.iconAccentPrimary, in: .capsule)
+            .background(JelementStyle.accentFill, in: .capsule)
     }
 }
 

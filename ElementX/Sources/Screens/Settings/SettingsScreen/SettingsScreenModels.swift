@@ -19,6 +19,7 @@ enum SettingsScreenViewModelAction {
     
     case manageAccount(url: URL)
     case linkNewDevice
+    case inboxPreferences
     case notifications
     case secureBackup
     case moderationAndSafety
@@ -121,6 +122,7 @@ enum SettingsScreenViewAction {
     
     case manageAccount(url: URL)
     case linkNewDevice
+    case inboxPreferences
     case notifications
     case secureBackup
     case moderationAndSafety

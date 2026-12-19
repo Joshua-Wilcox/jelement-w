@@ -78,12 +78,12 @@ protocol TimelineControllerProtocol: MediaSenderProtocol, Sendable {
     func edit(_ eventOrTransactionID: TimelineItemIdentifier.EventOrTransactionID,
               message: String,
               html: String?,
-              intentionalMentions: IntentionalMentions) async
+              intentionalMentions: IntentionalMentions) async -> Result<Void, TimelineProxyError>
     
     func editCaption(_ eventOrTransactionID: TimelineItemIdentifier.EventOrTransactionID,
                      message: String,
                      html: String?,
-                     intentionalMentions: IntentionalMentions) async
+                     intentionalMentions: IntentionalMentions) async -> Result<Void, TimelineProxyError>
     
     func removeCaption(_ eventOrTransactionID: TimelineItemIdentifier.EventOrTransactionID) async
     
@@ -114,7 +114,7 @@ protocol TimelineControllerProtocol: MediaSenderProtocol, Sendable {
     func sendMessage(_ message: String,
                      html: String?,
                      inReplyToEventID: String?,
-                     intentionalMentions: IntentionalMentions) async
+                     intentionalMentions: IntentionalMentions) async -> Result<Void, TimelineProxyError>
     
     func sendLocation(body: String,
                       geoURI: GeoURI,
