@@ -98,7 +98,7 @@ struct VoiceMessageSummarizer {
             return try await synthesize(source: text, combining: isCombining, schedule: schedule, transcript: transcript) { retry in
                 var instruction = instructions(isCombining: isCombining)
                 let brief = !isCombining && sentences(in: text).count == 1
-                let rephrase = retry && (isCombining ? schedule?.corrected == false : brief || (compact && text.contains(VoiceSummarySchedule.clock)))
+                let rephrase = retry && (isCombining ? schedule?.corrected == false : brief || (compact && text.contains(where: \.isNumber)))
                 if retry, !rephrase, !isCombining || (compact && schedule?.corrected == true) {
                     instruction += " Prefer one shorter, faithful main point. Check names, exact evidence and final corrections before answering."
                 }
@@ -109,12 +109,26 @@ struct VoiceMessageSummarizer {
                     let result = try await session.respond(to: prompt, generating: Brief.self, options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
                     return [result.content.summary]
                 }
-                let needsFocus = schedule == nil && (isCombining || (text.utf8.count > maxPunctuatedPassageUTF8Bytes && !text.contains(VoiceSummarySchedule.clock)))
-                var request = try request(for: text, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
-                request += needsFocus ? "\nUse one short factual sentence per section. Prioritise decisions and actions over repeated details. Preserve tense and intent. Do not give instructions. Use digits." : ""
+                let input = try prompt(for: text)
+                let numbers = text.matches(of: #/\p{Nd}+(?:[.,:/-]\p{Nd}+)*/#).map { String($0.output) }
+                let timing = numbers.last.map { " Keep all current times, prices and quantities exactly as written. The latest numeric detail in the note is \($0)." } ?? ""
+                let requestText = """
+                \(input)\n
+                Write a short summary of this voice note in \(language). Include the main news and any action requested, who does what and when.\(timing)
+                Use your own words. Use one or two short sentences in total. Include only the current plan and omit abandoned arrangements.
+                Keep suggestions tentative. Distinguish requests from decisions.
+                """
+                let mergeText = """
+                \(input)\n
+                These are consecutive notes from a single voice message in chronological order. Write a short summary in \(language).
+                Start with the final update and any action still needed. Add earlier details only if they are still relevant.
+                Keep distinct deadlines and the time of each separate event. When a plan changed, state just the replacement plan.
+                Never repeat an old time, meeting place or price that changed.
+                Give one or two sentences in your own words. Keep names and numbers exactly as written.
+                """
+                let request = try refine(isCombining ? mergeText : requestText, text: text, input: input, language: language, isCombining: isCombining, schedule: schedule, compact: compact, retry: retry)
                 if rephrase {
-                    let result = try await session.respond(to: request, generating: Paraphrase.self,
-                                                           options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
+                    let result = try await session.respond(to: request, generating: Paraphrase.self, options: .init(samplingMode: .greedy, maximumResponseTokens: 160))
                     return [result.content.summary]
                 }
                 let response = try await session.respond(to: request,
@@ -156,57 +170,33 @@ struct VoiceMessageSummarizer {
         }
     }
     
-    private static func request(for text: String, language: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool, retry: Bool) throws -> String {
-        let input = try prompt(for: text)
-        let task: String
-        if compact, retry, isCombining, let schedule, schedule.corrected, let update = text.split(whereSeparator: \.isNewline).last {
-            return try "\(input)\n\nIn \(language), give the current plan and requested actions in one short sentence.\nThe final update was \(prompt(for: String(update))). Omit outdated details. \(schedule.guidance)"
-        }
-        if compact, retry, !isCombining, text.contains(where: \.isNumber), !text.contains(VoiceSummarySchedule.clock) {
-            return input + "\n\nParaphrase the message in \(language) as a single sentence. Put the requested action and its quantity first. Use digits."
-        }
+    private static func refine(_ initial: String, text: String, input: String, language: String, isCombining: Bool, schedule: VoiceSummarySchedule?, compact: Bool, retry: Bool) throws -> String {
+        var request = initial
         if compact {
-            task = """
-            Summarise in \(language) in two short sentences. Keep the current decision and requested action from each section.
-            Paraphrase without numbering. Retain exact names, places and quantities. Omit superseded details.
-            """
+            request = input + "\n\nSummarise in \(language) using one concise paraphrase of the current arrangements and requests, with exact names, places and quantities."
+            if retry, isCombining, schedule?.corrected == true, let lastNote = text.split(whereSeparator: \.isNewline).last {
+                request += try "\nThe final update was " + prompt(for: String(lastNote))
+            }
         } else if schedule?.corrected == false, !isCombining || retry {
-            task = "In \(language), use reported speech to summarise what the speaker requests and what has already been arranged. Keep these distinct in one sentence. Preserve names and quantities."
-        } else if !isCombining {
-            let numbers = text.matches(of: #/\p{Nd}+(?:[.,:/-]\p{Nd}+)*/#)
-            let timing = numbers.last.map { " Keep all current times, prices and quantities exactly as written. The latest numeric detail in the note is \($0.output)." } ?? ""
-            task = """
-            Write a short summary of this voice note in \(language). Include the main news and any action requested, who does what and when.\(timing)
-            Use your own words. Use one or two short sentences in total. Include only the current plan and omit abandoned arrangements.
-            Keep suggestions tentative. Distinguish requests from decisions.
-            """
-        } else if !retry, schedule?.corrected == true || text.matches(of: #/\p{Sc}\h?\p{Nd}/#).count > 1 {
-            task = """
-            These are consecutive notes from a single voice message in chronological order. Write a short summary in \(language).
-            Start with the final update and any action still needed. Add earlier details only if they are still relevant.
-            Keep distinct deadlines and the time of each separate event. When a plan changed, state just the replacement plan.
-            Never repeat an old time, meeting place or price that changed.
-            Give one or two sentences in your own words. Keep names and numbers exactly as written.
-            """
-        } else {
-            task = """
-            Combine these chronological notes in \(language). Give up to four brief points, one per line, in your own words.
-            Include each distinct decision and request from the beginning, middle and end. Preserve names, quantities and deadlines.
-            Keep separate events and their times. Replace only arrangements that were changed, omitting the obsolete details.
-            """
+            request = input + "\n\nIn \(language), use reported speech to summarise what the speaker requests and what has already been arranged. Keep these distinct in one sentence. Preserve names and quantities."
+        } else if isCombining, retry || (schedule?.corrected != true && text.matches(of: #/\p{Sc}\h?\p{Nd}/#).count < 2) {
+            request = input + "\n\nCombine these chronological notes in \(language). Give up to four brief points, one per line, in your own words."
+            request += "\nInclude each distinct decision and request from the beginning, middle and end. Preserve names, quantities and deadlines."
+            request += "\nKeep separate events and their times. Replace only arrangements that were changed, omitting the obsolete details."
         }
-        var request = input + "\n\n" + task
         if retry, schedule?.corrected != false {
             if isCombining {
-                request += schedule == nil ? "\nUse one short paragraph. Keep all current decisions, including the final update." :
-                    "\nInclude the action associated with each quantity. Do not drop earlier requests when updating a time."
+                request += "\nInclude the action associated with each quantity. Keep planned work in the future and retain earlier requests when updating a time."
             } else if VoiceSummaryChecks.hasProhibition(text) {
-                request += "\nGive the gist in \(language) in your own words. Change the sentence structure. Include every request and prohibition, all exact times and any conditions."
-            } else {
-                // Rewriting every sentence of a long note can displace decisions tied to a time or quantity.
-                let preserveNumericGuidance = !compact && text.utf8.count > maxPunctuatedPassageUTF8Bytes && text.contains(where: \.isNumber)
-                request += preserveNumericGuidance || sentences(in: text).count == 1 ? "" : "\nUse reported speech. Rephrase each sentence and keep every action, time, name and quantity as given."
+                request += "\nChange the sentence structure. Include every request and prohibition, all exact times and any conditions."
+            } else if compact, !text.contains(VoiceSummarySchedule.clock) {
+                request += "\nPut the requested action and its quantity first. Use digits."
             }
+        }
+        if let plan = passages(from: text).last(where: { $0.contains(where: \.isNumber) && $0.lowercased().contains(#/\b(?:decided|agreed|plan|need) to\b/#) }) {
+            request += try "\nPreserve the intended action and quantity in this passage as a plan unless later updated: " + prompt(for: plan)
+        } else if schedule == nil, isCombining || (text.utf8.count > maxPunctuatedPassageUTF8Bytes && !text.contains(VoiceSummarySchedule.clock)) {
+            request += "\nUse one short factual sentence per section. Prioritise decisions and actions over repeated details. Preserve tense and intent. Do not give instructions. Use digits."
         }
         return request + (schedule.map { "\n" + $0.guidance } ?? "")
     }

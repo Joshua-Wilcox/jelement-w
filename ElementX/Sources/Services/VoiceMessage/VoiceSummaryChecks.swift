@@ -54,17 +54,29 @@ enum VoiceSummaryChecks {
     static func coversDetails(_ points: [String], in source: String) -> Bool {
         let summary = points.joined(separator: " ").lowercased()
         if hasProhibition(source), !summary.contains(#/\b(?:no|not|never|avoid|without|hold off|refrain|\w+n['’]t)\b/#) { return false }
-        // Keep isolated times and quantities through intermediate reductions, before corrections can be reconciled.
-        let times = source.matches(of: VoiceSummarySchedule.clock)
-        if times.count == 1, !summary.matches(of: VoiceSummarySchedule.clock).contains(where: { $0.output == times[0].output.lowercased() }) { return false }
-        let counts = Set(Quantity.parse(source).filter { $0.value == $0.digits }.map(\.value))
+        // A later cancellation or a replacement in words can retire the only numeric detail.
+        let original = source.lowercased()
         let proposed = Set(Quantity.parse(summary).map(\.value))
+        let times = original.matches(of: VoiceSummarySchedule.clock)
+        let counts = Set(Quantity.parse(original).filter { $0.value == $0.digits }.map(\.value))
+        let isolated = [times.count == 1 ? String(times[0].output) : nil, counts.count == 1 ? counts.first : nil]
+        for value in isolated.compactMap({ $0 }) where !proposed.contains(value) {
+            guard let range = original.range(of: value, options: .backwards) else { return false }
+            let following = original[range.upperBound...].prefix { !$0.isNumber }.prefix(160)
+            if !following.contains(#/\b(?:correction|actually|instead|cancel\w*|scratch that|change of plan|changed|make (?:it|that)|no longer|(?:do not|don['’]t) \w+ any)\b/#) { return false }
+        }
         let replacement = #/\b(?:make (?:it|that)|correction[:,]?(?:\s+we need)?)\s+(\d+)(?:\s+instead)?[.!?]*\s*$/#
-        guard counts.count == 2, let correction = source.lowercased().firstMatch(of: replacement) else { return counts.count != 1 || counts.isSubset(of: proposed) }
+        guard counts.count == 2, let correction = original.firstMatch(of: replacement) else { return true }
         return counts.intersection(proposed) == [String(correction.1)]
     }
     
     static func preservesMeaning(_ claim: String, in source: String) -> Bool {
+        let directive = #/\b(?:keep (?:the |all )?current decisions?|use (?:digits|reported speech|your own words)|omit (?:superseded|outdated) details|paraphrase without numbering)\b/#
+        if claim.lowercased().matches(of: directive).contains(where: { !source.localizedCaseInsensitiveContains(String($0.output)) }) { return false }
+        let originalText = source.lowercased()
+        for action in claim.lowercased().matches(of: #/\b(?:we|i|they|was|were|(?:has|have)(?: been)?) (\w{3,})ed\b/#) {
+            if !originalText.contains(action.1 + "ed"), ["to ", "will ", "please ", "should "].contains(where: { originalText.contains($0 + action.1 + " ") }) { return false }
+        }
         if claim.count >= 22, source.count >= 22,
            let original = confidentLanguage(of: source), let proposed = confidentLanguage(of: claim),
            original != proposed { return false }
@@ -172,21 +184,18 @@ struct VoiceSummarySchedule {
         let after = source[times[1].range.upperBound...].prefix(24).lowercased()
         let first = source[..<times[0].range.lowerBound].suffix(120).lowercased().split { ".!?;\n".contains($0) }.last ?? ""
         let update = before.split { ".!?;\n".contains($0) }.last ?? ""
-        if update.contains(#/\b(?:maybe|might|perhaps|could|if|or|unless)\b/#) || after.contains(#/^\s*(?:instead\s*)?\?/#) { return nil }
+        if before.contains(#/\b(?:maybe|might|perhaps|could|if|or|unless|not|never|may|would|whether|unsure|possibly|tentative|\w+n['’]t)\b/#) || after.contains(#/^\s*(?:instead\s*)?(?:\?|if\b|unless\b|maybe\b)/#) { return nil }
         let reversed = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
         if reversed, !first.contains(#/\b(?:now|current|currently|new time)\b/#) { return nil }
         (earlier, later) = (String(times[reversed ? 1 : 0].output), String(times[reversed ? 0 : 1].output))
-        let target = update.firstMatch(of: #/\b(?:moved|rescheduled|rebooked|time for)\s+(?!(?:it|this|that)\s)(.+?)\s+(?:to|for|is|at)\s*$/#)?.1
-            ?? update.firstMatch(of: #/^(?!\s*it\b)(.+?)\s+(?:was|is|has been) (?:moved|rescheduled|rebooked)\b/#)?.1
-        let differentPhase = first.contains(#/\b(?:open|opens|opening|entry|admission)\b/#) && update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#)
-        let replacement = before.contains(#/\b(?:new time|(?:moved|rescheduled|rebooked)(?: it)? (?:to|for)|make (?:it|that)(?=\s*$)|scratch (?:that|the))\b/#) ||
+        let change = before.contains(#/\b(?:correction|new time|rescheduled|moved|plans? (?:have |has )?changed|scratch that|change of plan|rebooked|time has changed|make (?:it|that))\b/#) ||
             after.contains(#/^\s+instead\b/#)
-        let (original, subject) = (Self.eventWords(first), Self.eventWords(target ?? update))
-        if target != nil, original.isEmpty || subject.isEmpty { return nil }
-        let related = !original.isDisjoint(with: subject)
-        let revised = update.contains(#/^\s*(?:(?:the|its|our) )?(?:start )?time has changed\b/#) || (related && before.contains(#/\b(?:plans? (?:have |has )?changed|change of plan|time has changed)\b/#))
-        corrected = !differentPhase && (target == nil ? reversed || replacement || revised : related)
-        if !corrected, target == nil, !before.contains(#/\b(?:start|starts|ends|opens|closes|begin|begins|leaves|arrives|departs|finishes)\b/#) { return nil }
+        if first.contains(#/\b(?:opens?|opening|entry|admission)\b/#), update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#) {
+            corrected = false
+        } else {
+            guard let same = Self.sameEvent(first, update), !same || change || reversed else { return nil }
+            corrected = same
+        }
     }
     
     func applies(to input: String) -> Bool {
@@ -199,9 +208,18 @@ struct VoiceSummarySchedule {
         return times.contains(later) && times.contains(earlier) != corrected
     }
     
-    private static func eventWords(_ phrase: Substring) -> Set<String> {
-        let words = phrase.replacing(#/\bmeeting\b/#, with: "meet").split { !$0.isLetter }.filter { $0.count > 3 }
-        return Set(words.map { $0.last == "s" ? String($0.dropLast()) : String($0) }).subtracting(["will", "time", "have", "from", "please", "that", "start", "begin", "open", "close"])
+    private static func sameEvent(_ first: Substring, _ update: Substring) -> Bool? {
+        let subject = #/^\s*(?:correction,?\s+)?(?:we (?:have )?(?:moved|rescheduled|rebooked) |the new time for )?(?:the )?(.+?)\s+(?:will |is |was |has been )?(?:starts? |opens? |moved |rescheduled |rebooked )?(?:at|to|for|is)\s*$/#
+        if update.contains(#/^\s*(?:(?:correction|sorry),?\s*)?(?:it |its |we (?:have )?(?:moved|rescheduled|rebooked) it |(?:the )?(?:new )?time (?!for )|make (?:it|that)|let['’]s do |$)/#) { return true }
+        guard let lhs = first.firstMatch(of: subject)?.1, let rhs = update.firstMatch(of: subject)?.1 else { return nil }
+        if lhs == rhs { return true }
+        // Compare the whole label, including the participant. A missing qualifier leaves identity unresolved.
+        let event = #/^(?:(\w+) )?(meet(?:ing)?|call|concert)(?: (?:with )?(\w+))?$/#
+        guard let a = lhs.wholeMatch(of: event), let b = rhs.wholeMatch(of: event) else { return nil }
+        if a.2 != b.2, !(a.2.hasPrefix("meet") && b.2.hasPrefix("meet")) { return false }
+        let left = [a.1, a.3].compactMap { $0 }
+        let right = [b.1, b.3].compactMap { $0 }
+        return left.count == right.count ? left == right : nil
     }
     
     static var clock: Regex<Substring> {

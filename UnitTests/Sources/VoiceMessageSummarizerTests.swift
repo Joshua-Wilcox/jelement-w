@@ -279,6 +279,8 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("A reviewer cannot approve unrelated details, cropped numbers or negation loss", arguments: [
+        ("We printed 40 workbooks.", "We decided to print 40 workbooks. We need exactly 40 copies."),
+        ("Meet at 10:00. Keep the current decision.", "Meet at 09:00. Let's do 10:00 instead."),
         ("Jo might receive the slides by noon.", "Send the slides to Jo by noon."),
         ("The time is uncertain but meet at 5pm.", "Meet at 5pm and bring the slides."),
         ("Pay 5.", "Pay 50 within 5 days."),
@@ -438,6 +440,8 @@ struct VoiceMessageSummarizerTests {
         #expect(!distinct.matches(["Concert at 18:15."]))
         #expect(distinct.matches(["Doors at 17:00, concert at 18:15."]))
         #expect(VoiceSummarySchedule(source: "It was set for 3pm. It was previously rescheduled to 2pm.") == nil)
+        #expect(VoiceSummarySchedule(source: "Meet at 2 pm. We haven't moved it to 4 pm.") == nil)
+        #expect(VoiceSummarySchedule(source: "The team meeting is at 2 pm. We moved the meeting to 4 pm.") == nil)
         #expect(VoiceSummarySchedule(source: "Is it 12:00 or 13:00?") == nil)
         #expect(VoiceSummarySchedule(source: "Meet at 2 pm. Change of plan. Maybe 4 pm?") == nil)
         #expect(VoiceSummarySchedule(source: "It was at 2 pm. We rescheduled the meeting to 4 pm.") == nil)
@@ -445,6 +449,9 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a change to the same event replaces an earlier clock", arguments: [
+        ("The workshop starts at 14:00. Change of plan. It starts at 16:00.", "14:00", "16:00", true), ("The workshop starts at 2 pm. Correction, the workshop starts at 4 pm.", "2 pm", "4 pm", true),
+        ("Call Alice at 2 pm. We rescheduled the call with Bob to 4 pm.", "2 pm", "4 pm", false), ("The finance meeting starts at 3 pm. The team meeting was moved to 4 pm.", "3 pm", "4 pm", false),
+        ("The planning meeting is at 2 pm. We rescheduled the budget meeting to 4 pm.", "2 pm", "4 pm", false),
         ("We leave at 08:00. We have moved it to 11:30.", "08:00", "11:30", true), ("Meet at 09:00. Make that 10:00 instead.", "09:00", "10:00", true),
         ("Meet at 09:00. Let's do 10:00 instead.", "09:00", "10:00", true), ("Meet at 08:00. Change of plan. Let’s do 11:30 instead.", "08:00", "11:30", true),
         ("Meet at 2 pm. Sorry, 4 pm instead.", "2 pm", "4 pm", true), ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
@@ -461,13 +468,19 @@ struct VoiceMessageSummarizerTests {
         #expect(!schedule.matches([earlier]))
     }
     
-    @Test("Retry an obsolete time before review", arguments: ["We leave at 08:00. We moved it to 11:30.", "We leave at 08:00. Make that 11:30 instead."])
-    func retryCorrection(note: String) async throws {
+    @Test("Retry an obsolete time before review", arguments: [
+        ("We leave at 08:00. We moved it to 11:30.", "Departure at 08:00.", "Departure at 11:30."),
+        ("We leave at 08:00. Make that 11:30 instead.", "Departure at 08:00.", "Departure at 11:30."),
+        ("We had planned to start at 2 pm. I have just had confirmation that the workshop time has changed. It now starts at 4 pm.", "Workshop at 2 pm.", "Workshop at 4 pm.")
+    ])
+    func retryCorrection(note: String, stale: String, current: String) async throws {
         let schedule = try #require(VoiceSummarySchedule(source: note))
-        let response = try await VoiceMessageSummarizer.synthesize(source: "Departure at 08:00.\nDeparture at 11:30.", combining: true, schedule: schedule) { retry in
-            retry ? ["Departure at 11:30."] : ["Departure at 08:00."]
+        let sections = stale + "\n" + current
+        #expect(schedule.applies(to: sections))
+        let response = try await VoiceMessageSummarizer.synthesize(source: sections, combining: true, schedule: schedule) { retry in
+            retry ? [current] : [stale]
         } audit: { _ in true }
-        #expect(response == ["Departure at 11:30."])
+        #expect(response == [current])
     }
     
     @Test("An empty final response cannot leave an earlier booking in place")
@@ -523,21 +536,23 @@ struct VoiceMessageSummarizerTests {
         #expect(points == ["Hall booking awaits approval.", "Please check by Friday."])
     }
     
-    @Test("A context retry uses whole sentences and synthesises both halves")
-    func sourceContextLimit() async throws {
-        let first = "Please do not book the train."
-        let second = "Could you check flights instead?"
+    @Test("Normal and compact source overflows retry whole sentences and synthesise both halves", arguments: [
+        (false, "Please do not book the train.", "Could you check flights instead?", "Avoid booking rail.", "Look into flights?", "Check flights and leave the train unbooked."),
+        (true, "Please check the invoice.", "Do not authorise payment.", "Review invoice.", "No payment approval.", "Review the invoice without approving payment.")
+    ])
+    func sourceContextLimit(compact: Bool, first: String, second: String, start: String, end: String, result: String) async throws {
         let transcript = first + " " + second
         var inputs: [String] = []
         let summarizer = VoiceMessageSummarizer { text, combining in
             inputs.append(text)
+            if compact, inputs.count == 1 { throw VoiceMessageSummaryError.generationFailed }
             if text == transcript { throw VoiceMessageSummaryError.contextExceeded }
-            if combining { return ["Check flights and leave the train unbooked."] }
-            return text == first ? ["Avoid booking rail."] : ["Look into flights?"]
+            if combining { return [result] }
+            return text == first ? [start] : [end]
         }
         
-        #expect(try await summarizer.summarize(transcript) == ["Check flights and leave the train unbooked."])
-        #expect(inputs == [transcript, first, second, "Avoid booking rail.\nLook into flights?"])
+        #expect(try await summarizer.summarize(transcript) == [result])
+        #expect(inputs == (compact ? [transcript] : []) + [transcript, first, second, start + "\n" + end])
     }
     
     @Test("A three-part context overflow retries pairs and stops after one unsuccessful pair retry", arguments: [false, true])
@@ -553,11 +568,10 @@ struct VoiceMessageSummarizerTests {
         }
         if pairFails {
             await #expect(throws: VoiceMessageSummaryError.contextExceeded) { try await summarizer.summarize(transcript) }
-            #expect(batches == [3, 2, 2])
         } else {
             #expect(try await summarizer.summarize(transcript) == ["Decision pending approval."])
-            #expect(batches == [3, 2, 2])
         }
+        #expect(batches == [3, 2, 2])
     }
     
     @Test("Transient overflow or rejection retries ordered batches and audits every supported proposal", arguments: [
@@ -617,22 +631,6 @@ struct VoiceMessageSummarizerTests {
         #expect(audits == (malformed ? 0 : 4))
     }
     
-    @Test("A compact source retry that hits context exhaustion still processes both smaller sections")
-    func compactSourceOverflow() async throws {
-        let (first, second) = ("Please check the invoice.", "Do not authorise payment.")
-        let note = first + " " + second
-        var inputs: [String] = []
-        let summarizer = VoiceMessageSummarizer { text, combining in
-            inputs.append(text)
-            if inputs.count == 1 { throw VoiceMessageSummaryError.generationFailed }
-            if text == note { throw VoiceMessageSummaryError.contextExceeded }
-            if combining { return ["Review the invoice without approving payment."] }
-            return text == first ? ["Review invoice."] : ["No payment approval."]
-        }
-        #expect(try await summarizer.summarize(note) == ["Review the invoice without approving payment."])
-        #expect(inputs == [note, note, first, second, "Review invoice.\nNo payment approval."])
-    }
-    
     @Test("A final merge retries short extracts against the original note and audits only the paraphrase", arguments: [false, true])
     func shortExtracts(persistent: Bool) async throws {
         let first = "Please close the gate."
@@ -666,6 +664,9 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
+        ("The workshop starts at 2 pm. Correction, it starts at noon.", false, "The workshop begins at 3 pm.", ["The workshop begins at noon."]),
+        ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
+        ("Meet at 2 pm. We haven't moved it to 4 pm.", false, "Meet at 5 pm.", ["The meeting remains at 2 pm."]),
         ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Actually make it 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Correction, we need 50.", false, "40 copies are requested.", ["Print 50 copies."]),
@@ -675,7 +676,7 @@ struct VoiceMessageSummarizerTests {
     ])
     func omittedInstruction(note: String, combining: Bool, partial: String, complete: [String]) async throws {
         var reviews = 0
-        let result = try await VoiceMessageSummarizer.synthesize(source: note, combining: combining) { retry in
+        let result = try await VoiceMessageSummarizer.synthesize(source: note, combining: combining, schedule: VoiceSummarySchedule(source: note)) { retry in
             retry ? complete : [partial]
         } audit: { _ in
             reviews += 1
@@ -728,30 +729,23 @@ struct VoiceMessageSummarizerTests {
         }
     }
     
-    @Test("Unavailable models and unsupported languages stop reduction immediately", arguments: [VoiceMessageSummaryError.unavailable, .unsupportedLanguage])
-    func unavailableReduction(error: VoiceMessageSummaryError) async {
-        var calls = 0
-        let summarizer = VoiceMessageSummarizer { text, combining in
-            if !combining { return Self.sectionPoints(text) }
-            calls += 1
-            throw error
-        }
-        await #expect(throws: error) { try await summarizer.summarize(Self.longNote) }
-        #expect(calls == 1)
-    }
-    
-    @Test("Cancelling a failed pair prevents the recovery request")
-    func cancelledPair() async {
+    @Test("Unavailability stops the first reduction and cancellation stops a failed pair before retry", arguments: [VoiceMessageSummaryError.unavailable, .unsupportedLanguage, .contextExceeded])
+    func interruptedReduction(error: VoiceMessageSummaryError) async {
         var calls = 0
         let summarizer = VoiceMessageSummarizer { text, combining in
             if !combining { return Self.sectionPoints(text) }
             calls += 1
             if calls == 2 { withUnsafeCurrentTask { $0?.cancel() } }
-            throw VoiceMessageSummaryError.contextExceeded
+            throw error
         }
         let task = Task { try await summarizer.summarize(Self.longNote) }
-        await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(calls == 2)
+        if error == .contextExceeded {
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(calls == 2)
+        } else {
+            await #expect(throws: error) { try await task.value }
+            #expect(calls == 1)
+        }
     }
     
     @Test("Losing a corrected clock across intermediate merges cannot publish an obsolete plan")
