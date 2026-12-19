@@ -199,6 +199,7 @@ struct VoiceMessageSummarizer {
         } else if schedule == nil, isCombining || (text.utf8.count > maxPunctuatedPassageUTF8Bytes && !text.contains(VoiceSummarySchedule.clock)) {
             request += "\nUse one short factual sentence per section. Prioritise decisions and actions over repeated details. Preserve tense and intent. Do not give instructions. Use digits."
         }
+        request += schedule == nil && text.contains(#/\b(?:starts|begins) at \d/#) ? "\nName the event that starts at the stated time. Do not assign its start time to a participant." : ""
         return request + (schedule.map { "\n" + $0.guidance } ?? "")
     }
     
@@ -313,9 +314,7 @@ struct VoiceMessageSummarizer {
             return try await generatePoints(text, isCombining: true, transcript: transcript)
         } catch VoiceMessageSummaryError.contextExceeded, VoiceMessageSummaryError.generationFailed {
             // A pair cannot be split further. Keep both notes and use a shorter request in a fresh session.
-            if lists.count == 2 {
-                return try await generatePoints(text, isCombining: true, compact: true, transcript: transcript)
-            }
+            if lists.count == 2 { return try await generatePoints(text, isCombining: true, compact: true, transcript: transcript) }
             let first = try await combine(Array(lists.prefix(2)), transcript: nil)
             return try await combine([first, lists[2]], transcript: transcript)
         }
