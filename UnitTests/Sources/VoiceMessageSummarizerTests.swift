@@ -279,10 +279,8 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("A reviewer cannot approve unrelated details, cropped numbers or negation loss", arguments: [
-        ("We printed 40 workbooks.", "We decided to print 40 workbooks. We need exactly 40 copies."),
-        ("Meet at 10:00. Keep the current decision.", "Meet at 09:00. Let's do 10:00 instead."),
-        ("Jo might receive the slides by noon.", "Send the slides to Jo by noon."),
-        ("The time is uncertain but meet at 5pm.", "Meet at 5pm and bring the slides."),
+        ("We printed 40 workbooks.", "We decided to print 40 workbooks. We need exactly 40 copies."), ("Meet at 10:00. Keep the current decision.", "Meet at 09:00. Let's do 10:00 instead."),
+        ("Jo might receive the slides by noon.", "Send the slides to Jo by noon."), ("The time is uncertain but meet at 5pm.", "Meet at 5pm and bring the slides."),
         ("Pay 5.", "Pay 50 within 5 days."),
         ("Book the hall.", "Do not book the hall."),
         ("Book the hall.", "Hi. Do not book the hall."),
@@ -465,13 +463,12 @@ struct VoiceMessageSummarizerTests {
     func scheduleChange(note: String, earlier: String, current: String, replaced: Bool) throws {
         let schedule = try #require(VoiceSummarySchedule(source: note))
         #expect(schedule.matches([current]) == replaced)
-        #expect(schedule.matches([earlier, current]) != replaced)
+        #expect(schedule.matches([note]) != replaced)
         #expect(!schedule.matches([earlier]))
     }
     
     @Test("Retry an obsolete time before review", arguments: [
-        ("We leave at 08:00. We moved it to 11:30.", "Departure at 08:00.", "Departure at 11:30."),
-        ("We leave at 08:00. Make that 11:30 instead.", "Departure at 08:00.", "Departure at 11:30."),
+        ("We leave at 08:00. We moved it to 11:30.", "Departure at 08:00.", "Departure at 11:30."), ("We leave at 08:00. Make that 11:30 instead.", "Departure at 08:00.", "Departure at 11:30."),
         ("We had planned to start at 2 pm. I have just had confirmation that the workshop time has changed. It now starts at 4 pm.", "Workshop at 2 pm.", "Workshop at 4 pm.")
     ])
     func retryCorrection(note: String, stale: String, current: String) async throws {
@@ -664,13 +661,15 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
+        ("We leave at 08:00. We have moved it to noon.", false, "Departure is at 09:00.", ["Departure is at noon."]),
+        ("Doors open at 2 pm. Please print 40 workbooks. Scratch that, print 50 workbooks. The workshop starts at 4 pm.", false,
+         "Print 50 workbooks at 2 pm for the 4 pm workshop.", ["Admission begins at 2 pm, the workshop at 4 pm. Please prepare 50 workbooks."]),
         ("The workshop starts at 2 pm. Please print 40 workbooks. We moved the workshop to noon.", false, "Print 50 workbooks at noon.", ["Print 40 workbooks for the noon workshop."]),
         ("The workshop starts at 2 pm. Please print 40 workbooks. Correction, it starts at noon.", false, "Print 50 workbooks at noon.", ["Print 40 workbooks for the noon workshop."]),
         ("The workshop starts at 2 pm. Correction, it starts at noon.", false, "The workshop begins at 3 pm.", ["The workshop begins at noon."]),
-        ("We leave at 08:00. We have moved it to noon.", false, "Departure is at 09:00.", ["Departure is at noon."]), ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
+        ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
         ("Meet at 2 pm. We haven't moved it to 4 pm.", false, "Meet at 5 pm.", ["The meeting remains at 2 pm."]),
-        ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]),
-        ("Please print 40 copies. Actually make it 50.", false, "40 copies are requested.", ["Print 50 copies."]),
+        ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]), ("Please print 40 copies. Actually make it 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Correction, we need 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Actually make that 50.", false, "Print both 40 and 50 copies.", ["Print 50 copies."]),
         ("Ask Sam for 12 copies by 5pm. Please do not pay in advance.", false, "Request 12 copies from Sam by 5pm.", ["Request 12 copies from Sam by 5pm.", "Avoid advance payment."]),

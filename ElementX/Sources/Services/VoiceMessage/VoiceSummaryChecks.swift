@@ -166,12 +166,14 @@ enum VoiceSummaryChecks {
 struct VoiceSummarySchedule {
     private let earlier: String
     private let later: String
+    private let opening: Bool
     let corrected: Bool
     
     var guidance: String {
         if corrected {
             return "The speaker changed the time. Report just the latest arrangement at \(later). Omit the cancelled time."
         }
+        if opening { return "Report entry at \(earlier) and the event at \(later). Keep other requests separate without giving them an entry time." }
         return "These are different activities. Keep each action and person with its own time, \(earlier) or \(later). Never carry a person or action from one event into the other."
     }
     
@@ -186,14 +188,12 @@ struct VoiceSummarySchedule {
         let reversed = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
         if reversed, !first.contains(#/\b(?:now|current|currently|new time)\b/#) { return nil }
         (earlier, later) = (String(times[reversed ? 1 : 0].output), String(times[reversed ? 0 : 1].output))
+        opening = first.contains(#/\b(?:doors?|entry|admission)\b/#) && update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#)
         if before.contains(#/^[\s.,!?;:–—-]*(?:scratch|cancel|ignore|disregard) (?:that|the (?:previous|first) \w+)\b/#) { corrected = true; return }
         let change = before.contains(#/\b(?:correction|new time|rescheduled|moved|plans? (?:have |has )?changed|change of plan|rebooked|time has changed|make (?:it|that))\b/#) || after.contains(#/^\s+instead\b/#)
-        if first.contains(#/\b(?:opens?|opening|entry|admission)\b/#), update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#) {
-            corrected = false
-        } else {
-            guard let same = Self.sameEvent(first, update), !same || change || reversed else { return nil }
-            corrected = same
-        }
+        if opening { corrected = false; return }
+        guard let same = Self.sameEvent(first, update), !same || change || reversed else { return nil }
+        corrected = same
     }
     
     func applies(to input: String) -> Bool {
@@ -202,6 +202,7 @@ struct VoiceSummarySchedule {
     }
     
     func matches(_ points: [String]) -> Bool {
+        if opening, !corrected, !points.contains(where: { $0.contains(earlier) && $0.lowercased().contains(#/\b(?:open\w*|entry|admission|enter\w*|access|doors?)\b/#) }) { return false }
         let times = points.joined(separator: " ").matches(of: Self.clock).map { String($0.output) }
         return times.contains(later) && times.contains(earlier) != corrected
     }
