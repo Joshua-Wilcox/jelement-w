@@ -33,18 +33,19 @@ struct VoiceMessageTranscriptionServiceTests {
     @Test("Every transcript word reaches summarization in order, including the final deadline")
     func longTranscriptCoverage() async throws {
         let ending = "The final deadline is Friday."
+        let deadline = "Friday is the final deadline."
         let transcript = String(repeating: "Discussion about a project. ", count: 1000) + ending
         var receivedChunks: [String] = []
         let summarizer = VoiceMessageSummarizer { text, isCombining in
             if !isCombining {
                 receivedChunks.append(text)
             }
-            return text.contains(ending) ? [ending] : ["Discussed the project."]
+            return text.contains(ending) || text.contains(deadline) ? [deadline] : ["Discussed the project."]
         }
         
         let points = try await summarizer.summarize(transcript)
         #expect(receivedChunks.joined(separator: " ").split(whereSeparator: \.isWhitespace) == transcript.split(whereSeparator: \.isWhitespace))
-        #expect(points.contains(ending))
+        #expect(points.contains(deadline))
     }
     
     @Test("An indivisible source passage reports context exhaustion without a fallback", arguments: ["Do not book flights until the venue is confirmed.", String(repeating: "🙂", count: 40) + "!"])
@@ -71,6 +72,47 @@ struct VoiceMessageTranscriptionServiceTests {
         
         #expect(state.status == .completed(transcript: Self.transcript))
         #expect(voiceMessageMediaManager.loadVoiceMessageFromSourceBodyCallsCount == 1)
+    }
+    
+    @Test("A bridged voice note can retry a failed reduction using the same complete transcript")
+    func bridgedSummaryRetry() async throws {
+        let bridge = try MediaSourceProxy(url: URL("mxc://bridge.example.org/voice-note"), mimeType: "audio/ogg; codecs=opus")
+        let state = service.transcriptionState(for: bridge)
+        let transcript = AudioTranscript(text: "The ferry is delayed. " + String(repeating: "We discussed the crossing. ", count: 80) + "Please notify Jo.")
+        audioFileTranscriber.transcribeFileURLReturnValue = .success(transcript)
+        #expect(state.status == .idle)
+        state.summarize(using: .init { _, _ in
+            Issue.record("Summarisation started before transcription.")
+            return []
+        })
+        #expect(state.summaryStatus == .idle)
+        await service.transcribeVoiceMessage(from: bridge)
+        #expect(state.status == .completed(transcript: transcript))
+        #expect(voiceMessageMediaManager.loadVoiceMessageFromSourceBodyReceivedArguments?.source == bridge)
+        
+        let failed = deferFulfillment(state.$summaryStatus) { $0 == .failed(.contextExceeded) }
+        state.summarize(using: .init { text, combining in
+            if combining { throw VoiceMessageSummaryError.contextExceeded }
+            return text.contains("Jo") ? ["Contact Jo."] : ["Ferry running late."]
+        })
+        #expect(state.summaryStatus == .loading)
+        #expect(state.status == .completed(transcript: transcript))
+        try await failed.fulfill()
+        #expect(state.status == .completed(transcript: transcript))
+        
+        let points = ["Let Jo know the ferry is running late."]
+        let completed = deferFulfillment(state.$summaryStatus) { $0 == .completed(points) }
+        state.summarize(using: .init { text, combining in
+            if combining {
+                #expect(text == "Ferry running late.\nContact Jo.")
+                return points
+            }
+            return text.contains("Jo") ? ["Contact Jo."] : ["Ferry running late."]
+        })
+        try await completed.fulfill()
+        #expect(state.status == .completed(transcript: transcript))
+        #expect(voiceMessageMediaManager.loadVoiceMessageFromSourceBodyCallsCount == 1)
+        #expect(audioFileTranscriber.transcribeFileURLCallsCount == 1)
     }
     
     @Test("A cancelled summary cannot overwrite a successful retry")
