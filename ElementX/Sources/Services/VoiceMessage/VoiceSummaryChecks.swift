@@ -61,7 +61,7 @@ enum VoiceSummaryChecks {
         for value in isolated.compactMap({ $0 }) where !proposed.contains(value) {
             guard let range = original.range(of: value, options: .backwards) else { return false }
             let following = original[range.upperBound...].prefix { value != counts.first || !$0.isNumber }
-            if !following.contains(#/\b(?:correction|actually|instead|(?:moved|rescheduled|rebooked) (?:it )?(?:to|for) \p{L}+|cancel\w*|scratch that|change of plan|changed|make (?:it|that)|no longer|(?:do not|don['’]t) \w+ any)\b/#) { return false }
+            if !following.contains(#/\b(?:correction|actually|instead|(moved|rescheduled|rebooked) [^.!?]*?\b(to|for) \p{L}+|cancel\w*|scratch that|change of plan|changed|make (?:it|that)|no longer|(?:do not|don['’]t) \w+ any)\b/#) { return false }
         }
         let replacement = #/\b(?:make (?:it|that)|correction[:,]?(?:\s+we need)?)\s+(\d+)(?:\s+instead)?[.!?]*\s*$/#
         guard counts.count == 2, let correction = original.firstMatch(of: replacement) else { return true }
@@ -178,7 +178,7 @@ struct VoiceSummarySchedule {
     init?(source: String) {
         let times = source.matches(of: Self.clock)
         guard times.count == 2, times[0].output != times[1].output else { return nil }
-        let before = source[times[0].range.upperBound..<times[1].range.lowerBound].suffix(200).lowercased()
+        let before = source[times[0].range.upperBound..<times[1].range.lowerBound].lowercased()
         let after = source[times[1].range.upperBound...].prefix(24).lowercased()
         let first = source[..<times[0].range.lowerBound].suffix(120).lowercased().split { ".!?;\n".contains($0) }.last ?? ""
         let update = before.split { ".!?;\n".contains($0) }.last ?? ""
@@ -186,7 +186,7 @@ struct VoiceSummarySchedule {
         let reversed = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
         if reversed, !first.contains(#/\b(?:now|current|currently|new time)\b/#) { return nil }
         (earlier, later) = (String(times[reversed ? 1 : 0].output), String(times[reversed ? 0 : 1].output))
-        if before.contains(#/\b(?:scratch|cancel|ignore|disregard) (?:that|the (?:previous|first) \w+)\b/#) { corrected = true; return }
+        if before.contains(#/^[\s.,!?;:–—-]*(?:scratch|cancel|ignore|disregard) (?:that|the (?:previous|first) \w+)\b/#) { corrected = true; return }
         let change = before.contains(#/\b(?:correction|new time|rescheduled|moved|plans? (?:have |has )?changed|change of plan|rebooked|time has changed|make (?:it|that))\b/#) || after.contains(#/^\s+instead\b/#)
         if first.contains(#/\b(?:opens?|opening|entry|admission)\b/#), update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#) {
             corrected = false
@@ -219,7 +219,5 @@ struct VoiceSummarySchedule {
         return left.count == right.count ? left == right : nil
     }
     
-    static var clock: Regex<Substring> {
-        #/\b(?:(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?:\h?[aApP][mM])?|(?:0?[1-9]|1[0-2])\h?[aApP][mM])\b/#
-    }
+    static var clock: Regex<Substring> { #/\b(?:(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?:\h?[aApP][mM])?|(?:0?[1-9]|1[0-2])\h?[aApP][mM])\b/# }
 }

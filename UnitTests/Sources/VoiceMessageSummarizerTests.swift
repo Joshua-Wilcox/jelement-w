@@ -457,6 +457,7 @@ struct VoiceMessageSummarizerTests {
         ("Meet at 2 pm. Sorry, 4 pm instead.", "2 pm", "4 pm", true), ("Meet at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", true),
         ("Meet at 2 pm. We rescheduled the meeting to 4 pm.", "2 pm", "4 pm", true), ("Call Pat at 2 pm. We rescheduled the meeting to 4 pm.", "2 pm", "4 pm", false),
         ("Call Pat at 2 pm. We moved the meeting to 4 pm.", "2 pm", "4 pm", false), ("Call Pat at 2 pm. The meeting was rescheduled to 4 pm.", "2 pm", "4 pm", false),
+        ("Doors open at 2 pm. Please print 40 workbooks. Scratch that, print 50 workbooks. The workshop starts at 4 pm.", "2 pm", "4 pm", false),
         ("Meet at 1 pm. The time has changed to 3 pm.", "1 pm", "3 pm", true), ("Doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false),
         ("Workshop doors open at 3pm. The workshop start time has changed to 4pm.", "3pm", "4pm", false), ("The workshop starts at 3pm. Its start time has changed to 4pm.", "3pm", "4pm", true),
         ("Call Pat at 15:00. The new time for the concert is 16:00.", "15:00", "16:00", false), ("The meeting is now at 5 pm. It was previously rescheduled to 2 pm.", "2 pm", "5 pm", true)
@@ -663,10 +664,10 @@ struct VoiceMessageSummarizerTests {
     }
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
-        ("We leave at 08:00. We have moved it to noon.", false, "Departure is at 09:00.", ["Departure is at noon."]),
+        ("The workshop starts at 2 pm. Please print 40 workbooks. We moved the workshop to noon.", false, "Print 50 workbooks at noon.", ["Print 40 workbooks for the noon workshop."]),
         ("The workshop starts at 2 pm. Please print 40 workbooks. Correction, it starts at noon.", false, "Print 50 workbooks at noon.", ["Print 40 workbooks for the noon workshop."]),
         ("The workshop starts at 2 pm. Correction, it starts at noon.", false, "The workshop begins at 3 pm.", ["The workshop begins at noon."]),
-        ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
+        ("We leave at 08:00. We have moved it to noon.", false, "Departure is at 09:00.", ["Departure is at noon."]), ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
         ("Meet at 2 pm. We haven't moved it to 4 pm.", false, "Meet at 5 pm.", ["The meeting remains at 2 pm."]),
         ("Please print 40 copies. Actually make that 50.", false, "40 copies are requested.", ["Print 50 copies."]),
         ("Please print 40 copies. Actually make it 50.", false, "40 copies are requested.", ["Print 50 copies."]),
