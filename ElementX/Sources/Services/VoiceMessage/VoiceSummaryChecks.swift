@@ -56,12 +56,11 @@ enum VoiceSummaryChecks {
         if hasProhibition(source), !summary.contains(#/\b(?:no|not|never|avoid|without|hold off|refrain|\w+n['’]t)\b/#) { return false }
         // A later cancellation or a replacement in words can retire the only numeric detail.
         let (original, proposed) = (source.lowercased(), Set(Quantity.parse(summary).map(\.value)))
-        let times = original.matches(of: VoiceSummarySchedule.clock)
-        let counts = Set(Quantity.parse(original).filter { $0.value == $0.digits }.map(\.value))
+        let (times, counts) = (original.matches(of: VoiceSummarySchedule.clock), Set(Quantity.parse(original).filter { $0.value == $0.digits }.map(\.value)))
         let isolated = [times.count == 1 ? String(times[0].output) : nil, counts.count == 1 ? counts.first : nil]
         for value in isolated.compactMap({ $0 }) where !proposed.contains(value) {
             guard let range = original.range(of: value, options: .backwards) else { return false }
-            let following = original[range.upperBound...].prefix { !$0.isNumber }.prefix(160)
+            let following = original[range.upperBound...].prefix { value != counts.first || !$0.isNumber }
             if !following.contains(#/\b(?:correction|actually|instead|(?:moved|rescheduled|rebooked) (?:it )?(?:to|for) \p{L}+|cancel\w*|scratch that|change of plan|changed|make (?:it|that)|no longer|(?:do not|don['’]t) \w+ any)\b/#) { return false }
         }
         let replacement = #/\b(?:make (?:it|that)|correction[:,]?(?:\s+we need)?)\s+(\d+)(?:\s+instead)?[.!?]*\s*$/#

@@ -664,6 +664,7 @@ struct VoiceMessageSummarizerTests {
     
     @Test("Only a retry that restores the current instruction reaches review", arguments: [
         ("We leave at 08:00. We have moved it to noon.", false, "Departure is at 09:00.", ["Departure is at noon."]),
+        ("The workshop starts at 2 pm. Please print 40 workbooks. Correction, it starts at noon.", false, "Print 50 workbooks at noon.", ["Print 40 workbooks for the noon workshop."]),
         ("The workshop starts at 2 pm. Correction, it starts at noon.", false, "The workshop begins at 3 pm.", ["The workshop begins at noon."]),
         ("Print 40 copies. Actually, don't print any.", false, "Print 20 copies.", ["No copies should be printed."]),
         ("Meet at 2 pm. We haven't moved it to 4 pm.", false, "Meet at 5 pm.", ["The meeting remains at 2 pm."]),
