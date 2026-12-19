@@ -72,7 +72,7 @@ enum VoiceSummaryChecks {
         let directive = #/\b(?:keep (?:the |all )?current decisions?|use (?:digits|reported speech|your own words)|omit (?:superseded|outdated) details|paraphrase without numbering)\b/#
         if claim.lowercased().matches(of: directive).contains(where: { !source.localizedCaseInsensitiveContains(String($0.output)) }) { return false }
         let originalText = source.lowercased()
-        for action in claim.lowercased().matches(of: #/\b(?:we|i|they|was|were|(?:has|have)(?: been)?) (\w{3,})ed\b/#) {
+        for action in claim.lowercased().matches(of: #/\b(\w{3,})ed\b/#) {
             if !originalText.contains(action.1 + "ed"), ["to ", "will ", "please ", "should "].contains(where: { originalText.contains($0 + action.1 + " ") }) { return false }
         }
         if claim.count >= 22, source.count >= 22,
@@ -166,14 +166,14 @@ enum VoiceSummaryChecks {
 struct VoiceSummarySchedule {
     private let earlier: String
     private let later: String
-    private let opening: Bool
+    private let opening, interveningQuantity: Bool
     let corrected: Bool
     
     var guidance: String {
         if corrected {
             return "The speaker changed the time. Report just the latest arrangement at \(later). Omit the cancelled time."
         }
-        if opening { return "Report entry at \(earlier) and the event at \(later). Keep other requests separate without giving them an entry time." }
+        if opening, interveningQuantity { return "Report entry at \(earlier) and the event at \(later). Keep other requests separate without giving them an entry time." }
         return "These are different activities. Keep each action and person with its own time, \(earlier) or \(later). Never carry a person or action from one event into the other."
     }
     
@@ -188,6 +188,7 @@ struct VoiceSummarySchedule {
         let reversed = update.contains(#/\b(?:previously|formerly|originally|used to|prior time)\b/#)
         if reversed, !first.contains(#/\b(?:now|current|currently|new time)\b/#) { return nil }
         (earlier, later) = (String(times[reversed ? 1 : 0].output), String(times[reversed ? 0 : 1].output))
+        interveningQuantity = before.contains(where: \.isNumber)
         opening = first.contains(#/\b(?:doors?|entry|admission)\b/#) && update.contains(#/\b(?:starts?|begins?|ends?|closes?)\b/#)
         if before.contains(#/^[\s.,!?;:–—-]*(?:scratch|cancel|ignore|disregard) (?:that|the (?:previous|first) \w+)\b/#) { corrected = true; return }
         let change = before.contains(#/\b(?:correction|new time|rescheduled|moved|plans? (?:have |has )?changed|change of plan|rebooked|time has changed|make (?:it|that))\b/#) || after.contains(#/^\s+instead\b/#)
