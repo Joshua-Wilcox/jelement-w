@@ -174,7 +174,7 @@ struct VoiceMessageSummarizer {
         var request = initial
         if compact {
             request = input + "\n\nSummarise in \(language) using one concise paraphrase of the current arrangements and requests, with exact names, places and quantities."
-            request += isCombining && schedule == nil ? "\nGive one brief sentence per decision. Use digits for every quantity." : ""
+            request += isCombining && schedule == nil ? "\nGive at most two short factual sentences. Keep decisions and requests distinct. Use digits for every quantity." : ""
             if retry, isCombining, schedule?.corrected == true, let lastNote = text.split(whereSeparator: \.isNewline).last {
                 request += try "\nThe final update was " + prompt(for: String(lastNote))
             }
